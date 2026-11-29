@@ -330,7 +330,7 @@
     </aside>
 
     <!-- MOBİL ÜST BAR -->
-    <header class="lg:hidden panel-surface h-14 px-3 flex items-center justify-between shrink-0 z-30 border-b border-white/10 relative">
+    <header id="mobileTopHeader" class="lg:hidden panel-surface h-14 px-3 flex items-center justify-between shrink-0 z-30 border-b border-white/10 relative">
         <div class="flex items-center gap-2 min-w-0">
             <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="px-2.5 h-8 rounded-lg btn-outline-white flex items-center justify-center text-[11px] font-bold shrink-0">
                 Liste
@@ -349,9 +349,13 @@
             </div>
             <button onclick="openPersonaModal()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc text-[10px] font-bold">Kimlik</button>
             <a id="adminPanelBtnMobile" href="/admin" class="hidden px-2 h-7 flex items-center justify-center rounded-lg btn-outline-rose text-[10px] font-bold">Admin</a>
+            <button onclick="toggleMenusVisibility()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc text-[10px] font-bold" title="Üst/Alt Menüleri Gizle">Gizle</button>
             <button onclick="logout()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc hover:border-rose-500/70 hover:text-rose-300 text-[10px] font-bold" title="Hesaptan Çık">Çık</button>
         </div>
     </header>
+
+    <!-- MENÜLERİ GERİ AÇMA BUTONU (TAM EKRAN MODUNDA) -->
+    <button id="zenRestoreBtn" onclick="toggleMenusVisibility()" class="hidden lg:hidden fixed top-2 right-2 z-40 px-2.5 py-1 rounded-lg btn-outline-zinc bg-black/85 text-[10px] font-bold opacity-80 hover:opacity-100" title="Üst ve Alt Menüleri Göster">Menü</button>
 
     <!-- MOBİL ÇEKMECE KARARTMA (BLUR YOK, Z-40, ÇEKMECE Z-50) -->
     <div id="mobileDrawerBackdrop" onclick="closeMobileDrawer()" class="fixed inset-0 bg-black/75 z-40 hidden lg:hidden"></div>
@@ -984,12 +988,31 @@
         };
         let dmPollInterval = null;
 
+        function toggleMenusVisibility() {
+            STATE.menusHidden = !STATE.menusHidden;
+            const hdr = document.getElementById("mobileTopHeader");
+            const nav = document.getElementById("mobileBottomNav");
+            const main = document.getElementById("mainContentArea");
+            const restoreBtn = document.getElementById("zenRestoreBtn");
+            if (STATE.menusHidden) {
+                if (hdr) hdr.classList.add("hidden");
+                if (nav) nav.classList.add("hidden");
+                if (main) main.classList.remove("pb-[62px]");
+                if (restoreBtn) restoreBtn.classList.remove("hidden");
+            } else {
+                if (hdr) hdr.classList.remove("hidden");
+                if (nav) nav.classList.remove("hidden");
+                if (main) main.classList.add("pb-[62px]");
+                if (restoreBtn) restoreBtn.classList.add("hidden");
+            }
+        }
+
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', () => {
                 const isKeyboardOpen = window.visualViewport.height < window.innerHeight * 0.78;
                 const nav = document.getElementById("mobileBottomNav");
                 const main = document.getElementById("mainContentArea");
-                if (nav && main && window.innerWidth < 1024) {
+                if (nav && main && window.innerWidth < 1024 && !STATE.menusHidden) {
                     if (isKeyboardOpen) {
                         nav.classList.add("hidden");
                         main.classList.remove("pb-[62px]");
