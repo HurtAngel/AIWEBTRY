@@ -263,6 +263,10 @@
                 <p id="authSiteSubtitle" class="text-xs text-zinc-400 mt-1.5">Rol Yapma ve Üretim Stüdyosu</p>
             </div>
             <div class="space-y-3.5">
+                <div id="authAccessKeyWrap" class="hidden space-y-1.5">
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">Giriş Anahtarı (Cihaz Doğrulama)</label>
+                    <input id="authAccessKey" type="password" placeholder="Giriş anahtarını yapıştırın..." class="w-full px-4 py-3 rounded-xl font-mono text-xs">
+                </div>
                 <input id="authUser" type="text" placeholder="Kullanıcı Adı" class="w-full px-4 py-3 rounded-xl">
                 <input id="authPass" type="password" placeholder="Şifre" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-xl">
                 <p id="authError" class="text-xs text-rose-400 hidden text-center"></p>
