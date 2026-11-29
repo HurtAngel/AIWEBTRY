@@ -297,11 +297,80 @@
             const res = await fetch("/api/admin/state");
             ADMIN_DATA = await res.json();
             document.getElementById("ramBadge").innerText = ADMIN_DATA.ram_usage_mb;
+            const vb = document.getElementById("adminVeniceBalance");
+            if (vb) {
+                vb.innerText = (ADMIN_DATA.venice_balance !== null && ADMIN_DATA.venice_balance !== undefined)
+                    ? `$${Number(ADMIN_DATA.venice_balance).toFixed(2)}`
+                    : "$--";
+            }
 
             renderRamItems();
             renderModels();
             renderUsers();
             renderSettings();
+            renderAccessKeysAndDevices();
+        }
+
+        function renderAccessKeysAndDevices() {
+            const keysBox = document.getElementById("accessKeysList");
+            const devBox = document.getElementById("authorizedDevicesList");
+            const keysObj = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.access_keys) || {};
+            const devsObj = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.authorized_devices) || {};
+            const keysList = Object.values(keysObj).reverse();
+            const devsList = Object.values(devsObj).reverse();
+
+            if (keysBox) {
+                keysBox.innerHTML = keysList.length ? keysList.map(k => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl card-surface text-xs">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                                <span class="font-mono text-[11px] text-cyan-300 truncate">${k.key}</span>
+                                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${k.used ? 'bg-zinc-900 text-zinc-400 border border-white/10' : 'bg-zinc-950 text-emerald-300 border border-emerald-500/40'}">${k.used ? 'Kullanıldı' : 'Aktif'}</span>
+                            </div>
+                            <div class="text-[10px] text-zinc-500 mt-0.5">${k.created_at || ''}${k.used_at ? ' · Kullanım: ' + k.used_at : ''}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button onclick="navigator.clipboard.writeText('${k.key}')" class="px-2 py-1 rounded-lg btn-outline-zinc text-[10px] font-bold">Kopyala</button>
+                            <button onclick="deleteAccessKey('${k.key}')" class="px-2 py-1 rounded-lg btn-outline-rose text-[10px] font-bold">Sil</button>
+                        </div>
+                    </div>`).join("") : `<p class="text-xs text-zinc-500">Henüz tek kullanımlık anahtar üretilmedi.</p>`;
+            }
+
+            if (devBox) {
+                devBox.innerHTML = devsList.length ? devsList.map(d => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl card-surface text-xs">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                                <span class="font-mono text-[11px] text-white truncate">${d.device_id}</span>
+                                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-zinc-950 border border-white/15 text-zinc-300">${d.key_type === 'master' ? 'Master' : 'Tekli'}</span>
+                                ${d.username ? `<span class="text-[10px] text-emerald-300 font-bold">@${d.username}</span>` : ''}
+                            </div>
+                            <div class="text-[10px] text-zinc-500 truncate mt-0.5">${d.ua || 'Bilinmeyen Tarayıcı'} · ${d.last_seen || d.created_at || ''}</div>
+                        </div>
+                        <button onclick="deleteAuthorizedDevice('${d.device_id}')" class="px-2.5 py-1 rounded-lg btn-outline-rose text-[10px] font-bold shrink-0">Sil</button>
+                    </div>`).join("") : `<p class="text-xs text-zinc-500">Henüz tanınan cihaz yok.</p>`;
+            }
+        }
+
+        async function generateAccessKey() {
+            const res = await fetch("/api/admin/access-keys", { method: "POST" });
+            const data = await res.json();
+            if (data.key) {
+                try { await navigator.clipboard.writeText(data.key); } catch (e) {}
+                alert("Yeni Tek Kullanımlık Anahtar Üretildi (Panoya kopyalandı):\n\n" + data.key);
+                await loadAdmin();
+            }
+        }
+
+        async function deleteAccessKey(key) {
+            await fetch(`/api/admin/access-keys/${encodeURIComponent(key)}`, { method: "DELETE" });
+            await loadAdmin();
+        }
+
+        async function deleteAuthorizedDevice(deviceId) {
+            if (!confirm("Bu cihazı tanınanlardan silmek istiyor musunuz? Tekrar giriş için anahtar gerekecek.")) return;
+            await fetch(`/api/admin/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+            await loadAdmin();
         }
 
         function renderRamItems() {

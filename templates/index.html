@@ -315,8 +315,8 @@
         </div>
 
         <div class="space-y-2.5 pt-4 border-t border-white/10">
-            <div class="px-3.5 py-2 rounded-xl bg-zinc-950 border border-amber-500/50 text-amber-200 text-xs font-bold flex items-center justify-between">
-                <span>Kredi Bakiyesi</span>
+            <div id="userCreditsBox" class="px-3.5 py-2 rounded-xl bg-zinc-950 border border-amber-500/50 text-amber-200 text-xs font-bold flex items-center justify-between">
+                <span id="userCreditsLabel">Kredi Bakiyesi</span>
                 <span id="userCredits">0</span>
             </div>
             <div class="flex items-center gap-1.5">
@@ -335,16 +335,13 @@
             <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="px-2.5 h-8 rounded-lg btn-outline-white flex items-center justify-center text-[11px] font-bold shrink-0">
                 Liste
             </button>
-            <div class="flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-lg bg-zinc-950 border border-white/30 flex items-center justify-center font-extrabold text-xs shrink-0 text-white">N</div>
-                <span id="mobileHeaderTitle" class="font-bold text-xs tracking-tight truncate max-w-[110px] text-white">AI Roleplay</span>
-            </div>
+            <span id="mobileHeaderTitle" class="font-bold text-xs tracking-tight truncate max-w-[110px] text-white">AI Roleplay</span>
         </div>
 
         <div class="flex items-center gap-1 shrink-0">
             <button onclick="switchTab('dm')" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-emerald text-[10px] font-bold">DM</button>
             <button onclick="switchTab('studio')" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-violet text-[10px] font-bold">Lab</button>
-            <div class="px-2 h-7 rounded-lg bg-zinc-950 border border-amber-500/50 text-amber-200 text-[10px] font-bold flex items-center">
+            <div id="userCreditsMobileBox" class="px-2 h-7 rounded-lg bg-zinc-950 border border-amber-500/50 text-amber-200 text-[10px] font-bold flex items-center">
                 <span id="userCreditsMobile">0</span>
             </div>
             <button onclick="openPersonaModal()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc text-[10px] font-bold">Kimlik</button>
@@ -3166,14 +3163,20 @@
         }
 
         async function submitAuth(mode) {
-            const username = document.getElementById("authUser").value; const password = document.getElementById("authPass").value;
+            const username = document.getElementById("authUser").value;
+            const password = document.getElementById("authPass").value;
+            const access_key = (document.getElementById("authAccessKey")?.value || "").trim();
             const errEl = document.getElementById("authError"); errEl.classList.add("hidden");
             const res = await fetch(`/api/auth/${mode}`, {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({ username, password, device_id: getDeviceId() })
+                body: JSON.stringify({ username, password, access_key, device_id: getDeviceId() })
             });
             const data = await res.json();
+            if (data.need_access_key) {
+                const akWrap = document.getElementById("authAccessKeyWrap");
+                if (akWrap) akWrap.classList.remove("hidden");
+            }
             if (data.error) { errEl.innerText = data.error; errEl.classList.remove("hidden"); return; }
             if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
             await loadInit();

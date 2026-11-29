@@ -1113,17 +1113,103 @@ def admin_page():
     return render_template("admin.html")
 
 
+MASTER_ACCESS_KEY = "k9X2mP7vQ4nL8wR1zB5tY3jH6cF0dS2gN9pV4xK8M3qW7rT1yU5iO9pA2sD6fG0hJ4kL8zX2cV6bN0mQ7wE3rT9yU1iO5pA8sD2fG6hJ0kL4zX9cV3bN7mP1qW5eR8tY2uI6oP0aS4dF9gH3jK7lZ1xC5vB8nM2kJ6hG0fD4sA8pO2iU7yT1rE5wQ9mN3bV7cX1zL5kJ4nM8bV2cX6zL0kJ4hG8fD2sA6pO0iU4yT8rE2wQ6P9oI3uY7tR1eW5qA9sD3fG7hJ1kL5zX9cV3bN7mK2xC6vB0nM4kL8jH2gF6dS0aP4oI8uY2tR6eW0qZ4vB7nM1kL5jH9gF3dS7aP1oI5uY9tR3eW7qA1zX5c8tY2uI6oP0aS4dF8gH2jK6lZ0xC4vB8nM2qW6eR9"
+_VENICE_BAL_CACHE = {"ts": 0.0, "usd": None}
+
+
+def get_venice_api_balance():
+    now = time.time()
+    if now - _VENICE_BAL_CACHE["ts"] < 30 and _VENICE_BAL_CACHE["usd"] is not None:
+        return _VENICE_BAL_CACHE["usd"]
+    api_key = (DB.get("settings", {}).get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    if not api_key:
+        return None
+    try:
+        r = requests.get(
+            "https://api.venice.ai/api/v1/api_keys/rate_limits",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=4
+        )
+        if r.status_code == 200:
+            payload = r.json() or {}
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+            balances = data.get("balances") if isinstance(data.get("balances"), dict) else {}
+            usd = balances.get("USD") if balances.get("USD") is not None else balances.get("usd")
+            if usd is not None:
+                val = round(float(usd), 2)
+                _VENICE_BAL_CACHE["ts"] = now
+                _VENICE_BAL_CACHE["usd"] = val
+                return val
+    except Exception:
+        pass
+    return _VENICE_BAL_CACHE["usd"]
+
+
+def get_request_device_id(data=None):
+    d = data if isinstance(data, dict) else {}
+    return (
+        str(d.get("device_id") or "").strip()
+        or str(request.headers.get("X-Device-Token") or "").strip()
+        or str(request.cookies.get("nexus_device_token") or "").strip()
+    )
+
+
+def is_device_authorized(device_id):
+    if not device_id:
+        return False
+    return device_id in DB.setdefault("authorized_devices", {})
+
+
+def verify_and_consume_access_key(key, device_id):
+    k = (key or "").strip()
+    dev = (device_id or "").strip() or ("dev_" + uuid.uuid4().hex)
+    if not k:
+        return False, dev
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    ua = (request.headers.get("User-Agent") or "")[:120]
+    if k == MASTER_ACCESS_KEY:
+        DB.setdefault("authorized_devices", {})[dev] = {
+            "device_id": dev,
+            "key_type": "master",
+            "ua": ua,
+            "created_at": now_str,
+            "last_seen": now_str
+        }
+        save_db()
+        return True, dev
+    ak_map = DB.setdefault("access_keys", {})
+    rec = ak_map.get(k)
+    if isinstance(rec, dict) and not rec.get("used"):
+        rec["used"] = True
+        rec["used_by_device"] = dev
+        rec["used_at"] = now_str
+        DB.setdefault("authorized_devices", {})[dev] = {
+            "device_id": dev,
+            "key_type": "one_time",
+            "key_preview": k[:10] + "...",
+            "ua": ua,
+            "created_at": now_str,
+            "last_seen": now_str
+        }
+        save_db()
+        return True, dev
+    return False, dev
+
+
 @app.route("/api/init", methods=["GET"])
 def api_init():
     with db_lock:
         if sync_disk_media_to_db():
             save_db_unlocked()
 
+    dev_id = get_request_device_id()
+    dev_auth = is_device_authorized(dev_id)
     user = get_current_user()
     public_settings = {k: v for k, v in DB["settings"].items() if "key" not in k.lower()}
     if not user:
         return jsonify({
             "authenticated": False,
+            "device_authorized": dev_auth,
             "settings": public_settings
         })
 
@@ -1163,8 +1249,9 @@ def api_init():
         if not u.get("banned", False)
     ]
 
-    return jsonify({
+    resp_data = {
         "authenticated": True,
+        "device_authorized": dev_auth,
         "user": {k: v for k, v in user.items() if k != "password"},
         "users_directory": user_directory,
         "settings": public_settings,
@@ -1174,7 +1261,10 @@ def api_init():
         "chats": sorted(user_chats, key=lambda x: x.get("updated_at", ""), reverse=True),
         "assistant_chats": sorted(user_assistant_chats, key=lambda x: x.get("updated_at", ""), reverse=True),
         "media": sorted(user_media, key=lambda x: x.get("created_at", ""), reverse=True)
-    })
+    }
+    if is_admin:
+        resp_data["venice_balance"] = get_venice_api_balance()
+    return jsonify(resp_data)
 
 
 def bind_device_token(username, device_id):
@@ -1188,12 +1278,34 @@ def bind_device_token(username, device_id):
     return token
 
 
+@app.route("/api/auth/verify-key", methods=["POST"])
+def api_verify_access_key():
+    data = request.json or {}
+    key = (data.get("access_key") or "").strip()
+    dev_id = get_request_device_id(data)
+    ok, dev_token = verify_and_consume_access_key(key, dev_id)
+    if not ok:
+        return jsonify({"error": "Geçersiz veya daha önce kullanılmış giriş anahtarı!"}), 403
+    resp = jsonify({"success": True, "device_token": dev_token})
+    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    return resp
+
+
 @app.route("/api/auth/login", methods=["POST"])
 def api_login():
     data = request.json or {}
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
-    device_id = (data.get("device_id") or "").strip()
+    device_id = get_request_device_id(data)
+    access_key = (data.get("access_key") or "").strip()
+
+    if not is_device_authorized(device_id):
+        if access_key:
+            ok, device_id = verify_and_consume_access_key(access_key, device_id)
+            if not ok:
+                return jsonify({"error": "Geçersiz veya kullanılmış giriş anahtarı!", "need_access_key": True}), 403
+        else:
+            return jsonify({"error": "Bu cihaz için giriş anahtarı gereklidir.", "need_access_key": True}), 403
 
     user = DB["users"].get(username)
     if not user or user.get("password") != password:
@@ -1204,6 +1316,10 @@ def api_login():
     session.permanent = True
     session["username"] = username
     dev_token = bind_device_token(username, device_id)
+    if dev_token in DB.get("authorized_devices", {}):
+        DB["authorized_devices"][dev_token]["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        DB["authorized_devices"][dev_token]["username"] = username
+        save_db()
     resp = jsonify({"success": True, "role": user.get("role", "user"), "device_token": dev_token})
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
@@ -1217,7 +1333,16 @@ def api_register():
     data = request.json or {}
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
-    device_id = (data.get("device_id") or "").strip()
+    device_id = get_request_device_id(data)
+    access_key = (data.get("access_key") or "").strip()
+
+    if not is_device_authorized(device_id):
+        if access_key:
+            ok, device_id = verify_and_consume_access_key(access_key, device_id)
+            if not ok:
+                return jsonify({"error": "Geçersiz veya kullanılmış giriş anahtarı!", "need_access_key": True}), 403
+        else:
+            return jsonify({"error": "Bu cihaz için giriş anahtarı gereklidir.", "need_access_key": True}), 403
 
     if not username or not password or len(username) < 3:
         return jsonify({"error": "Kullanıcı adı en az 3 karakter olmalıdır."}), 400
@@ -1239,6 +1364,10 @@ def api_register():
     session.permanent = True
     session["username"] = username
     dev_token = bind_device_token(username, device_id)
+    if dev_token in DB.get("authorized_devices", {}):
+        DB["authorized_devices"][dev_token]["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        DB["authorized_devices"][dev_token]["username"] = username
+        save_db()
     resp = jsonify({"success": True, "device_token": dev_token})
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
@@ -1247,9 +1376,9 @@ def api_register():
 @app.route("/api/auth/device-login", methods=["POST"])
 def api_device_login():
     data = request.json or {}
-    dev_token = (data.get("device_id") or request.cookies.get("nexus_device_token") or "").strip()
-    if not dev_token:
-        return jsonify({"authenticated": False}), 401
+    dev_token = get_request_device_id(data)
+    if not dev_token or not is_device_authorized(dev_token):
+        return jsonify({"authenticated": False, "need_access_key": True}), 401
     rec = DB.get("device_tokens", {}).get(dev_token)
     if not isinstance(rec, dict):
         return jsonify({"authenticated": False}), 401
@@ -1259,6 +1388,9 @@ def api_device_login():
     session.permanent = True
     session["username"] = user["username"]
     rec["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if dev_token in DB.get("authorized_devices", {}):
+        DB["authorized_devices"][dev_token]["last_seen"] = rec["last_seen"]
+        DB["authorized_devices"][dev_token]["username"] = user["username"]
     save_db()
     resp = jsonify({"authenticated": True, "username": user["username"]})
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
@@ -3299,7 +3431,57 @@ def api_admin_state():
         fp = clean_media_path(m.get("file_path", ""))
         ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Medya: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
 
-    return jsonify({"ram_usage_mb": get_ram_usage_mb(), "ram_limit_mb": 512, "db": DB, "ram_items": ram_items})
+    return jsonify({
+        "ram_usage_mb": get_ram_usage_mb(),
+        "ram_limit_mb": 512,
+        "db": DB,
+        "ram_items": ram_items,
+        "venice_balance": get_venice_api_balance()
+    })
+
+
+@app.route("/api/admin/access-keys", methods=["GET", "POST"])
+@admin_required
+def api_admin_access_keys():
+    DB.setdefault("access_keys", {})
+    DB.setdefault("authorized_devices", {})
+    if request.method == "GET":
+        return jsonify({
+            "success": True,
+            "access_keys": list(DB["access_keys"].values()),
+            "authorized_devices": list(DB["authorized_devices"].values())
+        })
+    import secrets
+    new_key = "nx_" + secrets.token_urlsafe(24)
+    DB["access_keys"][new_key] = {
+        "key": new_key,
+        "used": False,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "used_by_device": "",
+        "used_at": ""
+    }
+    save_db()
+    return jsonify({"success": True, "key": new_key, "record": DB["access_keys"][new_key]})
+
+
+@app.route("/api/admin/access-keys/<path:key>", methods=["DELETE"])
+@admin_required
+def api_admin_delete_access_key(key):
+    if key in DB.setdefault("access_keys", {}):
+        del DB["access_keys"][key]
+        save_db()
+    return jsonify({"success": True})
+
+
+@app.route("/api/admin/devices/<path:device_id>", methods=["DELETE"])
+@admin_required
+def api_admin_delete_device(device_id):
+    if device_id in DB.setdefault("authorized_devices", {}):
+        del DB["authorized_devices"][device_id]
+    if device_id in DB.setdefault("device_tokens", {}):
+        del DB["device_tokens"][device_id]
+    save_db()
+    return jsonify({"success": True})
 
 
 @app.route("/api/admin/settings", methods=["POST"])
