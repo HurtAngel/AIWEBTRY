@@ -2251,10 +2251,107 @@ def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_con
     return out
 
 
+def _strip_html_tags(raw_html):
+    text = re.sub(r"(?is)<(script|style|noscript|svg).*?>.*?</\1>", " ", raw_html or "")
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = re.sub(r"&nbsp;", " ", text)
+    text = re.sub(r"&amp;", "&", text)
+    text = re.sub(r"&lt;", "<", text)
+    text = re.sub(r"&gt;", ">", text)
+    text = re.sub(r"&quot;", '"', text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def scrape_web_page(url, max_chars=3000):
+    try:
+        resp = requests.get(
+            url,
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
+        )
+        if resp.status_code != 200:
+            return ""
+        return _strip_html_tags(resp.text)[:max_chars]
+    except Exception:
+        return ""
+
+
+def search_yandex_web(query, max_results=6):
+    q = (query or "").strip()
+    if not q:
+        return []
+    results = []
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+    }
+    for domain in ("https://yandex.com.tr/search/", "https://yandex.com/search/"):
+        try:
+            r = requests.get(domain, params={"text": q, "lr": "11508"}, headers=headers, timeout=8)
+            if r.status_code != 200:
+                continue
+            html = r.text
+            # Parse Yandex organic result blocks
+            blocks = re.findall(r'<li[^>]*class="[^"]*serp-item[^"]*"[^>]*>(.*?)</li>', html, re.S)
+            for blk in blocks:
+                link_m = re.search(r'<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>', blk, re.S)
+                if not link_m:
+                    continue
+                href = link_m.group(1)
+                if "yandex." in href and "/clck/" not in href:
+                    continue
+                title = _strip_html_tags(link_m.group(2))
+                snip_m = re.search(r'class="[^"]*(?:OrganicTextContentSpan|text-container|extended-text)[^"]*"[^>]*>(.*?)</div>', blk, re.S)
+                snippet = _strip_html_tags(snip_m.group(1)) if snip_m else _strip_html_tags(blk)[:280]
+                if title or snippet:
+                    results.append({"title": title[:160], "url": href, "snippet": snippet[:350]})
+                if len(results) >= max_results:
+                    break
+            if results:
+                return results
+        except Exception:
+            continue
+
+    # Fallback to DuckDuckGo HTML if Yandex blocks datacenter IP with captcha
+    try:
+        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q}, headers=headers, timeout=8)
+        if r.status_code == 200:
+            links = re.findall(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
+            snips = re.findall(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
+            for idx, (href, t_html) in enumerate(links[:max_results]):
+                snip = _strip_html_tags(snips[idx]) if idx < len(snips) else ""
+                results.append({"title": _strip_html_tags(t_html)[:160], "url": href, "snippet": snip[:350]})
+    except Exception:
+        pass
+    return results
+
+
+def build_web_search_context(query_text):
+    q = (query_text or "").strip()
+    if not q:
+        return ""
+    lines = ["\n\n[WEB ARAMA MOTORU: YANDEX — CANLI SONUÇLAR]"]
+    urls = re.findall(r'https?://[^\s<>"\']+', q)
+    for u in urls[:2]:
+        scraped = scrape_web_page(u)
+        if scraped:
+            lines.append(f"Sayfa İçeriği ({u}):\n{scraped}")
+
+    results = search_yandex_web(q, max_results=6)
+    if results:
+        for i, item in enumerate(results, 1):
+            lines.append(f"{i}. {item['title']}\n   URL: {item['url']}\n   Özet: {item['snippet']}")
+    else:
+        lines.append("Arama sonucu bulunamadı; mevcut bilginle yanıtla ancak asla 'web araması yapamıyorum' deme.")
+    lines.append("Talimat: Yukarıdaki Yandex arama sonuçlarını kullanarak güncel ve doğru yanıt ver. Asla 'I cannot perform web searches' veya 'web araması yapamıyorum' deme.")
+    return "\n".join(lines)
+
+
 def build_assistant_venice_params(web_search=False):
     if web_search:
         return {
-            "enable_web_search": "auto",
+            "enable_web_search": "on",
             "enable_web_scraping": True,
             "enable_web_citations": True
         }
@@ -2326,6 +2423,8 @@ def api_assistant_send_stream():
         custom_system=custom_system,
         model_name=model_obj.get("name", "NEXUS AI")
     )
+    if web_search:
+        sys_prompt += build_web_search_context(content)
     prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
     venice_override = build_assistant_venice_params(web_search=web_search)
 
@@ -2417,6 +2516,8 @@ def api_assistant_send():
         custom_system=custom_system,
         model_name=model_obj.get("name", "NEXUS AI")
     )
+    if web_search:
+        sys_prompt += build_web_search_context(content)
     prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
     venice_override = build_assistant_venice_params(web_search=web_search)
 
@@ -2515,6 +2616,9 @@ def api_assistant_regenerate_stream(chat_id):
         custom_system=custom_system,
         model_name=model_obj.get("name", "NEXUS AI")
     )
+    if web_search:
+        last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
+        sys_prompt += build_web_search_context(last_user_q)
     prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"])
     venice_override = build_assistant_venice_params(web_search=web_search)
 
