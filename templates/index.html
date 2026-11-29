@@ -328,7 +328,7 @@
                     Kimlik: <span id="userNameBadge">Kullanıcı</span>
                 </button>
                 <a id="adminPanelBtn" href="/admin" class="hidden px-3 py-2 rounded-xl btn-outline-rose text-xs font-bold" title="Admin Paneli">Admin</a>
-                <button onclick="logout()" class="px-3 py-2 rounded-xl btn-outline-zinc hover:border-rose-500/70 hover:text-rose-300 text-xs font-bold" title="Çıkış">Çıkış</button>
+                <button onclick="logout()" class="px-3 py-2 rounded-xl btn-outline-zinc hover:border-rose-500/70 hover:text-rose-300 text-xs font-bold whitespace-nowrap" title="Hesaptan Çık">Hesaptan Çık</button>
             </div>
         </div>
     </aside>
@@ -341,11 +341,11 @@
             </button>
             <div class="flex items-center gap-2 min-w-0">
                 <div class="w-7 h-7 rounded-lg bg-zinc-950 border border-white/30 flex items-center justify-center font-extrabold text-xs shrink-0 text-white">N</div>
-                <span id="mobileHeaderTitle" class="font-bold text-xs tracking-tight truncate max-w-[125px] text-white">AI Roleplay</span>
+                <span id="mobileHeaderTitle" class="font-bold text-xs tracking-tight truncate max-w-[110px] text-white">AI Roleplay</span>
             </div>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0">
+        <div class="flex items-center gap-1 shrink-0">
             <button onclick="switchTab('dm')" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-emerald text-[10px] font-bold">DM</button>
             <button onclick="switchTab('studio')" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-violet text-[10px] font-bold">Lab</button>
             <div class="px-2 h-7 rounded-lg bg-zinc-950 border border-amber-500/50 text-amber-200 text-[10px] font-bold flex items-center">
@@ -353,6 +353,7 @@
             </div>
             <button onclick="openPersonaModal()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc text-[10px] font-bold">Kimlik</button>
             <a id="adminPanelBtnMobile" href="/admin" class="hidden px-2 h-7 flex items-center justify-center rounded-lg btn-outline-rose text-[10px] font-bold">Admin</a>
+            <button onclick="logout()" class="px-2 h-7 flex items-center justify-center rounded-lg btn-outline-zinc hover:border-rose-500/70 hover:text-rose-300 text-[10px] font-bold" title="Hesaptan Çık">Çık</button>
         </div>
     </header>
 
@@ -540,10 +541,19 @@
                     </div>
 
                     <!-- SANAL MAKİNE (VM) ÇIKTI PANELİ -->
-                    <div id="astVmOutputWrap" class="hidden border-t border-white/10 bg-[#030305] p-2.5 max-h-44 overflow-y-auto shrink-0 font-mono text-[11px]">
-                        <div class="flex items-center justify-between mb-1.5 text-[10px] text-zinc-400">
-                            <span id="astVmMeta">Sanal Makine (64 MB RAM · 0.01 CPU)</span>
-                            <button onclick="document.getElementById('astVmOutputWrap').classList.add('hidden')" class="text-zinc-500 hover:text-white font-sans font-bold">Kapat</button>
+                    <div id="astVmOutputWrap" class="hidden border-t border-white/10 bg-[#030305] p-2.5 max-h-52 overflow-y-auto shrink-0 font-mono text-[11px] space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400 border-b border-white/10 pb-1.5">
+                            <span id="astVmMeta">Sanal Makine (64 MB RAM · 0.01 CPU · 120s)</span>
+                            <div class="flex flex-wrap items-center gap-1.5 font-sans">
+                                <label class="text-zinc-500">Süre(sn):</label>
+                                <input id="vmTimeoutInput" type="number" min="5" max="300" value="120" class="w-14 px-1.5 py-0.5 rounded text-[10px] text-center">
+                                <label class="text-zinc-500">RAM(MB):</label>
+                                <input id="vmRamInput" type="number" min="32" max="512" value="64" class="w-14 px-1.5 py-0.5 rounded text-[10px] text-center">
+                                <label class="text-zinc-500">CPU:</label>
+                                <input id="vmCpuInput" type="text" value="0.01" class="w-12 px-1.5 py-0.5 rounded text-[10px] text-center">
+                                <button onclick="saveVmConfigFromUi()" class="px-2 py-0.5 rounded btn-outline-cyan text-[10px] font-bold">Ayarla</button>
+                                <button onclick="document.getElementById('astVmOutputWrap').classList.add('hidden')" class="text-zinc-500 hover:text-white font-bold ml-1">Kapat</button>
+                            </div>
                         </div>
                         <pre id="astVmOutput" class="m-0 whitespace-pre-wrap text-zinc-200"></pre>
                     </div>
@@ -990,11 +1000,34 @@
             if (backdrop) backdrop.classList.add("hidden");
         }
 
+        function getDeviceId() {
+            let id = localStorage.getItem("nexus_device_id");
+            if (!id) {
+                id = "dev_" + (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2)));
+                localStorage.setItem("nexus_device_id", id);
+            }
+            return id;
+        }
+
         async function loadInit() {
             try {
-                const res = await fetch("/api/init?t=" + Date.now(), { cache: "no-store" });
+                const devId = getDeviceId();
+                const res = await fetch("/api/init?t=" + Date.now(), {
+                    cache: "no-store",
+                    headers: { "X-Device-Token": devId }
+                });
                 const data = await res.json();
                 STATE.settings = data.settings || {};
+
+                if (document.getElementById("vmTimeoutInput") && STATE.settings.vm_timeout_seconds) {
+                    document.getElementById("vmTimeoutInput").value = STATE.settings.vm_timeout_seconds;
+                }
+                if (document.getElementById("vmRamInput") && STATE.settings.vm_ram_mb) {
+                    document.getElementById("vmRamInput").value = STATE.settings.vm_ram_mb;
+                }
+                if (document.getElementById("vmCpuInput") && STATE.settings.vm_cpu_limit) {
+                    document.getElementById("vmCpuInput").value = STATE.settings.vm_cpu_limit;
+                }
 
                 document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
                 document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
@@ -1245,7 +1278,7 @@
                                 <button onclick="deleteRpMsg('${m.id}')" class="hover:text-rose-400 transition font-semibold">Sil</button>
                             </div>
                         </div>
-                        <div class="text-xs lg:text-[13px] leading-relaxed text-zinc-100">${formatRpText(m.content)}</div>
+                        <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-xs lg:text-[13px] leading-relaxed text-zinc-100">${formatRpText(m.content)}</div>
                         ${mediaHtml}
                     </div>
                 </div>`;
@@ -1295,10 +1328,29 @@
             const tempUserId = "tmp_u_" + Date.now();
             const tempAiId = "tmp_a_" + Date.now();
             STATE.activeRpChat.messages.push({ id: tempUserId, role: "user", content, swipes: [content], active_swipe: 0 });
-            STATE.activeRpChat.messages.push({ id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0 });
+            STATE.activeRpChat.messages.push({ id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0, _streamTarget: true });
             renderRpMessages();
 
             let streamText = "";
+            let rafScheduled = false;
+            const flushRpStreamDom = () => {
+                rafScheduled = false;
+                const targetEl = document.getElementById("rpStreamTarget");
+                if (targetEl) {
+                    targetEl.innerHTML = formatRpText(streamText);
+                    if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
+                        box.scrollTop = box.scrollHeight;
+                    }
+                }
+            };
+            const scheduleRpUpdate = () => {
+                if (!rafScheduled) {
+                    rafScheduled = true;
+                    requestAnimationFrame(flushRpStreamDom);
+                }
+            };
+
+            let completedCleanly = false;
             try {
                 const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/stream`, {
                     method: "POST", headers: {"Content-Type": "application/json"},
@@ -1311,36 +1363,44 @@
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = "";
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split("\n\n");
-                    buffer = lines.pop() || "";
+                const processLines = (lines) => {
                     for (const line of lines) {
-                        if (!line.startsWith("data:")) continue;
-                        const evt = JSON.parse(line.slice(5).trim());
+                        const trimmed = line.trim();
+                        if (!trimmed.startsWith("data:")) continue;
+                        const evt = JSON.parse(trimmed.slice(5).trim());
                         if (evt.error) throw new Error(evt.error);
                         if (evt.delta) {
                             streamText += evt.delta;
                             const lastMsg = STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1];
-                            if (lastMsg && lastMsg.id === tempAiId) {
-                                lastMsg.content = streamText;
-                                renderRpMessages();
-                            }
+                            if (lastMsg && lastMsg.id === tempAiId) lastMsg.content = streamText;
+                            scheduleRpUpdate();
                         }
                         if (evt.done && evt.chat) {
+                            completedCleanly = true;
                             updateChatInState(evt.chat);
                             STATE.user.credits = evt.credits;
                             renderHeader();
                         }
                     }
+                };
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (value) buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split("\n\n");
+                    buffer = done ? "" : (parts.pop() || "");
+                    if (parts.length) processLines(parts);
+                    if (done) break;
                 }
             } catch (err) {
-                STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
-                renderRpMessages();
+                if (!streamText) {
+                    STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
+                    renderRpMessages();
+                }
                 alert("Mesaj gönderilirken hata oluştu: " + err.message);
             } finally {
+                if (!completedCleanly && streamText) {
+                    flushRpStreamDom();
+                }
                 btn.disabled = false; btn.innerText = STATE.settings.ui_btn_send || "Gönder";
             }
         }
@@ -1576,6 +1636,24 @@
             downloadTextFile(STATE.astActiveFile.split("/").pop(), STATE.astWorkspace[STATE.astActiveFile] || "");
         }
 
+        async function saveVmConfigFromUi() {
+            const timeout_seconds = parseInt(document.getElementById("vmTimeoutInput")?.value || "120", 10);
+            const ram_mb = parseInt(document.getElementById("vmRamInput")?.value || "64", 10);
+            const cpu_limit = (document.getElementById("vmCpuInput")?.value || "0.01").trim();
+            try {
+                const res = await fetch("/api/assistant/vm-config", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ timeout_seconds, ram_mb, cpu_limit })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    const metaEl = document.getElementById("astVmMeta");
+                    if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+                }
+            } catch (e) {}
+        }
+
         async function runWorkspaceInVm() {
             if (!STATE.astActiveFile) return alert("Önce çalıştırılacak bir dosya (.py, .js, .sh) seçin.");
             if (STATE.astActiveFile.toLowerCase().endsWith(".html")) {
@@ -1586,9 +1664,13 @@
             const outEl = document.getElementById("astVmOutput");
             const metaEl = document.getElementById("astVmMeta");
             const btn = document.getElementById("wsRunVmBtn");
+            const timeout_seconds = parseInt(document.getElementById("vmTimeoutInput")?.value || "120", 10);
+            const ram_mb = parseInt(document.getElementById("vmRamInput")?.value || "64", 10);
+            const cpu_limit = (document.getElementById("vmCpuInput")?.value || "0.01").trim();
+
             wrap.classList.remove("hidden");
             outEl.className = "m-0 whitespace-pre-wrap text-zinc-300";
-            outEl.innerText = "Sanal makinede çalıştırılıyor (64 MB RAM · 0.01 CPU)...";
+            outEl.innerText = `Sanal makinede çalıştırılıyor (${ram_mb} MB RAM · ${cpu_limit} CPU · ${timeout_seconds}s)...`;
             btn.disabled = true;
             try {
                 const res = await fetch("/api/assistant/run", {
@@ -1596,7 +1678,9 @@
                     headers: {"Content-Type": "application/json"},
                     body: JSON.stringify({
                         workspace_files: STATE.astWorkspace,
-                        entry_file: STATE.astActiveFile
+                        entry_file: STATE.astActiveFile,
+                        timeout_seconds,
+                        ram_mb
                     })
                 });
                 const data = await res.json();
@@ -1605,7 +1689,7 @@
                     outEl.innerText = data.error;
                     return;
                 }
-                metaEl.innerText = `Sanal Makine (64 MB RAM · 0.01 CPU) · Çıkış: ${data.exit_code} · ${data.duration_ms} ms`;
+                metaEl.innerText = `Sanal Makine (${data.ram_mb || ram_mb} MB RAM · ${cpu_limit} CPU · ${data.timeout_seconds || timeout_seconds}s) · Çıkış: ${data.exit_code} · ${data.duration_ms} ms`;
                 const combined = [data.stdout, data.stderr ? `[STDERR]\n${data.stderr}` : ""].filter(Boolean).join("\n");
                 outEl.className = data.exit_code === 0 ? "m-0 whitespace-pre-wrap text-emerald-300" : "m-0 whitespace-pre-wrap text-rose-300";
                 outEl.innerText = combined || "(Çıktı yok)";
@@ -1851,6 +1935,7 @@
                 CODE_BLOCKS_STORE.push({ lang, filename, code: codeBody });
 
                 const isPatch = (lang === "patch");
+                const isVmConfig = (lang === "vm" && filename === "config");
                 const isHtml = (lang === "html" || filename.toLowerCase().endsWith(".html"));
                 const badgeText = filename ? `${lang.toUpperCase()} · ${filename}` : lang.toUpperCase();
 
@@ -1858,18 +1943,20 @@
                     `<div class="code-line"><span class="code-ln">${idx + 1}</span><span class="code-txt">${escapeHtml(ln)}</span></div>`
                 ).join("");
 
-                const actionBtns = isPatch
-                    ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-emerald text-[10px] font-bold">Satırları Uygula (Patch)</button>
-                       <button onclick="copyCodeBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">Kopyala</button>`
-                    : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">Kopyala</button>
-                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="px-2.5 py-1 rounded-md btn-outline-cyan text-[10px] font-bold">Kaydet</button>
-                       <button onclick="downloadCodeBlock(${blockIdx})" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">İndir</button>
-                       ${isHtml ? `<button onclick="saveCodeBlockToWorkspace(${blockIdx}, true)" class="px-2.5 py-1 rounded-md btn-outline-emerald text-[10px] font-bold">Önizle</button>` : ""}`;
+                const actionBtns = isVmConfig
+                    ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-amber text-[10px] font-bold">VM Ayarlarını Uygula</button>`
+                    : (isPatch
+                        ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-emerald text-[10px] font-bold">Satırları Uygula (Patch)</button>
+                           <button onclick="copyCodeBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">Kopyala</button>`
+                        : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">Kopyala</button>
+                           <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="px-2.5 py-1 rounded-md btn-outline-cyan text-[10px] font-bold">Kaydet</button>
+                           <button onclick="downloadCodeBlock(${blockIdx})" class="px-2.5 py-1 rounded-md btn-outline-zinc text-[10px] font-bold">İndir</button>
+                           ${isHtml ? `<button onclick="saveCodeBlockToWorkspace(${blockIdx}, true)" class="px-2.5 py-1 rounded-md btn-outline-emerald text-[10px] font-bold">Önizle</button>` : ""}`);
 
                 out += `
                 <div class="code-card">
                     <div class="code-card-header">
-                        <span class="text-[10px] font-mono font-bold ${isPatch ? 'text-emerald-300' : 'text-cyan-300'}">${escapeHtml(badgeText)}</span>
+                        <span class="text-[10px] font-mono font-bold ${isPatch ? 'text-emerald-300' : (isVmConfig ? 'text-amber-300' : 'text-cyan-300')}">${escapeHtml(badgeText)}</span>
                         <div class="flex flex-wrap items-center gap-1.5">${actionBtns}</div>
                     </div>
                     <div class="code-pre">${codeLinesHtml}</div>
@@ -1882,6 +1969,38 @@
                 out += `<div class="leading-relaxed">${formatInlineMarkdown(rest)}</div>`;
             }
             return out;
+        }
+
+        async function applyVmConfigBlock(idx, btnEl) {
+            const item = CODE_BLOCKS_STORE[idx];
+            if (!item) return;
+            const payload = {};
+            item.code.split("\n").forEach(line => {
+                const m = line.trim().match(/^(timeout|ram|cpu)\s*=\s*(.+)$/i);
+                if (!m) return;
+                const k = m[1].toLowerCase();
+                const v = m[2].trim();
+                if (k === "timeout") payload.timeout_seconds = parseInt(v, 10);
+                if (k === "ram") payload.ram_mb = parseInt(v, 10);
+                if (k === "cpu") payload.cpu_limit = v;
+            });
+            const res = await fetch("/api/assistant/vm-config", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (data.success) {
+                if (document.getElementById("vmTimeoutInput")) document.getElementById("vmTimeoutInput").value = data.timeout_seconds;
+                if (document.getElementById("vmRamInput")) document.getElementById("vmRamInput").value = data.ram_mb;
+                if (document.getElementById("vmCpuInput")) document.getElementById("vmCpuInput").value = data.cpu_limit;
+                const metaEl = document.getElementById("astVmMeta");
+                if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+                if (btnEl) {
+                    btnEl.innerText = "Uygulandı";
+                    setTimeout(() => { btnEl.innerText = "VM Ayarlarını Uygula"; }, 1800);
+                }
+            }
         }
 
         function renderAssistantSidebar() {
@@ -1929,7 +2048,9 @@
             }
             box.innerHTML = STATE.activeAstChat.messages.map((m, idx) => {
                 const isUser = m.role === "user";
-                const bodyHtml = isUser ? `<div class="whitespace-pre-wrap leading-relaxed">${escapeHtml(m.content)}</div>` : formatAssistantContent(m.content);
+                const bodyHtml = m._streamTarget
+                    ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-relaxed font-sans">${escapeHtml(m.content)}</div>`
+                    : (isUser ? `<div class="whitespace-pre-wrap leading-relaxed">${escapeHtml(m.content)}</div>` : formatAssistantContent(m.content));
                 return `
                 <div class="flex ${isUser ? 'justify-end' : 'justify-start'}">
                     <div class="${isUser ? 'max-w-[85%] lg:max-w-2xl bg-zinc-900 border border-cyan-500/45 text-white' : 'w-full max-w-[96%] lg:max-w-3xl card-surface text-zinc-200'} rounded-2xl p-3.5 text-xs lg:text-[13px] select-text">
@@ -1956,15 +2077,35 @@
                 STATE.activeAstChat = { id: null, title: content.slice(0, 32), messages: [], workspace_files: { ...STATE.astWorkspace } };
             }
             STATE.activeAstChat.messages.push({ role: "user", content });
-            STATE.activeAstChat.messages.push({ role: "assistant", content: "" });
+            STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
             renderAssistantMessages();
 
+            const box = document.getElementById("astMessagesBox");
             const codeMode = document.getElementById("astCodeMode")?.checked ?? true;
             const tempVal = parseFloat(document.getElementById("astTemp")?.value || "0.3");
             const maxTokVal = parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10);
             const sysPromptVal = (document.getElementById("astSystemPrompt")?.value || "").trim();
 
             let streamText = "";
+            let rafScheduled = false;
+            const flushAstStreamDom = () => {
+                rafScheduled = false;
+                const targetEl = document.getElementById("astStreamTarget");
+                if (targetEl) {
+                    targetEl.textContent = streamText;
+                    if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
+                        box.scrollTop = box.scrollHeight;
+                    }
+                }
+            };
+            const scheduleAstUpdate = () => {
+                if (!rafScheduled) {
+                    rafScheduled = true;
+                    requestAnimationFrame(flushAstStreamDom);
+                }
+            };
+
+            let completedCleanly = false;
             try {
                 const res = await fetch("/api/assistant/send/stream", {
                     method: "POST", headers: {"Content-Type": "application/json"},
@@ -1987,23 +2128,20 @@
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = "";
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split("\n\n");
-                    buffer = lines.pop() || "";
+                const processLines = (lines) => {
                     for (const line of lines) {
-                        if (!line.startsWith("data:")) continue;
-                        const evt = JSON.parse(line.slice(5).trim());
+                        const trimmed = line.trim();
+                        if (!trimmed.startsWith("data:")) continue;
+                        const evt = JSON.parse(trimmed.slice(5).trim());
                         if (evt.error) throw new Error(evt.error);
                         if (evt.delta) {
                             streamText += evt.delta;
                             const msgs = STATE.activeAstChat.messages;
                             msgs[msgs.length - 1].content = streamText;
-                            renderAssistantMessages();
+                            scheduleAstUpdate();
                         }
                         if (evt.done && evt.chat) {
+                            completedCleanly = true;
                             const idx = STATE.assistant_chats.findIndex(c => c.id === evt.chat.id);
                             if (idx > -1) STATE.assistant_chats[idx] = evt.chat;
                             else STATE.assistant_chats.unshift(evt.chat);
@@ -2013,10 +2151,23 @@
                             renderHeader(); renderAssistantSidebar(); renderAssistantMessages();
                         }
                     }
+                };
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (value) buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split("\n\n");
+                    buffer = done ? "" : (parts.pop() || "");
+                    if (parts.length) processLines(parts);
+                    if (done) break;
                 }
             } catch (err) {
                 alert("Bağlantı hatası: " + err.message);
             } finally {
+                if (!completedCleanly && streamText) {
+                    const msgs = STATE.activeAstChat.messages;
+                    if (msgs.length) delete msgs[msgs.length - 1]._streamTarget;
+                    renderAssistantMessages();
+                }
                 if (btn) { btn.disabled = false; btn.innerText = "Gönder"; }
             }
         }
@@ -2496,12 +2647,24 @@
         async function submitAuth(mode) {
             const username = document.getElementById("authUser").value; const password = document.getElementById("authPass").value;
             const errEl = document.getElementById("authError"); errEl.classList.add("hidden");
-            const res = await fetch(`/api/auth/${mode}`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username, password}) });
+            const res = await fetch(`/api/auth/${mode}`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ username, password, device_id: getDeviceId() })
+            });
             const data = await res.json();
             if (data.error) { errEl.innerText = data.error; errEl.classList.remove("hidden"); return; }
+            if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
             await loadInit();
         }
-        async function logout() { await fetch("/api/auth/logout", {method: "POST"}); location.reload(); }
+        async function logout() {
+            await fetch("/api/auth/logout", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ device_id: getDeviceId() })
+            });
+            location.reload();
+        }
         function openPersonaModal() {
             document.getElementById("pNameInput").value = STATE.user.persona_name || STATE.user.username;
             document.getElementById("pDescInput").value = STATE.user.persona_desc || "";

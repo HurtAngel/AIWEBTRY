@@ -7,7 +7,7 @@ import time
 import base64
 import threading
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from flask import Flask, render_template, request, jsonify, session, send_file, Response
@@ -23,6 +23,7 @@ load_dotenv(".env.local", override=False)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "nexus-ai-rp-studio-secret-key-2026")
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DB_FILE = os.path.join(BASE_DIR, "db.json")
@@ -78,7 +79,10 @@ def get_default_db():
             "demo_fallback_when_no_key": "false",
             "ui_btn_send": "Gönder",
             "ui_btn_generate_img": "Görseli Üret",
-            "ui_btn_generate_vid": "Videoyu Üret"
+            "ui_btn_generate_vid": "Videoyu Üret",
+            "vm_timeout_seconds": "120",
+            "vm_ram_mb": "64",
+            "vm_cpu_limit": "0.01"
         },
         "users": {
             "Admin": {
@@ -111,7 +115,8 @@ def get_default_db():
         "assistant_chats": {},
         "media": {},
         "global_chat": [],
-        "dms": {}
+        "dms": {},
+        "device_tokens": {}
     }
 
 
@@ -371,6 +376,16 @@ def get_current_user():
     uname = session.get("username")
     if uname and uname in DB["users"]:
         return DB["users"][uname]
+    dev_token = (request.headers.get("X-Device-Token") or request.cookies.get("nexus_device_token") or "").strip()
+    if dev_token:
+        rec = DB.get("device_tokens", {}).get(dev_token)
+        if isinstance(rec, dict):
+            u = DB["users"].get(rec.get("username"))
+            if u and not u.get("banned"):
+                session.permanent = True
+                session["username"] = u["username"]
+                rec["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                return u
     return None
 
 
@@ -1105,11 +1120,23 @@ def api_init():
     })
 
 
+def bind_device_token(username, device_id):
+    token = (device_id or "").strip() or ("dev_" + uuid.uuid4().hex)
+    DB.setdefault("device_tokens", {})[token] = {
+        "username": username,
+        "ua": (request.headers.get("User-Agent") or "")[:120],
+        "last_seen": datetime.now().strftime("%Y-%m-%d %H:%M")
+    }
+    save_db()
+    return token
+
+
 @app.route("/api/auth/login", methods=["POST"])
 def api_login():
     data = request.json or {}
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
+    device_id = (data.get("device_id") or "").strip()
 
     user = DB["users"].get(username)
     if not user or user.get("password") != password:
@@ -1117,8 +1144,12 @@ def api_login():
     if user.get("banned"):
         return jsonify({"error": "Hesabınız yönetici tarafından askıya alınmıştır."}), 403
 
+    session.permanent = True
     session["username"] = username
-    return jsonify({"success": True, "role": user.get("role", "user")})
+    dev_token = bind_device_token(username, device_id)
+    resp = jsonify({"success": True, "role": user.get("role", "user"), "device_token": dev_token})
+    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    return resp
 
 
 @app.route("/api/auth/register", methods=["POST"])
@@ -1129,6 +1160,7 @@ def api_register():
     data = request.json or {}
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
+    device_id = (data.get("device_id") or "").strip()
 
     if not username or not password or len(username) < 3:
         return jsonify({"error": "Kullanıcı adı en az 3 karakter olmalıdır."}), 400
@@ -1147,15 +1179,54 @@ def api_register():
         "persona_desc": "Standart maceracı.",
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
     }
-    save_db()
+    session.permanent = True
     session["username"] = username
-    return jsonify({"success": True})
+    dev_token = bind_device_token(username, device_id)
+    resp = jsonify({"success": True, "device_token": dev_token})
+    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    return resp
+
+
+@app.route("/api/auth/device-login", methods=["POST"])
+def api_device_login():
+    data = request.json or {}
+    dev_token = (data.get("device_id") or request.cookies.get("nexus_device_token") or "").strip()
+    if not dev_token:
+        return jsonify({"authenticated": False}), 401
+    rec = DB.get("device_tokens", {}).get(dev_token)
+    if not isinstance(rec, dict):
+        return jsonify({"authenticated": False}), 401
+    user = DB["users"].get(rec.get("username"))
+    if not user or user.get("banned"):
+        return jsonify({"authenticated": False}), 401
+    session.permanent = True
+    session["username"] = user["username"]
+    rec["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    save_db()
+    resp = jsonify({"authenticated": True, "username": user["username"]})
+    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    return resp
 
 
 @app.route("/api/auth/logout", methods=["POST"])
 def api_logout():
+    data = request.json or {}
+    dev_tokens = [
+        (data.get("device_id") or "").strip(),
+        (request.cookies.get("nexus_device_token") or "").strip(),
+        (request.headers.get("X-Device-Token") or "").strip()
+    ]
+    changed = False
+    for dt in dev_tokens:
+        if dt and dt in DB.get("device_tokens", {}):
+            del DB["device_tokens"][dt]
+            changed = True
+    if changed:
+        save_db()
     session.clear()
-    return jsonify({"success": True})
+    resp = jsonify({"success": True})
+    resp.delete_cookie("nexus_device_token")
+    return resp
 
 
 @app.route("/api/user/persona", methods=["POST"])
@@ -1781,7 +1852,14 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "   ```\n"
         "   Desteklenen komutlar: `REPLACE başlangıç-bitiş` (1-tabanlı, dahil), `INSERT_AFTER satır_no`, `DELETE başlangıç-bitiş`.\n"
         "   Birden fazla değişiklik için aynı patch bloğunda birden fazla komut yazabilirsin.\n"
-        "3. Açıklamaları kısa ve net tut; kodu daima ``` kod blokları içinde belirt."
+        f"3. Sanal Makine (VM) şu an: timeout={DB['settings'].get('vm_timeout_seconds', '120')}s, ram={DB['settings'].get('vm_ram_mb', '64')}MB, cpu={DB['settings'].get('vm_cpu_limit', '0.01')}. "
+        "Eğer kullanıcı zaman aşımı/RAM/CPU ayarını değiştirmek isterse şu bloğu yaz:\n"
+        "   ```vm:config\n"
+        "   timeout=120\n"
+        "   ram=64\n"
+        "   cpu=0.01\n"
+        "   ```\n"
+        "4. Açıklamaları kısa ve net tut; kodu daima ``` kod blokları içinde belirt."
     )
 
     files_ctx = ""
@@ -1813,6 +1891,33 @@ def api_save_assistant_workspace(chat_id):
     return jsonify({"success": True, "workspace_files": chat.get("workspace_files", {})})
 
 
+@app.route("/api/assistant/vm-config", methods=["POST"])
+@login_required
+def api_assistant_vm_config():
+    data = request.json or {}
+    if "timeout_seconds" in data:
+        try:
+            t = max(5, min(300, int(data["timeout_seconds"])))
+            DB["settings"]["vm_timeout_seconds"] = str(t)
+        except Exception:
+            pass
+    if "ram_mb" in data:
+        try:
+            r = max(32, min(512, int(data["ram_mb"])))
+            DB["settings"]["vm_ram_mb"] = str(r)
+        except Exception:
+            pass
+    if "cpu_limit" in data:
+        DB["settings"]["vm_cpu_limit"] = str(data["cpu_limit"])[:16]
+    save_db()
+    return jsonify({
+        "success": True,
+        "timeout_seconds": int(DB["settings"].get("vm_timeout_seconds", 120)),
+        "ram_mb": int(DB["settings"].get("vm_ram_mb", 64)),
+        "cpu_limit": DB["settings"].get("vm_cpu_limit", "0.01")
+    })
+
+
 @app.route("/api/assistant/run", methods=["POST"])
 @login_required
 def api_assistant_run_code():
@@ -1830,15 +1935,24 @@ def api_assistant_run_code():
     if not entry_file or entry_file not in workspace_files:
         return jsonify({"error": "Çalıştırılacak geçerli bir dosya seçin."}), 400
 
+    try:
+        timeout_sec = max(5, min(300, int(data.get("timeout_seconds") or DB["settings"].get("vm_timeout_seconds", 120))))
+    except Exception:
+        timeout_sec = 120
+    try:
+        ram_mb = max(32, min(512, int(data.get("ram_mb") or DB["settings"].get("vm_ram_mb", 64))))
+    except Exception:
+        ram_mb = 64
+
     ext = os.path.splitext(entry_file)[1].lower()
     if ext == ".py":
-        cmd = [sys.executable, entry_file]
+        cmd = [sys.executable, "-u", entry_file]
     elif ext in (".js", ".mjs"):
         cmd = ["node", entry_file]
     elif ext == ".sh":
         cmd = ["bash", entry_file]
     else:
-        return jsonify({"error": f"Sanal makine yalnızca .py, .js, .mjs veya .sh dosyalarını çalıştırabilir (HTML için Canlı Önizleme kullanın)."}), 400
+        return jsonify({"error": "Sanal makine yalnızca .py, .js, .mjs veya .sh dosyalarını çalıştırabilir (HTML için Canlı Önizleme kullanın)."}), 400
 
     tmpdir = tempfile.mkdtemp(prefix="nexus_vm_")
     start_ts = time.time()
@@ -1854,15 +1968,14 @@ def api_assistant_run_code():
 
         def set_vm_limits():
             if resource is not None:
-                # 64 MB RAM limit
-                mem_bytes = 64 * 1024 * 1024
+                # Use RLIMIT_DATA (heap) instead of RLIMIT_AS so Python 3.12 shared libs don't fail on startup
+                mem_bytes = ram_mb * 1024 * 1024
                 try:
-                    resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+                    resource.setrlimit(resource.RLIMIT_DATA, (mem_bytes, mem_bytes))
                 except Exception:
                     pass
-                # 2s CPU time limit (~0.01 CPU throttle)
                 try:
-                    resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
+                    resource.setrlimit(resource.RLIMIT_CPU, (timeout_sec, timeout_sec))
                 except Exception:
                     pass
             try:
@@ -1870,29 +1983,38 @@ def api_assistant_run_code():
             except Exception:
                 pass
 
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+
         proc = subprocess.run(
             cmd,
             cwd=tmpdir,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=timeout_sec,
+            env=env,
             preexec_fn=set_vm_limits
         )
         duration_ms = int((time.time() - start_ts) * 1000)
         return jsonify({
             "success": True,
             "exit_code": proc.returncode,
-            "stdout": (proc.stdout or "")[:12000],
-            "stderr": (proc.stderr or "")[:12000],
-            "duration_ms": duration_ms
+            "stdout": (proc.stdout or "")[:20000],
+            "stderr": (proc.stderr or "")[:20000],
+            "duration_ms": duration_ms,
+            "timeout_seconds": timeout_sec,
+            "ram_mb": ram_mb
         })
     except subprocess.TimeoutExpired:
         return jsonify({
             "success": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": "Sanal Makine Zaman Aşımı (5 saniye / 64 MB RAM / 0.01 CPU limiti aşıldı).",
-            "duration_ms": 5000
+            "stderr": f"Sanal Makine Zaman Aşımı ({timeout_sec} saniye / {ram_mb} MB RAM limiti aşıldı).",
+            "duration_ms": timeout_sec * 1000,
+            "timeout_seconds": timeout_sec,
+            "ram_mb": ram_mb
         })
     except Exception as e:
         return jsonify({"error": f"Sanal makine hatası: {str(e)}"}), 500
