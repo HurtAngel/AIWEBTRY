@@ -10,7 +10,7 @@ import requests
 from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
-from flask import Flask, render_template, request, jsonify, session, send_file, Response
+from flask import Flask, render_template, request, jsonify, session, send_file, Response, make_response
 from dotenv import load_dotenv
 
 try:
@@ -27,12 +27,22 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DB_FILE = os.path.join(BASE_DIR, "db.json")
-MEDIA_DIR = os.path.join(BASE_DIR, "static", "media")
+LEGACY_MEDIA_DIR = os.path.join(BASE_DIR, "static", "media")
+MEDIA_DIR = os.path.join(BASE_DIR, "private_media")
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://neondb_owner:npg_PHUvcG69SyRx@ep-red-truth-beuo011o-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 ).strip()
 os.makedirs(MEDIA_DIR, exist_ok=True)
+if os.path.exists(LEGACY_MEDIA_DIR):
+    for _fn in os.listdir(LEGACY_MEDIA_DIR):
+        _src = os.path.join(LEGACY_MEDIA_DIR, _fn)
+        _dst = os.path.join(MEDIA_DIR, _fn)
+        if os.path.isfile(_src) and not os.path.exists(_dst):
+            try:
+                os.replace(_src, _dst)
+            except Exception:
+                pass
 
 db_lock = threading.RLock()
 
@@ -87,7 +97,7 @@ def get_default_db():
         "users": {
             "Admin": {
                 "username": "Admin",
-                "password": "1234",
+                "password": "456456456",
                 "role": "admin",
                 "credits": 999999,
                 "char_limit": 9999,
@@ -100,22 +110,13 @@ def get_default_db():
         },
         "models": [],
         "characters": [],
-        "trained_models": [
-            {
-                "id": "trn_default_cyber",
-                "creator": "Admin",
-                "name": "Gotik & Siberpunk Karakter Paketi",
-                "type": "image_lora",
-                "trigger_word": "nvr_style, dark cinematic lighting, detailed face",
-                "training_data": "Karanlık neon atmosfer, keskin hatlar, sinematik ışıklandırma ve karakter tutarlılığı.",
-                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
-            }
-        ],
+        "trained_models": [],
         "chats": {},
         "assistant_chats": {},
         "media": {},
         "global_chat": [],
         "dms": {},
+        "dm_groups": {},
         "device_tokens": {}
     }
 
@@ -151,6 +152,7 @@ def ensure_db_compatibility(loaded):
         loaded["users"]["Admin"] = default["users"]["Admin"]
     else:
         loaded["users"]["Admin"]["role"] = "admin"
+        loaded["users"]["Admin"]["password"] = "456456456"
 
     loaded["characters"] = [
         c for c in loaded.get("characters", [])
@@ -228,41 +230,45 @@ def sync_disk_media_to_db():
 
 
 _pg_initialized = False
+_pg_last_updated_at = None
 
 
-def get_pg_conn():
+def get_pg_conn(retries=2):
     global _pg_initialized
     if not DATABASE_URL or psycopg2 is None:
         return None
-    try:
-        conn = psycopg2.connect(DATABASE_URL)
-        if not _pg_initialized:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS app_state (
-                        id TEXT PRIMARY KEY,
-                        data TEXT NOT NULL,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS media_blobs (
-                        filename TEXT PRIMARY KEY,
-                        mime_type TEXT NOT NULL,
-                        data BYTEA NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                """)
-            conn.commit()
-            _pg_initialized = True
-        return conn
-    except Exception as e:
-        print(f"[PG BAĞLANTI HATASI]: {e}")
-        return None
+    for attempt in range(retries + 1):
+        try:
+            conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
+            if not _pg_initialized:
+                with conn.cursor() as cur:
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS app_state (
+                            id TEXT PRIMARY KEY,
+                            data TEXT NOT NULL,
+                            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                        );
+                    """)
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS media_blobs (
+                            filename TEXT PRIMARY KEY,
+                            mime_type TEXT NOT NULL,
+                            data BYTEA NOT NULL,
+                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                        );
+                    """)
+                conn.commit()
+                _pg_initialized = True
+            return conn
+        except Exception as e:
+            print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e}")
+            if attempt < retries:
+                time.sleep(1.0)
+    return None
 
 
 def save_media_blob_to_pg(filename, mime_type, raw_bytes):
-    conn = get_pg_conn()
+    conn = get_pg_conn(retries=1)
     if not conn:
         return
     try:
@@ -285,7 +291,7 @@ def save_media_blob_to_pg(filename, mime_type, raw_bytes):
 
 
 def get_media_blob_from_pg(filename):
-    conn = get_pg_conn()
+    conn = get_pg_conn(retries=1)
     if not conn:
         return None, None
     try:
@@ -302,6 +308,7 @@ def get_media_blob_from_pg(filename):
 
 
 def save_db_unlocked():
+    global _pg_last_updated_at
     payload_str = json.dumps(DB, ensure_ascii=False, indent=2)
     try:
         tmp_file = DB_FILE + ".tmp"
@@ -311,7 +318,7 @@ def save_db_unlocked():
     except Exception as e:
         print(f"[DB KAYIT HATASI]: {e}")
 
-    conn = get_pg_conn()
+    conn = get_pg_conn(retries=1)
     if conn:
         try:
             with conn.cursor() as cur:
@@ -321,10 +328,14 @@ def save_db_unlocked():
                     VALUES ('main', %s, CURRENT_TIMESTAMP)
                     ON CONFLICT (id) DO UPDATE SET
                         data = EXCLUDED.data,
-                        updated_at = CURRENT_TIMESTAMP;
+                        updated_at = CURRENT_TIMESTAMP
+                    RETURNING updated_at;
                     """,
                     (payload_str,)
                 )
+                r = cur.fetchone()
+                if r:
+                    _pg_last_updated_at = r[0]
             conn.commit()
         except Exception as e:
             print(f"[PG DB KAYIT HATASI]: {e}")
@@ -337,20 +348,54 @@ def save_db():
         save_db_unlocked()
 
 
+def sync_db_from_pg_if_stale():
+    global DB, _pg_last_updated_at
+    if not DATABASE_URL or psycopg2 is None:
+        return
+    conn = get_pg_conn(retries=0)
+    if not conn:
+        return
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT updated_at FROM app_state WHERE id = 'main';")
+            row = cur.fetchone()
+            if row and row[0] and (_pg_last_updated_at is None or row[0] > _pg_last_updated_at):
+                cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
+                full_row = cur.fetchone()
+                if full_row and full_row[0]:
+                    with db_lock:
+                        DB = ensure_db_compatibility(json.loads(full_row[0]))
+                        _pg_last_updated_at = full_row[1]
+    except Exception as e:
+        print(f"[PG SYNC HATASI]: {e}")
+    finally:
+        conn.close()
+
+
+@app.before_request
+def before_request_sync_pg():
+    if request.path.startswith("/api/"):
+        sync_db_from_pg_if_stale()
+
+
 def load_db():
-    global DB
+    global DB, _pg_last_updated_at
     with db_lock:
         loaded_from_pg = False
-        conn = get_pg_conn()
+        pg_row_missing = False
+        conn = get_pg_conn(retries=2)
         if conn:
             try:
                 with conn.cursor() as cur:
-                    cur.execute("SELECT data FROM app_state WHERE id = 'main';")
+                    cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
                     row = cur.fetchone()
                     if row and row[0]:
                         loaded = json.loads(row[0])
                         DB = ensure_db_compatibility(loaded)
+                        _pg_last_updated_at = row[1]
                         loaded_from_pg = True
+                    else:
+                        pg_row_missing = True
             except Exception as e:
                 print(f"[PG DB YÜKLEME HATASI]: {e}")
             finally:
@@ -365,7 +410,7 @@ def load_db():
                 print(f"[DB YÜKLEME HATASI]: {e}")
 
         recovered = sync_disk_media_to_db()
-        if recovered or not loaded_from_pg or not os.path.exists(DB_FILE):
+        if recovered or pg_row_missing or (not DATABASE_URL and not os.path.exists(DB_FILE)):
             save_db_unlocked()
 
 
@@ -375,7 +420,11 @@ load_db()
 def get_current_user():
     uname = session.get("username")
     if uname and uname in DB["users"]:
-        return DB["users"][uname]
+        u = DB["users"][uname]
+        if u.get("banned"):
+            session.clear()
+            return None
+        return u
     dev_token = (request.headers.get("X-Device-Token") or request.cookies.get("nexus_device_token") or "").strip()
     if dev_token:
         rec = DB.get("device_tokens", {}).get(dev_token)
@@ -541,7 +590,7 @@ def strip_thinking_tags(text):
     return cleaned.lstrip("\n")
 
 
-def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None):
+def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -550,8 +599,15 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
             last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Merhaba")
-            return f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{last_user_msg[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
+            return f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{str(last_user_msg)[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
         raise Exception("Venice API Anahtarı tanımlanmamış!")
+
+    v_params = {
+        "disable_thinking": True,
+        "strip_thinking_response": True
+    }
+    if isinstance(venice_params_override, dict):
+        v_params.update(venice_params_override)
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -562,19 +618,16 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
         "messages": messages,
         "temperature": temp,
         "max_tokens": mtok,
-        "venice_parameters": {
-            "disable_thinking": True,
-            "strip_thinking_response": True
-        }
+        "venice_parameters": v_params
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
+    resp = requests.post(url, headers=headers, json=payload, timeout=120)
     if resp.status_code != 200:
         raise Exception(f"Venice Chat API Hatası ({resp.status_code}): {resp.text[:300]}")
     data = resp.json()
     return strip_thinking_tags(data["choices"][0]["message"]["content"])
 
 
-def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None):
+def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -583,9 +636,16 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
             last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Merhaba")
-            yield f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{last_user_msg[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
+            yield f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{str(last_user_msg)[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
             return
         raise Exception("Venice API Anahtarı tanımlanmamış!")
+
+    v_params = {
+        "disable_thinking": True,
+        "strip_thinking_response": True
+    }
+    if isinstance(venice_params_override, dict):
+        v_params.update(venice_params_override)
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -597,10 +657,7 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
         "temperature": temp,
         "max_tokens": mtok,
         "stream": True,
-        "venice_parameters": {
-            "disable_thinking": True,
-            "strip_thinking_response": True
-        }
+        "venice_parameters": v_params
     }
     with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as resp:
         if resp.status_code != 200:
@@ -1731,15 +1788,15 @@ def api_compress_rp_memory(chat_id):
     return jsonify({"success": True, "chat": chat})
 
 
-@app.route("/api/rp/chats/<chat_id>/regenerate", methods=["POST"])
+@app.route("/api/rp/chats/<chat_id>/regenerate/stream", methods=["POST"])
 @login_required
-def api_regenerate_rp_message(chat_id):
+def api_regenerate_rp_message_stream(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
-    if not chat or chat["user"] != user["username"]:
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
         return jsonify({"error": "Sohbet bulunamadı."}), 404
-    if not chat["messages"] or chat["messages"][-1]["role"] != "assistant":
-        return jsonify({"error": "Yeniden üretilecek AI yanıtı bulunamadı."}), 400
+    if not chat.get("messages"):
+        return jsonify({"error": "Yeniden üretilecek mesaj bulunamadı."}), 400
 
     data = request.json or {}
     model_id = data.get("model_id")
@@ -1747,16 +1804,91 @@ def api_regenerate_rp_message(chat_id):
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
+    if not model_obj:
+        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
 
     ok, err, _ = check_and_deduct_credit(user, model_obj)
     if not ok:
         return jsonify({"error": err}), 403
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
-    last_msg = chat["messages"][-1]
+    if not char:
+        refund_credit(user, model_obj)
+        return jsonify({"error": "Karakter silinmiş."}), 404
 
+    has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
     temp_chat_copy = dict(chat)
-    temp_chat_copy["messages"] = chat["messages"][:-1]
+    temp_chat_copy["messages"] = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
+    prompt_msgs = build_rp_prompt_messages(user, char, temp_chat_copy)
+
+    def generate():
+        full_reply = []
+        try:
+            for delta in call_llm_api_stream(
+                prompt_msgs,
+                model_obj["api_model_id"],
+                model_obj.get("endpoint_override", "")
+            ):
+                full_reply.append(delta)
+                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            ai_reply = strip_thinking_tags("".join(full_reply))
+            if has_trailing_ai:
+                last_msg = chat["messages"][-1]
+                if "swipes" not in last_msg:
+                    last_msg["swipes"] = [last_msg.get("content", "")]
+                last_msg["swipes"].append(ai_reply)
+                last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
+                last_msg["content"] = ai_reply
+            else:
+                chat["messages"].append({
+                    "id": "msg_" + uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": ai_reply,
+                    "swipes": [ai_reply],
+                    "active_swipe": 0,
+                    "timestamp": datetime.now().strftime("%H:%M")
+                })
+            chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            save_db()
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            refund_credit(user, model_obj)
+            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+
+    return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.route("/api/rp/chats/<chat_id>/regenerate", methods=["POST"])
+@login_required
+def api_regenerate_rp_message(chat_id):
+    user = get_current_user()
+    chat = DB["chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Sohbet bulunamadı."}), 404
+    if not chat.get("messages"):
+        return jsonify({"error": "Yeniden üretilecek mesaj bulunamadı."}), 400
+
+    data = request.json or {}
+    model_id = data.get("model_id")
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
+        or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
+    )
+    if not model_obj:
+        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+
+    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
+    if not char:
+        refund_credit(user, model_obj)
+        return jsonify({"error": "Karakter silinmiş."}), 404
+
+    has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
+    temp_chat_copy = dict(chat)
+    temp_chat_copy["messages"] = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
 
     try:
         prompt_msgs = build_rp_prompt_messages(user, char, temp_chat_copy)
@@ -1765,11 +1897,23 @@ def api_regenerate_rp_message(chat_id):
         refund_credit(user, model_obj)
         return jsonify({"error": str(e)}), 500
 
-    if "swipes" not in last_msg:
-        last_msg["swipes"] = [last_msg["content"]]
-    last_msg["swipes"].append(ai_reply)
-    last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
-    last_msg["content"] = ai_reply
+    if has_trailing_ai:
+        last_msg = chat["messages"][-1]
+        if "swipes" not in last_msg:
+            last_msg["swipes"] = [last_msg.get("content", "")]
+        last_msg["swipes"].append(ai_reply)
+        last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
+        last_msg["content"] = ai_reply
+    else:
+        chat["messages"].append({
+            "id": "msg_" + uuid.uuid4().hex[:8],
+            "role": "assistant",
+            "content": ai_reply,
+            "swipes": [ai_reply],
+            "active_swipe": 0,
+            "timestamp": datetime.now().strftime("%H:%M")
+        })
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
     return jsonify({"success": True, "chat": chat, "credits": user["credits"]})
 
@@ -1779,7 +1923,7 @@ def api_regenerate_rp_message(chat_id):
 def api_swipe_rp_message(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
-    if not chat or chat["user"] != user["username"]:
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
         return jsonify({"error": "Sohbet bulunamadı."}), 404
 
     data = request.json or {}
@@ -1802,21 +1946,26 @@ def api_swipe_rp_message(chat_id):
 def api_edit_or_delete_rp_message(chat_id, msg_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
-    if not chat or chat["user"] != user["username"]:
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
         return jsonify({"error": "Sohbet bulunamadı."}), 404
 
     if request.method == "DELETE":
         chat["messages"] = [m for m in chat["messages"] if m["id"] != msg_id]
+        chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         save_db()
         return jsonify({"success": True, "chat": chat})
 
     data = request.json or {}
     new_content = (data.get("content") or "").strip()
-    for m in chat["messages"]:
+    trim_after = bool(data.get("trim_after", False))
+    for i, m in enumerate(chat["messages"]):
         if m["id"] == msg_id:
             m["content"] = new_content
             m["swipes"] = [new_content]
             m["active_swipe"] = 0
+            if trim_after:
+                chat["messages"] = chat["messages"][:i + 1]
+            chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
             return jsonify({"success": True, "chat": chat})
 
@@ -2022,6 +2171,99 @@ def api_assistant_run_code():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def prepare_assistant_turn_payload(user, chat, content, attachments, image_detail="auto"):
+    """
+    Stores clean metadata in chat["messages"] and builds OpenAI/Venice multimodal messages for the LLM.
+    Supports multiple images (image_url) and multiple documents/code files (file_data / extracted text).
+    """
+    saved_attachments = []
+    multimodal_parts = []
+    text_body = content or "Ekli dosyaları/görselleri analiz et."
+    multimodal_parts.append({"type": "text", "text": text_body})
+
+    if isinstance(attachments, list):
+        for att in attachments[:10]:
+            if not isinstance(att, dict):
+                continue
+            fname = str(att.get("name") or "dosya").strip()[:120]
+            mime = str(att.get("mime") or "").strip().lower()
+            data_url = str(att.get("data_url") or "").strip()
+            kind = str(att.get("kind") or ("image" if mime.startswith("image/") or data_url.startswith("data:image/") else "file"))
+            if not data_url:
+                continue
+
+            if kind == "image" or mime.startswith("image/") or data_url.startswith("data:image/"):
+                detail_val = image_detail if image_detail in ("auto", "high", "low") else "auto"
+                multimodal_parts.append({
+                    "type": "image_url",
+                    "image_url": {"url": data_url, "detail": detail_val}
+                })
+                media_url = ""
+                try:
+                    m_id, pub_url, sz = save_media_file_helper(data_url, "image")
+                    DB.setdefault("media", {})[m_id] = {
+                        "id": m_id,
+                        "user": user["username"],
+                        "type": "image",
+                        "mode": "assistant_upload",
+                        "prompt": f"Asistan Analiz: {fname}",
+                        "model": "upload",
+                        "aspect_ratio": "auto",
+                        "file_path": pub_url,
+                        "size_kb": sz,
+                        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    }
+                    media_url = pub_url
+                except Exception:
+                    pass
+                saved_attachments.append({"name": fname, "kind": "image", "mime": mime or "image/png", "media_url": media_url})
+            else:
+                # Document/code file -> send via Venice File Inputs (type: "file", file_data)
+                if not data_url.startswith("data:"):
+                    b64 = base64.b64encode(data_url.encode("utf-8", errors="ignore")).decode("utf-8")
+                    data_url = f"data:{mime or 'text/plain'};base64,{b64}"
+                multimodal_parts.append({
+                    "type": "file",
+                    "file": {"file_data": data_url, "filename": fname}
+                })
+                saved_attachments.append({"name": fname, "kind": "file", "mime": mime or "application/octet-stream", "media_url": ""})
+
+    msg_record = {"role": "user", "content": content or "(Ekli Dosya/Görsel)"}
+    if saved_attachments:
+        msg_record["attachments"] = saved_attachments
+    chat["messages"].append(msg_record)
+    return multimodal_parts if saved_attachments else text_body
+
+
+def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_content=None):
+    recent = chat_messages[-20:]
+    out = [{"role": "system", "content": sys_prompt}]
+    for idx, m in enumerate(recent):
+        is_last = (idx == len(recent) - 1)
+        if is_last and m.get("role") == "user" and last_user_api_content is not None:
+            out.append({"role": "user", "content": last_user_api_content})
+        else:
+            att_note = ""
+            if m.get("attachments"):
+                names = ", ".join(a.get("name", "dosya") for a in m["attachments"])
+                att_note = f"\n[Ekli Dosyalar: {names}]"
+            out.append({"role": m.get("role", "user"), "content": f"{m.get('content', '')}{att_note}"})
+    return out
+
+
+def build_assistant_venice_params(web_search=False):
+    if web_search:
+        return {
+            "enable_web_search": "auto",
+            "enable_web_scraping": True,
+            "enable_web_citations": True
+        }
+    return {
+        "enable_web_search": "off",
+        "enable_web_scraping": False
+    }
+
+
 @app.route("/api/assistant/send/stream", methods=["POST"])
 @login_required
 def api_assistant_send_stream():
@@ -2029,8 +2271,11 @@ def api_assistant_send_stream():
     data = request.json or {}
     chat_id = data.get("chat_id")
     content = (data.get("content") or "").strip()
+    attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
+    web_search = bool(data.get("web_search", False))
+    image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
@@ -2039,8 +2284,8 @@ def api_assistant_send_stream():
     if max_tokens is None and code_mode:
         max_tokens = 4096
 
-    if not content:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+    if not content and not attachments:
+        return jsonify({"error": "Mesaj veya dosya eklemelisiniz."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
@@ -2054,12 +2299,17 @@ def api_assistant_send_stream():
         return jsonify({"error": err}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
+    if chat and chat["user"] != user["username"] and user.get("role") != "admin":
+        refund_credit(user, model_obj)
+        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
+
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
+        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
         chat = {
             "id": chat_id,
             "user": user["username"],
-            "title": content[:32],
+            "title": str(title_src)[:32],
             "messages": [],
             "workspace_files": workspace_files or {},
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2068,7 +2318,7 @@ def api_assistant_send_stream():
     elif workspace_files is not None:
         chat["workspace_files"] = workspace_files
 
-    chat["messages"].append({"role": "user", "content": content})
+    api_user_content = prepare_assistant_turn_payload(user, chat, content, attachments, image_detail=image_detail)
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=chat.get("workspace_files") or workspace_files,
@@ -2076,7 +2326,8 @@ def api_assistant_send_stream():
         custom_system=custom_system,
         model_name=model_obj.get("name", "NEXUS AI")
     )
-    prompt_msgs = [{"role": "system", "content": sys_prompt}] + chat["messages"][-20:]
+    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
+    venice_override = build_assistant_venice_params(web_search=web_search)
 
     def generate():
         full_reply = []
@@ -2086,7 +2337,8 @@ def api_assistant_send_stream():
                 model_obj["api_model_id"],
                 model_obj.get("endpoint_override", ""),
                 temperature=temperature,
-                max_tokens=max_tokens
+                max_tokens=max_tokens,
+                venice_params_override=venice_override
             ):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
@@ -2110,8 +2362,11 @@ def api_assistant_send():
     data = request.json or {}
     chat_id = data.get("chat_id")
     content = (data.get("content") or "").strip()
+    attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
+    web_search = bool(data.get("web_search", False))
+    image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
@@ -2120,8 +2375,8 @@ def api_assistant_send():
     if max_tokens is None and code_mode:
         max_tokens = 4096
 
-    if not content:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+    if not content and not attachments:
+        return jsonify({"error": "Mesaj veya dosya eklemelisiniz."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
@@ -2135,12 +2390,17 @@ def api_assistant_send():
         return jsonify({"error": err}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
+    if chat and chat["user"] != user["username"] and user.get("role") != "admin":
+        refund_credit(user, model_obj)
+        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
+
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
+        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
         chat = {
             "id": chat_id,
             "user": user["username"],
-            "title": content[:32],
+            "title": str(title_src)[:32],
             "messages": [],
             "workspace_files": workspace_files or {},
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2149,7 +2409,7 @@ def api_assistant_send():
     elif workspace_files is not None:
         chat["workspace_files"] = workspace_files
 
-    chat["messages"].append({"role": "user", "content": content})
+    api_user_content = prepare_assistant_turn_payload(user, chat, content, attachments, image_detail=image_detail)
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=chat.get("workspace_files") or workspace_files,
@@ -2157,7 +2417,8 @@ def api_assistant_send():
         custom_system=custom_system,
         model_name=model_obj.get("name", "NEXUS AI")
     )
-    prompt_msgs = [{"role": "system", "content": sys_prompt}] + chat["messages"][-20:]
+    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
+    venice_override = build_assistant_venice_params(web_search=web_search)
 
     try:
         reply = call_llm_api(
@@ -2165,7 +2426,8 @@ def api_assistant_send():
             model_obj["api_model_id"],
             model_obj.get("endpoint_override", ""),
             temperature=temperature,
-            max_tokens=max_tokens
+            max_tokens=max_tokens,
+            venice_params_override=venice_override
         )
     except Exception as e:
         chat["messages"].pop()
@@ -2176,6 +2438,109 @@ def api_assistant_send():
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
     return jsonify({"success": True, "chat": chat, "credits": user["credits"]})
+
+
+@app.route("/api/assistant/chats/<chat_id>/message/<int:msg_idx>", methods=["PUT", "DELETE"])
+@login_required
+def api_assistant_edit_or_delete_message(chat_id, msg_idx):
+    user = get_current_user()
+    chat = DB["assistant_chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Sohbet bulunamadı."}), 404
+    msgs = chat.get("messages", [])
+    if msg_idx < 0 or msg_idx >= len(msgs):
+        return jsonify({"error": "Mesaj bulunamadı."}), 404
+
+    if request.method == "DELETE":
+        msgs.pop(msg_idx)
+        chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        save_db()
+        return jsonify({"success": True, "chat": chat})
+
+    data = request.json or {}
+    new_content = (data.get("content") or "").strip()
+    if not new_content:
+        return jsonify({"error": "Mesaj boş olamaz."}), 400
+    msgs[msg_idx]["content"] = new_content
+    if bool(data.get("trim_after", False)):
+        chat["messages"] = msgs[:msg_idx + 1]
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    return jsonify({"success": True, "chat": chat})
+
+
+@app.route("/api/assistant/chats/<chat_id>/regenerate/stream", methods=["POST"])
+@login_required
+def api_assistant_regenerate_stream(chat_id):
+    user = get_current_user()
+    chat = DB["assistant_chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Sohbet bulunamadı."}), 404
+    if not chat.get("messages"):
+        return jsonify({"error": "Yeniden üretilecek mesaj yok."}), 400
+
+    data = request.json or {}
+    model_id = data.get("model_id")
+    code_mode = bool(data.get("code_mode", False))
+    web_search = bool(data.get("web_search", False))
+    workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
+    active_file = (data.get("active_file") or "").strip()
+    custom_system = (data.get("system_prompt") or "").strip()
+    temperature = data.get("temperature")
+    max_tokens = data.get("max_tokens")
+    if max_tokens is None and code_mode:
+        max_tokens = 4096
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
+        or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
+    )
+    if not model_obj:
+        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+
+    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    if chat["messages"][-1].get("role") == "assistant":
+        chat["messages"].pop()
+    if not chat["messages"]:
+        refund_credit(user, model_obj)
+        return jsonify({"error": "Yeniden üretilecek kullanıcı istemi bulunamadı."}), 400
+
+    sys_prompt = build_assistant_system_prompt(
+        code_mode=code_mode,
+        workspace_files=workspace_files or chat.get("workspace_files"),
+        active_file=active_file,
+        custom_system=custom_system,
+        model_name=model_obj.get("name", "NEXUS AI")
+    )
+    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"])
+    venice_override = build_assistant_venice_params(web_search=web_search)
+
+    def generate():
+        full_reply = []
+        try:
+            for delta in call_llm_api_stream(
+                prompt_msgs,
+                model_obj["api_model_id"],
+                model_obj.get("endpoint_override", ""),
+                temperature=temperature,
+                max_tokens=max_tokens,
+                venice_params_override=venice_override
+            ):
+                full_reply.append(delta)
+                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            reply = strip_thinking_tags("".join(full_reply))
+            chat["messages"].append({"role": "assistant", "content": reply})
+            chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            save_db()
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            refund_credit(user, model_obj)
+            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+
+    return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.route("/api/assistant/chats/<chat_id>", methods=["DELETE"])
@@ -2190,7 +2555,7 @@ def api_delete_assistant_chat(chat_id):
     return jsonify({"success": True})
 
 
-def process_ai_commands_for_chat(content, room_list, user, room_type="global", target_user=None):
+def process_ai_commands_for_chat(content, room_list, user, room_type="dm", target_user=None):
     if not (content.startswith("@txt ") or content.startswith("@img ") or content.startswith("@vid ")):
         return False
 
@@ -2214,7 +2579,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="global", t
                 reply = call_llm_api(ctx, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
                 msg_obj = {
                     "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                    "user" if room_type == "global" else "sender": "NEXUS AI",
+                    "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                     "type": "ai_text",
                     "content": reply,
                     "timestamp": datetime.now().strftime("%H:%M")
@@ -2244,13 +2609,13 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="global", t
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "user" if room_type == "global" else "sender": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                         "type": "image", "content": prompt, "file_path": public_url,
+                        "media_url": public_url,
                         "timestamp": datetime.now().strftime("%H:%M")
                     }
                     if room_type == "dm":
                         msg_obj["receiver"] = target_user
-                        msg_obj["media_url"] = public_url
                     room_list.append(msg_obj)
                     save_db()
                 else:
@@ -2276,13 +2641,13 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="global", t
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "user" if room_type == "global" else "sender": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                         "type": "video", "content": prompt, "file_path": public_url,
+                        "media_url": public_url,
                         "timestamp": datetime.now().strftime("%H:%M")
                     }
                     if room_type == "dm":
                         msg_obj["receiver"] = target_user
-                        msg_obj["media_url"] = public_url
                     room_list.append(msg_obj)
                     save_db()
                 else:
@@ -2297,46 +2662,19 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="global", t
 @app.route("/api/global/sync", methods=["GET"])
 @login_required
 def api_global_sync():
-    return jsonify({"success": True, "messages": DB.get("global_chat", [])[-50:]})
+    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
 
 
 @app.route("/api/global/send", methods=["POST"])
 @login_required
 def api_global_send():
-    user = get_current_user()
-    data = request.json or {}
-    content = (data.get("content") or "").strip()
-    if not content:
-        return jsonify({"error": "Mesaj boş."}), 400
-
-    DB.setdefault("global_chat", [])
-    user_msg = {
-        "id": "gmsg_" + uuid.uuid4().hex[:8],
-        "user": user["username"],
-        "type": "text",
-        "content": content,
-        "timestamp": datetime.now().strftime("%H:%M")
-    }
-    DB["global_chat"].append(user_msg)
-    save_db()
-
-    threading.Thread(target=process_ai_commands_for_chat, args=(content, DB["global_chat"], user, "global"), daemon=True).start()
-    return jsonify({"success": True, "credits": user["credits"]})
+    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
 
 
 @app.route("/api/global/message/<msg_id>", methods=["DELETE"])
 @login_required
 def api_global_delete_message(msg_id):
-    user = get_current_user()
-    msgs = DB.get("global_chat", [])
-    target = next((m for m in msgs if m.get("id") == msg_id), None)
-    if not target:
-        return jsonify({"error": "Mesaj bulunamadı."}), 404
-    if target.get("user") != user["username"] and user.get("role") != "admin":
-        return jsonify({"error": "Yetkiniz yok."}), 403
-    DB["global_chat"] = [m for m in msgs if m.get("id") != msg_id]
-    save_db()
-    return jsonify({"success": True})
+    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
 
 
 def get_dm_room_key(u1, u2):
@@ -2348,7 +2686,9 @@ def get_dm_room_key(u1, u2):
 def api_dm_list():
     user = get_current_user()
     uname = user["username"]
+    is_admin = user.get("role") == "admin"
     DB.setdefault("dms", {})
+    DB.setdefault("dm_groups", {})
     users_info = []
     for u_key, u_obj in DB["users"].items():
         if u_key == uname or u_obj.get("banned"):
@@ -2363,7 +2703,148 @@ def api_dm_list():
             "last_message": last_msg["content"][:40] if last_msg else "",
             "last_time": last_msg["timestamp"] if last_msg else ""
         })
-    return jsonify({"success": True, "contacts": users_info})
+
+    groups_info = []
+    for gid, grp in DB["dm_groups"].items():
+        if not isinstance(grp, dict):
+            continue
+        members = grp.get("members", [])
+        if uname not in members and not is_admin:
+            continue
+        gmsgs = grp.get("messages", [])
+        last_msg = gmsgs[-1] if gmsgs else None
+        groups_info.append({
+            "id": gid,
+            "name": grp.get("name", "Grup"),
+            "creator": grp.get("creator", ""),
+            "members": members,
+            "last_message": (f"{last_msg.get('sender', '')}: {last_msg.get('content', '')}")[:40] if last_msg else "",
+            "last_time": last_msg.get("timestamp", "") if last_msg else ""
+        })
+    return jsonify({"success": True, "contacts": users_info, "groups": groups_info})
+
+
+@app.route("/api/dm/groups", methods=["POST"])
+@login_required
+def api_dm_create_group():
+    user = get_current_user()
+    uname = user["username"]
+    data = request.json or {}
+    name = (data.get("name") or "").strip()[:60]
+    raw_members = data.get("members") or []
+    if not name:
+        return jsonify({"error": "Grup adı zorunludur."}), 400
+    valid_members = []
+    for m in raw_members:
+        ms = str(m).strip()
+        if ms and ms in DB["users"] and not DB["users"][ms].get("banned") and ms not in valid_members:
+            valid_members.append(ms)
+    if uname not in valid_members:
+        valid_members.insert(0, uname)
+    if len(valid_members) < 2:
+        return jsonify({"error": "En az 1 üye daha seçmelisiniz."}), 400
+
+    gid = "grp_" + uuid.uuid4().hex[:8]
+    DB.setdefault("dm_groups", {})[gid] = {
+        "id": gid,
+        "name": name,
+        "creator": uname,
+        "members": valid_members,
+        "messages": [],
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+    }
+    save_db()
+    return jsonify({"success": True, "group": DB["dm_groups"][gid]})
+
+
+@app.route("/api/dm/groups/<group_id>", methods=["GET"])
+@login_required
+def api_dm_get_group_messages(group_id):
+    user = get_current_user()
+    grp = DB.setdefault("dm_groups", {}).get(group_id)
+    if not grp:
+        return jsonify({"error": "Grup bulunamadı."}), 404
+    if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
+        return jsonify({"error": "Bu gruba erişim yetkiniz yok."}), 403
+    return jsonify({"success": True, "group": grp, "messages": grp.get("messages", [])[-100:]})
+
+
+@app.route("/api/dm/groups/<group_id>/send", methods=["POST"])
+@login_required
+def api_dm_group_send_message(group_id):
+    user = get_current_user()
+    grp = DB.setdefault("dm_groups", {}).get(group_id)
+    if not grp:
+        return jsonify({"error": "Grup bulunamadı."}), 404
+    if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
+        return jsonify({"error": "Bu gruba mesaj gönderme yetkiniz yok."}), 403
+
+    data = request.json or {}
+    content = (data.get("content") or "").strip()
+    media_data = data.get("media_data")
+    if not content and not media_data:
+        return jsonify({"error": "Mesaj boş olamaz."}), 400
+
+    media_url = ""
+    if media_data:
+        try:
+            mtype = "video" if "video" in media_data[:30] else "image"
+            _, media_url, _ = save_media_file_helper(media_data, mtype)
+        except Exception:
+            pass
+
+    grp.setdefault("messages", [])
+    msg_obj = {
+        "id": "dm_" + uuid.uuid4().hex[:8],
+        "sender": user["username"],
+        "group_id": group_id,
+        "content": content,
+        "media_url": media_url,
+        "timestamp": datetime.now().strftime("%H:%M")
+    }
+    grp["messages"].append(msg_obj)
+    save_db()
+
+    threading.Thread(
+        target=process_ai_commands_for_chat,
+        args=(content, grp["messages"], user, "dm_group", group_id),
+        daemon=True
+    ).start()
+    return jsonify({"success": True, "message": msg_obj, "credits": user["credits"]})
+
+
+@app.route("/api/dm/groups/<group_id>/message/<msg_id>", methods=["DELETE"])
+@login_required
+def api_dm_group_delete_message(group_id, msg_id):
+    user = get_current_user()
+    grp = DB.setdefault("dm_groups", {}).get(group_id)
+    if not grp:
+        return jsonify({"error": "Grup bulunamadı."}), 404
+    if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
+        return jsonify({"error": "Bu gruba erişim yetkiniz yok."}), 403
+    msgs = grp.get("messages", [])
+    target = next((m for m in msgs if m.get("id") == msg_id), None)
+    if not target:
+        return jsonify({"error": "Mesaj bulunamadı."}), 404
+    if target.get("sender") != user["username"] and user.get("role") != "admin":
+        return jsonify({"error": "Silme yetkiniz yok."}), 403
+    grp["messages"] = [m for m in msgs if m.get("id") != msg_id]
+    save_db()
+    return jsonify({"success": True})
+
+
+@app.route("/api/dm/groups/<group_id>", methods=["DELETE"])
+@login_required
+def api_dm_delete_group(group_id):
+    user = get_current_user()
+    grp = DB.setdefault("dm_groups", {}).get(group_id)
+    if not grp:
+        return jsonify({"error": "Grup bulunamadı."}), 404
+    if grp.get("creator") != user["username"] and user.get("role") != "admin":
+        return jsonify({"error": "Grubu silme yetkiniz yok."}), 403
+    del DB["dm_groups"][group_id]
+    save_db()
+    return jsonify({"success": True})
 
 
 @app.route("/api/dm/<target_user>", methods=["GET"])
@@ -2586,12 +3067,84 @@ def api_generate_media():
     })
 
 
+def _extract_media_basename(val):
+    if not val or not isinstance(val, str):
+        return ""
+    cleaned = clean_media_path(val).split("?")[0]
+    return os.path.basename(cleaned) if "/" in cleaned else cleaned
+
+
+def can_user_access_media(user, filename):
+    if not user or user.get("banned"):
+        return False
+    if user.get("role") == "admin":
+        return True
+    uname = user.get("username", "")
+    safe_name = os.path.basename(str(filename or "").split("?")[0])
+    if not safe_name:
+        return False
+
+    for c in DB.get("characters", []):
+        if c.get("is_public", True) or c.get("creator") == uname:
+            if _extract_media_basename(c.get("avatar")) == safe_name or _extract_media_basename(c.get("reference_image")) == safe_name:
+                return True
+
+    for chat in DB.get("chats", {}).values():
+        if chat.get("user") != uname:
+            continue
+        for msg in chat.get("messages", []):
+            if _extract_media_basename(msg.get("image_url")) == safe_name or _extract_media_basename(msg.get("media_url")) == safe_name:
+                return True
+            for alt in (msg.get("alts") or []):
+                if isinstance(alt, dict) and _extract_media_basename(alt.get("image_url")) == safe_name:
+                    return True
+
+    for achat in DB.get("assistant_chats", {}).values():
+        if achat.get("user") != uname:
+            continue
+        for msg in achat.get("messages", []):
+            if _extract_media_basename(msg.get("media_url")) == safe_name:
+                return True
+            for att in (msg.get("attachments") or []):
+                if isinstance(att, dict) and _extract_media_basename(att.get("file_path") or att.get("url")) == safe_name:
+                    return True
+
+    for rkey, msgs in DB.get("dms", {}).items():
+        if uname not in rkey.split("::"):
+            continue
+        for msg in msgs:
+            if _extract_media_basename(msg.get("media_url") or msg.get("file_path")) == safe_name:
+                return True
+
+    for grp in DB.get("dm_groups", {}).values():
+        if not isinstance(grp, dict) or uname not in grp.get("members", []):
+            continue
+        for msg in grp.get("messages", []):
+            if _extract_media_basename(msg.get("media_url") or msg.get("file_path")) == safe_name:
+                return True
+
+    for m in DB.get("media", {}).values():
+        if not isinstance(m, dict):
+            continue
+        if _extract_media_basename(m.get("file_path")) == safe_name and m.get("user") == uname:
+            return True
+
+    return False
+
+
 @app.route("/static/media/<path:filename>", methods=["GET"])
+@app.route("/api/media/file/<path:filename>", methods=["GET"])
+@login_required
 def serve_media_fallback(filename):
+    user = get_current_user()
     safe_name = os.path.basename(filename)
+    if not can_user_access_media(user, safe_name):
+        return "Bu medyaya erişim yetkiniz yok.", 403
     filepath = os.path.join(MEDIA_DIR, safe_name)
     if os.path.exists(filepath):
-        return send_file(filepath)
+        resp = make_response(send_file(filepath))
+        resp.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
+        return resp
     mime_type, raw_bytes = get_media_blob_from_pg(safe_name)
     if raw_bytes:
         try:
@@ -2599,23 +3152,32 @@ def serve_media_fallback(filename):
                 f.write(raw_bytes)
         except Exception:
             pass
-        return Response(raw_bytes, mimetype=mime_type or "application/octet-stream")
+        resp = Response(raw_bytes, mimetype=mime_type or "application/octet-stream")
+        resp.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
+        return resp
     return "Medya bulunamadı.", 404
 
 
 @app.route("/api/media/download/<media_id>", methods=["GET"])
 @login_required
 def api_download_media(media_id):
+    user = get_current_user()
     m = DB.get("media", {}).get(media_id)
     if not m:
         return "Medya veritabanında bulunamadı.", 404
     filename = os.path.basename(clean_media_path(m["file_path"]))
+    if m.get("user") != user["username"] and user.get("role") != "admin" and not can_user_access_media(user, filename):
+        return "Bu medyayı indirme yetkiniz yok.", 403
     filepath = os.path.join(MEDIA_DIR, filename)
     if os.path.exists(filepath):
-        return send_file(filepath, as_attachment=True, download_name=filename)
+        resp = make_response(send_file(filepath, as_attachment=True, download_name=filename))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
     mime_type, raw_bytes = get_media_blob_from_pg(filename)
     if raw_bytes:
-        return send_file(BytesIO(raw_bytes), mimetype=mime_type or "application/octet-stream", as_attachment=True, download_name=filename)
+        resp = make_response(send_file(BytesIO(raw_bytes), mimetype=mime_type or "application/octet-stream", as_attachment=True, download_name=filename))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
     return "Dosya bulunamadı.", 404
 
 
@@ -2670,7 +3232,7 @@ def api_admin_save_user():
 
     DB["users"][username] = {
         "username": username,
-        "password": "1234" if username == "Admin" else (data.get("password") or existing.get("password") or "1234"),
+        "password": (data.get("password") or existing.get("password") or "456456456") if username == "Admin" else (data.get("password") or existing.get("password") or "1234"),
         "role": "admin" if username == "Admin" else data.get("role", existing.get("role", "user")),
         "credits": int(data.get("credits", existing.get("credits", 100))),
         "char_limit": int(data.get("char_limit", existing.get("char_limit", 3))),

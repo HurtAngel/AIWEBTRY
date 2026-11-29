@@ -294,10 +294,6 @@
                     <span>AI Asistan</span>
                     <span class="text-[10px] opacity-60">CHAT</span>
                 </button>
-                <button onclick="switchTab('global')" id="tabBtn_global" class="tab-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition text-zinc-400 hover:text-white border border-transparent hover:border-white/15">
-                    <span>Ortak Oda</span>
-                    <span class="text-[10px] opacity-60">GENEL</span>
-                </button>
                 <button onclick="switchTab('dm')" id="tabBtn_dm" class="tab-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition text-zinc-400 hover:text-white border border-transparent hover:border-white/15">
                     <span>Özel Mesajlar</span>
                     <span class="text-[10px] opacity-60">DM</span>
@@ -468,8 +464,12 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5">
                             <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200 cursor-pointer">
-                                <input id="astCodeMode" type="checkbox" checked onchange="onAstCodeModeToggle()" class="accent-emerald-400">
+                                <input id="astCodeMode" type="checkbox" onchange="onAstCodeModeToggle()" class="accent-emerald-400">
                                 <span>Kod Modu</span>
+                            </label>
+                            <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-cyan-500/40 text-[10px] font-bold text-cyan-200 cursor-pointer" title="Açıkken model gerekli gördüğünde web araması ve sayfa taraması yapabilir">
+                                <input id="astWebSearch" type="checkbox" class="accent-cyan-400">
+                                <span>Web Arama</span>
                             </label>
                             <button onclick="toggleAstParams()" class="px-2.5 py-1.5 rounded-lg btn-outline-zinc text-[10px] font-bold">Parametreler</button>
                             <button onclick="toggleAstWorkspace()" id="astWorkspaceToggleBtn" class="px-2.5 py-1.5 rounded-lg btn-outline-cyan text-[10px] font-bold">Kod Alanı</button>
@@ -483,34 +483,49 @@
                             <span class="font-bold text-zinc-200 text-[11px]">Model Parametreleri</span>
                             <span class="px-2.5 py-0.5 rounded-md bg-zinc-950 border border-rose-500/50 text-rose-300 text-[10px] font-bold">Düşünme (Process): Kapalı (Tüm Modellerde Zorunlu)</span>
                         </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                             <div class="space-y-1">
                                 <div class="flex justify-between text-[10px] text-zinc-400 font-bold">
                                     <span>Sıcaklık (Temperature)</span>
-                                    <span id="astTempVal" class="text-cyan-300">0.30</span>
+                                    <span id="astTempVal" class="text-cyan-300">0.70</span>
                                 </div>
-                                <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.30" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-zinc-800 rounded-lg accent-cyan-400">
+                                <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.70" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-zinc-800 rounded-lg accent-cyan-400">
                             </div>
                             <div class="space-y-1">
                                 <label class="text-[10px] text-zinc-400 font-bold block">Maksimum Token</label>
                                 <select id="astMaxTokens" class="w-full rounded-lg px-2.5 py-1.5 text-xs">
                                     <option value="1024">1024 Token</option>
                                     <option value="2048">2048 Token</option>
-                                    <option value="4096" selected>4096 Token (Kod İçin Önerilen)</option>
+                                    <option value="4096" selected>4096 Token (Önerilen)</option>
                                     <option value="8192">8192 Token</option>
                                 </select>
                             </div>
                             <div class="space-y-1">
+                                <label class="text-[10px] text-zinc-400 font-bold block">Görsel Analiz Detayı</label>
+                                <select id="astImageDetail" class="w-full rounded-lg px-2.5 py-1.5 text-xs">
+                                    <option value="auto" selected>Otomatik (Auto)</option>
+                                    <option value="high">Yüksek Detay (High)</option>
+                                    <option value="low">Hızlı / Düşük (Low)</option>
+                                </select>
+                            </div>
+                            <div class="space-y-1">
                                 <label class="text-[10px] text-zinc-400 font-bold block">Özel Sistem Talimatı (Opsiyonel)</label>
-                                <input id="astSystemPrompt" type="text" placeholder="Örn: Sadece temiz Vanilla JS yaz..." class="w-full rounded-lg px-2.5 py-1.5 text-xs">
+                                <input id="astSystemPrompt" type="text" placeholder="Örn: Kısa ve net yanıtla..." class="w-full rounded-lg px-2.5 py-1.5 text-xs">
                             </div>
                         </div>
                     </div>
 
                     <div id="astMessagesBox" class="flex-1 min-h-0 overflow-y-auto p-3 lg:p-5 space-y-4"></div>
 
+                    <div id="astAttachStrip" class="hidden px-3 py-2 bg-zinc-950 border-t border-white/10 flex flex-wrap items-center gap-2 shrink-0"></div>
+
                     <div class="p-2.5 lg:p-3 input-dock flex items-end gap-2 shrink-0 z-20">
-                        <textarea id="astInput" rows="1" placeholder="Soru sor, kod yazdır veya çalışma alanındaki satırları düzenlet..." onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="flex-1 rounded-xl px-3.5 py-2.5 text-sm resize-none min-h-[44px] max-h-36"></textarea>
+                        <label class="h-[44px] px-3 flex items-center justify-center rounded-xl btn-outline-zinc text-xs font-bold cursor-pointer shrink-0" title="Çoklu Görsel veya Belge Ekle (PDF, DOCX, XLSX, TXT, Kod, Görsel)">
+                            + Dosya
+                            <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
+                        </label>
+                        <button onclick="regenerateAstChat()" id="astRegenBtn" class="h-[44px] px-3 flex items-center justify-center rounded-xl btn-outline-zinc text-xs font-bold shrink-0" title="Son Yanıtı Yeniden Oluştur">Yenile</button>
+                        <textarea id="astInput" rows="1" placeholder="Soru sor, dosya/görsel ekle veya kod yazdır..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="flex-1 rounded-xl px-3.5 py-2.5 text-sm resize-none min-h-[44px] max-h-36"></textarea>
                         <button onclick="sendAssistantMessage()" id="astSendBtn" class="h-[44px] px-5 rounded-xl btn-outline-cyan font-bold text-xs shrink-0">Gönder</button>
                     </div>
                 </div>
@@ -570,54 +585,47 @@
             </div>
         </section>
 
-        <!-- 3. SEKME: ORTAK ODA -->
-        <section id="tab_global" class="flex-1 min-h-0 hidden flex-col max-w-5xl mx-auto w-full lg:p-5 p-0 overflow-hidden">
-            <div class="panel-surface lg:rounded-2xl rounded-none flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div class="h-[52px] px-4 border-b border-white/10 shrink-0 flex justify-between items-center z-10">
-                    <h2 class="font-bold text-xs lg:text-sm text-white">Global Ortak Oda</h2>
-                    <button onclick="loadGlobalChat()" class="text-[10px] font-bold px-3 py-1.5 rounded-lg btn-outline-cyan">Yenile</button>
-                </div>
-                <div id="globalMessagesBox" class="flex-1 min-h-0 overflow-y-auto p-3 lg:p-5 space-y-3"></div>
-                
-                <div class="px-3 py-2 bg-zinc-950 border-t border-white/10 flex gap-2 overflow-x-auto scrollbar-hide shrink-0">
-                    <button onclick="insertCommand('@txt ')" class="px-3 py-1 rounded-lg btn-outline-violet text-[10px] font-bold shrink-0">@txt (Yazı)</button>
-                    <button onclick="insertCommand('@img ')" class="px-3 py-1 rounded-lg btn-outline-pink text-[10px] font-bold shrink-0">@img (Görsel)</button>
-                    <button onclick="insertCommand('@vid ')" class="px-3 py-1 rounded-lg btn-outline-cyan text-[10px] font-bold shrink-0">@vid (Video)</button>
-                </div>
-
-                <div class="p-2.5 lg:p-3 flex items-center gap-2 shrink-0 input-dock z-20">
-                    <input id="globalInput" type="text" placeholder="Mesaj veya @komut..." onkeydown="if(event.key==='Enter') sendGlobalMessage()" class="flex-1 h-[44px] rounded-xl px-4 text-sm">
-                    <button onclick="sendGlobalMessage()" class="h-[44px] px-5 rounded-xl btn-outline-cyan font-bold text-xs shrink-0">Gönder</button>
-                </div>
-            </div>
-        </section>
-
-        <!-- 4. SEKME: ÖZEL MESAJLAR (DM) -->
+        <!-- 3. SEKME: ÖZEL MESAJLAR & GRUPLAR (DM) -->
         <section id="tab_dm" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
-            <aside id="dmSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[320px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-4 -translate-x-full lg:translate-x-0 transition-transform duration-200">
+            <aside id="dmSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[320px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-3 -translate-x-full lg:translate-x-0 transition-transform duration-200">
                 <div class="flex items-center justify-between pb-2 border-b border-white/10">
-                    <h2 class="text-xs font-bold uppercase tracking-widest text-zinc-300">Kullanıcılar</h2>
-                    <button onclick="closeMobileDrawer()" class="lg:hidden px-2.5 py-1 rounded-lg btn-outline-zinc text-xs font-bold">Kapat</button>
+                    <h2 class="text-xs font-bold uppercase tracking-widest text-zinc-300">Kişiler & Gruplar</h2>
+                    <div class="flex items-center gap-1.5">
+                        <button onclick="openCreateGroupModal()" class="text-[10px] px-2.5 py-1 rounded-lg btn-outline-emerald font-bold">+ Grup Kur</button>
+                        <button onclick="closeMobileDrawer()" class="lg:hidden px-2.5 py-1 rounded-lg btn-outline-zinc text-xs font-bold">Kapat</button>
+                    </div>
                 </div>
                 <div>
-                    <input type="text" id="dmSearchInput" onkeyup="filterDmContacts()" placeholder="Kullanıcı ara..." class="w-full rounded-lg px-3 py-2 text-xs">
+                    <input type="text" id="dmSearchInput" onkeyup="filterDmContacts()" placeholder="Kişi veya grup ara..." class="w-full rounded-lg px-3 py-2 text-xs">
                 </div>
-                <div id="dmContactsList" class="space-y-1.5 overflow-y-auto flex-1 pb-4"></div>
+                <div class="overflow-y-auto flex-1 space-y-3 pb-4">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-widest text-zinc-500 px-1 mb-1.5">Gruplar</div>
+                        <div id="dmGroupsList" class="space-y-1.5"></div>
+                    </div>
+                    <div class="pt-2 border-t border-white/10">
+                        <div class="text-[10px] font-bold uppercase tracking-widest text-zinc-500 px-1 mb-1.5">Kullanıcılar</div>
+                        <div id="dmContactsList" class="space-y-1.5"></div>
+                    </div>
+                </div>
             </aside>
 
             <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <div class="h-[52px] px-4 border-b border-white/10 flex items-center justify-between shrink-0 panel-surface z-10">
-                    <div onclick="toggleMobileDrawer()" class="flex items-center gap-3 cursor-pointer lg:cursor-default">
-                        <div class="w-8 h-8 rounded-lg bg-zinc-950 border border-emerald-500/60 flex items-center justify-center text-emerald-300 text-xs font-extrabold">DM</div>
-                        <div>
-                            <h3 id="activeDmUserTitle" class="font-bold text-xs lg:text-sm text-white">Kişi Seçin</h3>
-                            <p class="text-[10px] text-zinc-400">AI komut destekli özel mesajlaşma</p>
+                    <div onclick="toggleMobileDrawer()" class="flex items-center gap-3 cursor-pointer lg:cursor-default min-w-0">
+                        <div class="w-8 h-8 rounded-lg bg-zinc-950 border border-emerald-500/60 flex items-center justify-center text-emerald-300 text-xs font-extrabold shrink-0">DM</div>
+                        <div class="min-w-0">
+                            <h3 id="activeDmUserTitle" class="font-bold text-xs lg:text-sm text-white truncate">Kişi veya Grup Seçin</h3>
+                            <p id="activeDmSubtitle" class="text-[10px] text-zinc-400 truncate">AI komut destekli özel sohbet</p>
                         </div>
                     </div>
-                    <button onclick="loadDmMessages()" class="text-[10px] font-bold px-3 py-1.5 rounded-lg btn-outline-emerald">Yenile</button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button id="deleteDmGroupBtn" onclick="deleteActiveDmGroup()" class="hidden text-[10px] font-bold px-2.5 py-1.5 rounded-lg btn-outline-rose">Grubu Sil</button>
+                        <button onclick="loadDmMessages()" class="text-[10px] font-bold px-3 py-1.5 rounded-lg btn-outline-emerald">Yenile</button>
+                    </div>
                 </div>
                 <div id="dmMessagesBox" class="flex-1 min-h-0 overflow-y-auto p-3 lg:p-5 space-y-3">
-                    <div class="text-center text-zinc-500 text-xs mt-20">Sol listeden bir kullanıcı seçerek sohbete başlayın.</div>
+                    <div class="text-center text-zinc-500 text-xs mt-20">Sol listeden bir kullanıcı veya grup seçerek sohbete başlayın.</div>
                 </div>
                 
                 <div class="px-3 py-2 bg-zinc-950 border-t border-white/10 flex gap-2 overflow-x-auto scrollbar-hide shrink-0">
@@ -871,8 +879,8 @@
         <button onclick="switchTab('assistant')" id="mTabBtn_assistant" class="flex flex-col items-center justify-center py-2 rounded-xl text-zinc-400 hover:text-white border border-transparent text-[11px] font-semibold">
             <span>Asistan</span>
         </button>
-        <button onclick="switchTab('global')" id="mTabBtn_global" class="flex flex-col items-center justify-center py-2 rounded-xl text-zinc-400 hover:text-white border border-transparent text-[11px] font-semibold">
-            <span>Ortak</span>
+        <button onclick="switchTab('dm')" id="mTabBtn_dm" class="flex flex-col items-center justify-center py-2 rounded-xl text-zinc-400 hover:text-white border border-transparent text-[11px] font-semibold">
+            <span>Mesajlar</span>
         </button>
         <button onclick="switchTab('image')" id="mTabBtn_image" class="flex flex-col items-center justify-center py-2 rounded-xl text-zinc-400 hover:text-white border border-transparent text-[11px] font-semibold">
             <span>Görsel</span>
@@ -909,6 +917,55 @@
         </div>
     </div>
 
+    <!-- DM GRUP KURMA MODALI -->
+    <div id="dmGroupModal" class="fixed inset-0 z-50 bg-black/85 hidden items-center justify-center p-4">
+        <div class="panel-surface max-w-sm w-full rounded-2xl p-6 space-y-4">
+            <div class="pb-2 border-b border-white/10">
+                <h3 class="font-extrabold text-base text-white">Yeni Sohbet Grubu Kur</h3>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Üyeleri seçerek özel grup sohbeti başlatın.</p>
+            </div>
+            <div class="space-y-3">
+                <input id="groupNameInput" type="text" placeholder="Grup Adı (Örn: Proje Ekibi)" class="w-full rounded-xl p-3 text-sm">
+                <div>
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Üyeler</div>
+                    <div id="groupMembersSelect" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="closeCreateGroupModal()" class="px-4 py-2.5 rounded-xl btn-outline-zinc text-xs font-semibold">İptal</button>
+                <button onclick="createDmGroup()" class="px-5 py-2.5 rounded-xl btn-outline-emerald font-bold text-xs">Grubu Kur</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MESAJ / PROMPT DÜZENLEME MODALI -->
+    <div id="msgEditModal" class="fixed inset-0 z-[70] bg-black/85 hidden items-center justify-center p-4">
+        <div class="panel-surface max-w-lg w-full rounded-2xl p-6 space-y-4">
+            <div class="pb-2 border-b border-white/10 flex items-center justify-between">
+                <h3 id="msgEditTitle" class="font-extrabold text-sm text-white">Mesajı Düzenle</h3>
+                <button onclick="closeMsgEditModal()" class="text-xs text-zinc-400 hover:text-white font-bold">Kapat</button>
+            </div>
+            <textarea id="msgEditTextarea" rows="6" class="w-full rounded-xl p-3 text-sm resize-y min-h-[120px]"></textarea>
+            <div class="flex flex-wrap justify-end gap-2 pt-1">
+                <button onclick="closeMsgEditModal()" class="px-4 py-2 rounded-xl btn-outline-zinc text-xs font-semibold">İptal</button>
+                <button onclick="saveMsgEdit(false)" class="px-4 py-2 rounded-xl btn-outline-violet text-xs font-bold">Kaydet</button>
+                <button id="msgEditRegenBtn" onclick="saveMsgEdit(true)" class="px-4 py-2 rounded-xl btn-outline-cyan text-xs font-bold">Kaydet &amp; Yeniden Üret</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- BASILI TUTMA / BAĞLAM MENÜSÜ -->
+    <div id="msgContextMenu" onclick="if(event.target===this) closeMsgContextMenu()" class="fixed inset-0 z-[80] bg-black/70 hidden items-center justify-center p-4">
+        <div class="panel-surface max-w-xs w-full rounded-2xl p-4 space-y-2">
+            <div id="msgContextTitle" class="text-xs font-extrabold text-zinc-300 pb-2 border-b border-white/10">Mesaj İşlemleri</div>
+            <button id="ctxRegenBtn" onclick="handleCtxAction('regen')" class="w-full text-left px-3.5 py-2.5 rounded-xl btn-outline-cyan text-xs font-bold">Cevabı Yeniden Oluştur</button>
+            <button id="ctxEditBtn" onclick="handleCtxAction('edit')" class="w-full text-left px-3.5 py-2.5 rounded-xl btn-outline-violet text-xs font-bold">Düzenle</button>
+            <button id="ctxCopyBtn" onclick="handleCtxAction('copy')" class="w-full text-left px-3.5 py-2.5 rounded-xl btn-outline-zinc text-xs font-bold">Kopyala</button>
+            <button id="ctxDeleteBtn" onclick="handleCtxAction('delete')" class="w-full text-left px-3.5 py-2.5 rounded-xl btn-outline-rose text-xs font-bold">Mesajı Sil</button>
+            <button onclick="closeMsgContextMenu()" class="w-full text-center px-3.5 py-2 rounded-xl text-zinc-400 hover:text-white text-xs font-semibold mt-1">Vazgeç</button>
+        </div>
+    </div>
+
     <script>
         document.addEventListener('gesturestart', e => e.preventDefault());
         let lastTouchEnd = 0;
@@ -919,14 +976,13 @@
         }, { passive: false });
 
         let STATE = {
-            user: null, users_directory: [], settings: {}, models: [], characters: [], trained_models: [],
+            user: null, users_directory: [], dm_groups: [], settings: {}, models: [], characters: [], trained_models: [],
             chats: [], assistant_chats: [], media: [],
-            activeRpChat: null, activeAstChat: null, activeDmUser: null,
-            dmAttachmentBase64: "", avatarBase64: "", charRefBase64: "",
+            activeRpChat: null, activeAstChat: null, activeDmUser: null, activeDmGroup: null,
+            dmAttachmentBase64: "", astAttachments: [], avatarBase64: "", charRefBase64: "",
             imgSourceMedia: "", vidSourceMedia: "", activeTab: "rp",
             editingCharId: null, multiEditImages: []
         };
-        let globalPollInterval = null;
         let dmPollInterval = null;
 
         if (window.visualViewport) {
@@ -946,7 +1002,6 @@
                 const activeBox = document.getElementById(
                     STATE.activeTab === "rp" ? "rpMessagesBox" :
                     STATE.activeTab === "assistant" ? "astMessagesBox" :
-                    STATE.activeTab === "global" ? "globalMessagesBox" :
                     STATE.activeTab === "dm" ? "dmMessagesBox" : ""
                 );
                 if (activeBox) activeBox.scrollTop = activeBox.scrollHeight;
@@ -1108,9 +1163,8 @@
             if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- Hafıza Paketi Yok --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
         }
 
-        function insertCommand(cmd, target = "global") {
-            const inputId = target === "dm" ? "dmInput" : "globalInput";
-            const input = document.getElementById(inputId);
+        function insertCommand(cmd, target = "dm") {
+            const input = document.getElementById("dmInput");
             if (!input) return;
             input.value = cmd;
             input.focus();
@@ -1269,7 +1323,7 @@
 
                 return `
                 <div class="flex ${isUser ? 'justify-end' : 'justify-start'} group">
-                    <div class="max-w-[88%] lg:max-w-2xl rounded-2xl p-3.5 ${isUser ? 'bg-zinc-900/90 border border-violet-500/45' : 'card-surface'} space-y-1.5">
+                    <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="max-w-[88%] lg:max-w-2xl rounded-2xl p-3.5 ${isUser ? 'bg-zinc-900/90 border border-violet-500/45' : 'card-surface'} space-y-1.5">
                         <div class="flex items-center justify-between gap-3 text-[10px] text-zinc-400">
                             <span class="font-extrabold tracking-wide ${isUser ? 'text-violet-300' : 'text-zinc-200'}">${escapeHtml(isUser ? (STATE.user.persona_name || STATE.user.username) : STATE.activeRpChat.character_name)}</span>
                             <div class="flex items-center gap-2">
@@ -1406,17 +1460,246 @@
         }
 
         async function regenerateLastRp() {
-            if (!STATE.activeRpChat) return;
+            if (!STATE.activeRpChat || !STATE.activeRpChat.messages.length) return;
+            const box = document.getElementById("rpMessagesBox");
+            const msgs = STATE.activeRpChat.messages;
+            const lastMsg = msgs[msgs.length - 1];
+            const hasTrailingAi = (lastMsg && lastMsg.role === "assistant");
+            if (hasTrailingAi) {
+                lastMsg._streamTarget = true;
+                lastMsg.content = "";
+            } else {
+                msgs.push({ id: "tmp_rp_" + Date.now(), role: "assistant", content: "", _streamTarget: true });
+            }
+            renderRpMessages();
+
+            let streamText = "";
+            let rafScheduled = false;
+            const flushRpStreamDom = () => {
+                rafScheduled = false;
+                const targetEl = document.getElementById("rpStreamTarget");
+                if (targetEl) {
+                    targetEl.innerHTML = formatRpText(streamText);
+                    if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
+                        box.scrollTop = box.scrollHeight;
+                    }
+                }
+            };
+            const scheduleRpUpdate = () => {
+                if (!rafScheduled) {
+                    rafScheduled = true;
+                    requestAnimationFrame(flushRpStreamDom);
+                }
+            };
+
+            let completedCleanly = false;
             try {
-                const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/regenerate`, {
-                    method: "POST", headers: {"Content-Type": "application/json"},
+                const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/regenerate/stream`, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
                     body: JSON.stringify({model_id: document.getElementById("rpModelSelect").value})
                 });
-                const data = await res.json();
-                if (!res.ok || data.error) return alert(data.error || "Yeniden üretilemedi.");
-                updateChatInState(data.chat); STATE.user.credits = data.credits; renderHeader();
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || "Yeniden üretilemedi.");
+                }
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                const processLines = (lines) => {
+                    for (const line of lines) {
+                        const trimmed = line.trim();
+                        if (!trimmed.startsWith("data:")) continue;
+                        const evt = JSON.parse(trimmed.slice(5).trim());
+                        if (evt.error) throw new Error(evt.error);
+                        if (evt.delta) {
+                            streamText += evt.delta;
+                            const curMsgs = STATE.activeRpChat.messages;
+                            if (curMsgs.length) curMsgs[curMsgs.length - 1].content = streamText;
+                            scheduleRpUpdate();
+                        }
+                        if (evt.done && evt.chat) {
+                            completedCleanly = true;
+                            updateChatInState(evt.chat);
+                            STATE.user.credits = evt.credits;
+                            renderHeader();
+                        }
+                    }
+                };
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (value) buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split("\n\n");
+                    buffer = done ? "" : (parts.pop() || "");
+                    if (parts.length) processLines(parts);
+                    if (done) break;
+                }
             } catch (err) {
                 alert("Hata: " + err.message);
+            } finally {
+                if (!completedCleanly && STATE.activeRpChat) {
+                    if (!hasTrailingAi && STATE.activeRpChat.messages.length && String(STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1].id || "").startsWith("tmp_rp_")) {
+                        STATE.activeRpChat.messages.pop();
+                    } else if (STATE.activeRpChat.messages.length) {
+                        delete STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1]._streamTarget;
+                    }
+                    renderRpMessages();
+                }
+            }
+        }
+
+        let MSG_EDIT_CTX = null;
+        let MSG_CTX_TARGET = null;
+        let LONG_PRESS_TIMER = null;
+        let LONG_PRESS_START = null;
+
+        function openMsgEditModal(ctx) {
+            MSG_EDIT_CTX = ctx;
+            const modal = document.getElementById("msgEditModal");
+            const ta = document.getElementById("msgEditTextarea");
+            const titleEl = document.getElementById("msgEditTitle");
+            const regenBtn = document.getElementById("msgEditRegenBtn");
+            titleEl.innerText = ctx.role === "user" ? "Promptu Düzenle" : "Yanıtı Düzenle";
+            ta.value = ctx.content || "";
+            if (ctx.role === "user") regenBtn.classList.remove("hidden");
+            else regenBtn.classList.add("hidden");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+            setTimeout(() => ta.focus(), 40);
+        }
+
+        function closeMsgEditModal() {
+            const modal = document.getElementById("msgEditModal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            MSG_EDIT_CTX = null;
+        }
+
+        async function saveMsgEdit(andRegenerate) {
+            if (!MSG_EDIT_CTX) return;
+            const ctx = MSG_EDIT_CTX;
+            const next = document.getElementById("msgEditTextarea").value.trim();
+            if (!next) return alert("Mesaj boş olamaz.");
+
+            if (ctx.scope === "rp" && STATE.activeRpChat) {
+                const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/${ctx.msgId}`, {
+                    method: "PUT",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ content: next, trim_after: !!andRegenerate })
+                });
+                const data = await res.json();
+                if (data.error) return alert(data.error);
+                if (data.chat) updateChatInState(data.chat);
+                closeMsgEditModal();
+                if (andRegenerate) await regenerateLastRp();
+            } else if (ctx.scope === "ast" && STATE.activeAstChat && STATE.activeAstChat.id) {
+                const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/message/${ctx.idx}`, {
+                    method: "PUT",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ content: next, trim_after: !!andRegenerate })
+                });
+                const data = await res.json();
+                if (data.error) return alert(data.error);
+                if (data.chat) {
+                    const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+                    if (cIdx > -1) STATE.assistant_chats[cIdx] = data.chat;
+                    STATE.activeAstChat = data.chat;
+                    renderAssistantSidebar();
+                    renderAssistantMessages();
+                }
+                closeMsgEditModal();
+                if (andRegenerate) await regenerateAstChat();
+            } else {
+                closeMsgEditModal();
+            }
+        }
+
+        function startMsgLongPress(e, scope, idOrIdx) {
+            if (e.target && e.target.closest && e.target.closest('button, a, input, textarea, select, pre, code')) return;
+            cancelMsgLongPress();
+            const pt = e.touches && e.touches[0] ? e.touches[0] : e;
+            LONG_PRESS_START = { x: pt.clientX || 0, y: pt.clientY || 0 };
+            LONG_PRESS_TIMER = setTimeout(() => {
+                LONG_PRESS_TIMER = null;
+                const sel = window.getSelection ? window.getSelection().toString() : "";
+                if (sel && sel.length > 0) return;
+                openMsgContextMenu(scope, idOrIdx);
+            }, 480);
+        }
+
+        function moveMsgLongPress(e) {
+            if (!LONG_PRESS_TIMER || !LONG_PRESS_START) return;
+            const pt = e.touches && e.touches[0] ? e.touches[0] : e;
+            if (Math.abs((pt.clientX || 0) - LONG_PRESS_START.x) > 10 || Math.abs((pt.clientY || 0) - LONG_PRESS_START.y) > 10) {
+                cancelMsgLongPress();
+            }
+        }
+
+        function cancelMsgLongPress() {
+            if (LONG_PRESS_TIMER) { clearTimeout(LONG_PRESS_TIMER); LONG_PRESS_TIMER = null; }
+            LONG_PRESS_START = null;
+        }
+
+        function openMsgContextMenu(scope, idOrIdx) {
+            let role = "assistant";
+            if (scope === "ast" && STATE.activeAstChat) {
+                const m = STATE.activeAstChat.messages[idOrIdx];
+                if (!m) return;
+                role = m.role;
+                document.getElementById("msgContextTitle").innerText = role === "user" ? "Prompt İşlemleri" : "Asistan Yanıtı İşlemleri";
+                document.getElementById("ctxRegenBtn").classList.remove("hidden");
+            } else if (scope === "rp" && STATE.activeRpChat) {
+                const m = STATE.activeRpChat.messages.find(x => x.id === idOrIdx);
+                if (!m) return;
+                role = m.role;
+                document.getElementById("msgContextTitle").innerText = role === "user" ? "RP Prompt İşlemleri" : "Karakter Yanıtı İşlemleri";
+                document.getElementById("ctxRegenBtn").classList.remove("hidden");
+            } else {
+                return;
+            }
+            MSG_CTX_TARGET = { scope, idOrIdx, role };
+            const menu = document.getElementById("msgContextMenu");
+            menu.classList.remove("hidden");
+            menu.classList.add("flex");
+        }
+
+        function closeMsgContextMenu() {
+            const menu = document.getElementById("msgContextMenu");
+            menu.classList.add("hidden");
+            menu.classList.remove("flex");
+            MSG_CTX_TARGET = null;
+        }
+
+        async function handleCtxAction(action) {
+            const target = MSG_CTX_TARGET;
+            closeMsgContextMenu();
+            if (!target) return;
+            if (target.scope === "ast" && STATE.activeAstChat) {
+                const idx = target.idOrIdx;
+                const m = STATE.activeAstChat.messages[idx];
+                if (!m) return;
+                if (action === "copy") return copyTextToClipboard(m.content || "");
+                if (action === "edit") return editAstMsg(idx);
+                if (action === "delete") return deleteAstMsg(idx);
+                if (action === "regen") return regenerateAstFromIdx(idx);
+            } else if (target.scope === "rp" && STATE.activeRpChat) {
+                const msgId = target.idOrIdx;
+                const m = STATE.activeRpChat.messages.find(x => x.id === msgId);
+                if (!m) return;
+                if (action === "copy") return copyTextToClipboard(m.content || "");
+                if (action === "edit") return editRpMsg(msgId);
+                if (action === "delete") return deleteRpMsg(msgId);
+                if (action === "regen") {
+                    if (m.role === "user") {
+                        const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/${msgId}`, {
+                            method: "PUT", headers: {"Content-Type": "application/json"},
+                            body: JSON.stringify({ content: m.content, trim_after: true })
+                        });
+                        const data = await res.json();
+                        if (data.chat) updateChatInState(data.chat);
+                    }
+                    return regenerateLastRp();
+                }
             }
         }
 
@@ -1425,10 +1708,9 @@
             const data = await res.json(); if (data.chat) updateChatInState(data.chat);
         }
         async function editRpMsg(msgId) {
-            const msg = STATE.activeRpChat.messages.find(m => m.id === msgId);
-            if (!msg) return; const next = prompt("Mesajı Düzenle:", msg.content); if (next === null) return;
-            const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/${msgId}`, { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content: next}) });
-            const data = await res.json(); if (data.chat) updateChatInState(data.chat);
+            const msg = STATE.activeRpChat && STATE.activeRpChat.messages.find(m => m.id === msgId);
+            if (!msg) return;
+            openMsgEditModal({ scope: "rp", msgId, role: msg.role, content: msg.content });
         }
         async function deleteRpMsg(msgId) {
             const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/${msgId}`, {method: "DELETE"});
@@ -1468,7 +1750,7 @@
             const on = document.getElementById("astCodeMode").checked;
             const tempEl = document.getElementById("astTemp");
             if (tempEl) {
-                tempEl.value = on ? "0.30" : "0.75";
+                tempEl.value = on ? "0.30" : "0.70";
                 document.getElementById("astTempVal").innerText = parseFloat(tempEl.value).toFixed(2);
             }
         }
@@ -2032,6 +2314,90 @@
             syncWorkspaceFromActiveChat();
             renderAssistantSidebar(); renderAssistantMessages();
         }
+        function renderAstAttachStrip() {
+            const strip = document.getElementById("astAttachStrip");
+            if (!strip) return;
+            if (!STATE.astAttachments.length) {
+                strip.classList.add("hidden");
+                strip.innerHTML = "";
+                return;
+            }
+            strip.classList.remove("hidden");
+            strip.innerHTML = STATE.astAttachments.map((att, idx) => {
+                if (att.kind === "image") {
+                    return `
+                    <div class="relative group flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-900 border border-cyan-500/40 text-[10px] text-zinc-200">
+                        <img src="${att.data_url}" class="w-7 h-7 rounded object-cover border border-white/15">
+                        <span class="max-w-[110px] truncate font-semibold">${escapeHtml(att.name)}</span>
+                        <button onclick="removeAstAttachment(${idx})" class="text-zinc-400 hover:text-rose-400 font-bold ml-1">x</button>
+                    </div>`;
+                }
+                return `
+                <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-emerald-500/40 text-[10px] text-zinc-200">
+                    <span class="text-emerald-300 font-mono font-bold">DOSYA</span>
+                    <span class="max-w-[130px] truncate font-semibold">${escapeHtml(att.name)}</span>
+                    <button onclick="removeAstAttachment(${idx})" class="text-zinc-400 hover:text-rose-400 font-bold ml-1">x</button>
+                </div>`;
+            }).join("");
+        }
+
+        function removeAstAttachment(idx) {
+            STATE.astAttachments.splice(idx, 1);
+            renderAstAttachStrip();
+        }
+
+        function readFileAsAttachment(file) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const mime = (file.type || "").toLowerCase();
+                    const isImg = mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name || "");
+                    resolve({
+                        name: file.name || (isImg ? "gorsel.png" : "dosya.txt"),
+                        mime: mime || (isImg ? "image/png" : "application/octet-stream"),
+                        kind: isImg ? "image" : "file",
+                        data_url: reader.result
+                    });
+                };
+                reader.onerror = () => resolve(null);
+                reader.readAsDataURL(file);
+            });
+        }
+
+        async function handleAstFileSelect(input) {
+            const files = Array.from(input.files || []);
+            if (!files.length) return;
+            for (const f of files) {
+                if (STATE.astAttachments.length >= 10) {
+                    alert("En fazla 10 dosya/görsel ekleyebilirsiniz.");
+                    break;
+                }
+                if (f.size > 24 * 1024 * 1024) {
+                    alert(`${f.name} 24 MB sınırını aşıyor.`);
+                    continue;
+                }
+                const att = await readFileAsAttachment(f);
+                if (att) STATE.astAttachments.push(att);
+            }
+            input.value = "";
+            renderAstAttachStrip();
+        }
+
+        async function handleAstPaste(event) {
+            const items = Array.from((event.clipboardData && event.clipboardData.items) || []);
+            const imgItems = items.filter(it => it.type && it.type.startsWith("image/"));
+            if (!imgItems.length) return;
+            event.preventDefault();
+            for (const it of imgItems) {
+                if (STATE.astAttachments.length >= 10) break;
+                const file = it.getAsFile();
+                if (!file) continue;
+                const att = await readFileAsAttachment(file);
+                if (att) STATE.astAttachments.push(att);
+            }
+            renderAstAttachStrip();
+        }
+
         function renderAssistantMessages() {
             const box = document.getElementById("astMessagesBox");
             CODE_BLOCKS_STORE = [];
@@ -2039,53 +2405,67 @@
                 box.innerHTML = `
                 <div class="h-full flex flex-col items-center justify-center text-center px-4">
                     <div class="card-surface max-w-sm w-full rounded-2xl p-6 space-y-2.5">
-                        <div class="w-11 h-11 mx-auto rounded-xl bg-zinc-950 border border-cyan-500/50 flex items-center justify-center text-xs font-extrabold text-cyan-300">CODE</div>
-                        <h4 class="font-extrabold text-sm text-white">AI Asistan & Kod Stüdyosu Hazır</h4>
-                        <p class="text-xs text-zinc-400 leading-relaxed">Kod yazdırabilir, Kod Alanı'nı açıp satır bazlı düzenleme yaptırabilir ve HTML/CSS/JS projelerini canlı önizleyebilirsiniz.</p>
+                        <div class="w-11 h-11 mx-auto rounded-xl bg-zinc-950 border border-cyan-500/50 flex items-center justify-center text-xs font-extrabold text-cyan-300">AI</div>
+                        <h4 class="font-extrabold text-sm text-white">AI Asistan &amp; Analiz Stüdyosu Hazır</h4>
+                        <p class="text-xs text-zinc-400 leading-relaxed">Çoklu görsel/belge yükleyebilir, Web Arama ile güncel bilgi alabilir, Kod Modu ile satır bazlı geliştirme ve VM testi yapabilirsiniz.</p>
                     </div>
                 </div>`;
                 return;
             }
             box.innerHTML = STATE.activeAstChat.messages.map((m, idx) => {
                 const isUser = m.role === "user";
+                const atts = Array.isArray(m.attachments) ? m.attachments : [];
+                const attHtml = atts.length ? `<div class="flex flex-wrap gap-2 mb-2">${atts.map(a => {
+                    const src = stripQueryParams(a.media_url || a.data_url || "");
+                    if (a.kind === "image" && src) {
+                        return `<img src="${src}" onclick="openLightbox('${src}', 'image', '')" class="max-h-40 rounded-xl border border-white/15 cursor-pointer object-cover">`;
+                    }
+                    return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-950 border border-white/15 text-[10px] font-mono text-zinc-300">[Dosya] ${escapeHtml(a.name || "dosya")}</span>`;
+                }).join("")}</div>` : "";
                 const bodyHtml = m._streamTarget
                     ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-relaxed font-sans">${escapeHtml(m.content)}</div>`
                     : (isUser ? `<div class="whitespace-pre-wrap leading-relaxed">${escapeHtml(m.content)}</div>` : formatAssistantContent(m.content));
+                const canMutate = !m._streamTarget && !!STATE.activeAstChat.id;
                 return `
                 <div class="flex ${isUser ? 'justify-end' : 'justify-start'}">
-                    <div class="${isUser ? 'max-w-[85%] lg:max-w-2xl bg-zinc-900 border border-cyan-500/45 text-white' : 'w-full max-w-[96%] lg:max-w-3xl card-surface text-zinc-200'} rounded-2xl p-3.5 text-xs lg:text-[13px] select-text">
-                        <div class="flex items-center justify-between gap-3 mb-1.5 text-[10px] text-zinc-500">
+                    <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="${isUser ? 'max-w-[85%] lg:max-w-2xl bg-zinc-900 border border-cyan-500/45 text-white' : 'w-full max-w-[96%] lg:max-w-3xl card-surface text-zinc-200'} rounded-2xl p-3.5 text-xs lg:text-[13px] select-text">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-[10px] text-zinc-500">
                             <span class="font-bold uppercase tracking-wider ${isUser ? 'text-cyan-300' : 'text-zinc-400'}">${isUser ? 'Sen' : 'Asistan'}</span>
-                            <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="text-[10px] text-zinc-400 hover:text-white font-semibold">Mesajı Kopyala</button>
+                            <div class="flex items-center gap-2.5">
+                                ${canMutate ? `<button onclick="regenerateAstFromIdx(${idx})" class="text-[10px] text-cyan-300 hover:text-white font-semibold">Yenile</button>` : ""}
+                                ${canMutate ? `<button onclick="editAstMsg(${idx})" class="text-[10px] text-zinc-400 hover:text-white font-semibold">Düzenle</button>` : ""}
+                                <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="text-[10px] text-zinc-400 hover:text-white font-semibold">Kopyala</button>
+                                ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="text-[10px] text-zinc-500 hover:text-rose-400 font-semibold">Sil</button>` : ""}
+                            </div>
                         </div>
+                        ${attHtml}
                         ${bodyHtml}
                     </div>
                 </div>`;
             }).join("");
             box.scrollTop = box.scrollHeight;
         }
-        async function sendAssistantMessage() {
-            const input = document.getElementById("astInput");
-            const content = input.value.trim();
-            if (!content) return;
-            input.value = "";
-            input.style.height = "";
+
+        function getAstParamsPayload() {
+            return {
+                model_id: document.getElementById("astModelSelect").value,
+                code_mode: document.getElementById("astCodeMode")?.checked ?? false,
+                web_search: document.getElementById("astWebSearch")?.checked ?? false,
+                image_detail: document.getElementById("astImageDetail")?.value || "auto",
+                temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
+                max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
+                system_prompt: (document.getElementById("astSystemPrompt")?.value || "").trim(),
+                workspace_files: STATE.astWorkspace,
+                active_file: STATE.astActiveFile
+            };
+        }
+
+        async function runAstStreamFetch(url, bodyObj) {
             const btn = document.getElementById("astSendBtn");
+            const rbtn = document.getElementById("astRegenBtn");
             if (btn) { btn.disabled = true; btn.innerText = "..."; }
-
-            if (!STATE.activeAstChat) {
-                STATE.activeAstChat = { id: null, title: content.slice(0, 32), messages: [], workspace_files: { ...STATE.astWorkspace } };
-            }
-            STATE.activeAstChat.messages.push({ role: "user", content });
-            STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
-            renderAssistantMessages();
-
+            if (rbtn) rbtn.disabled = true;
             const box = document.getElementById("astMessagesBox");
-            const codeMode = document.getElementById("astCodeMode")?.checked ?? true;
-            const tempVal = parseFloat(document.getElementById("astTemp")?.value || "0.3");
-            const maxTokVal = parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10);
-            const sysPromptVal = (document.getElementById("astSystemPrompt")?.value || "").trim();
-
             let streamText = "";
             let rafScheduled = false;
             const flushAstStreamDom = () => {
@@ -2107,19 +2487,10 @@
 
             let completedCleanly = false;
             try {
-                const res = await fetch("/api/assistant/send/stream", {
-                    method: "POST", headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({
-                        chat_id: STATE.activeAstChat.id,
-                        content,
-                        model_id: document.getElementById("astModelSelect").value,
-                        code_mode: codeMode,
-                        temperature: tempVal,
-                        max_tokens: maxTokVal,
-                        system_prompt: sysPromptVal,
-                        workspace_files: STATE.astWorkspace,
-                        active_file: STATE.astActiveFile
-                    })
+                const res = await fetch(url, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(bodyObj)
                 });
                 if (!res.ok) {
                     const errData = await res.json().catch(() => ({}));
@@ -2137,7 +2508,7 @@
                         if (evt.delta) {
                             streamText += evt.delta;
                             const msgs = STATE.activeAstChat.messages;
-                            msgs[msgs.length - 1].content = streamText;
+                            if (msgs.length) msgs[msgs.length - 1].content = streamText;
                             scheduleAstUpdate();
                         }
                         if (evt.done && evt.chat) {
@@ -2163,57 +2534,125 @@
             } catch (err) {
                 alert("Bağlantı hatası: " + err.message);
             } finally {
-                if (!completedCleanly && streamText) {
+                if (!completedCleanly && STATE.activeAstChat) {
                     const msgs = STATE.activeAstChat.messages;
                     if (msgs.length) delete msgs[msgs.length - 1]._streamTarget;
                     renderAssistantMessages();
                 }
                 if (btn) { btn.disabled = false; btn.innerText = "Gönder"; }
+                if (rbtn) rbtn.disabled = false;
             }
         }
 
-        async function loadGlobalChat() {
-            try {
-                const res = await fetch("/api/global/sync");
-                const data = await res.json();
-                if (data.messages) {
-                    const box = document.getElementById("globalMessagesBox");
-                    const wasScrolledToBottom = box.scrollHeight - box.clientHeight <= box.scrollTop + 60;
-                    box.innerHTML = data.messages.map(m => {
-                        const isAi = (m.type === "ai_text");
-                        const canDel = STATE.user && (m.user === STATE.user.username || STATE.user.role === "admin");
-                        const cleanPath = stripQueryParams(m.file_path);
-                        let cH = m.type === "image" ? `<img src="${cleanPath}" onclick="openLightbox('${cleanPath}', 'image', '${m.id}')" class="w-full sm:w-64 h-auto sm:h-64 object-cover rounded-xl mt-2 cursor-pointer border border-white/15">`
-                                   : m.type === "video" ? `<video src="${cleanPath}" class="w-full sm:w-64 h-auto rounded-xl mt-2 border border-white/15" controls></video><button onclick="openLightbox('${cleanPath}', 'video', '${m.id}')" class="mt-1.5 text-[10px] px-3 py-1 rounded-lg btn-outline-zinc font-semibold">Tam Ekran</button>`
-                                   : `<div class="whitespace-pre-wrap text-xs lg:text-[13px] leading-relaxed text-zinc-100">${escapeHtml(m.content)}</div>`;
-                        return `<div class="flex flex-col card-surface p-3.5 rounded-xl ${isAi ? 'border-cyan-500/40 ml-4' : ''}">
-                            <div class="flex items-center justify-between mb-1.5">
-                                <div class="flex items-center gap-2">
-                                    <span class="font-extrabold tracking-wide text-[10px] ${isAi ? 'text-cyan-300' : 'text-zinc-200'}">${escapeHtml(m.user)}</span>
-                                    <span class="text-[9px] text-zinc-500 font-medium">${m.timestamp}</span>
-                                </div>
-                                ${canDel ? `<button onclick="deleteGlobalMessage('${m.id}')" class="text-[10px] text-zinc-500 hover:text-rose-400 font-bold">Sil</button>` : ''}
-                            </div>${cH}</div>`;
-                    }).join("");
-                    if (wasScrolledToBottom) box.scrollTop = box.scrollHeight;
-                }
-            } catch (e) {}
-        }
-        async function sendGlobalMessage() {
-            const input = document.getElementById("globalInput"); const content = input.value.trim(); if (!content) return;
+        async function sendAssistantMessage() {
+            const input = document.getElementById("astInput");
+            const content = input.value.trim();
+            const attsToSend = STATE.astAttachments.slice();
+            if (!content && !attsToSend.length) return;
             input.value = "";
-            const res = await fetch("/api/global/send", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ content }) });
-            const data = await res.json(); if (data.error) return alert(data.error);
-            STATE.user.credits = data.credits; renderHeader(); loadGlobalChat();
+            input.style.height = "";
+            STATE.astAttachments = [];
+            renderAstAttachStrip();
+
+            if (!STATE.activeAstChat) {
+                const titleSrc = content || (attsToSend[0]?.name || "Dosya Analizi");
+                STATE.activeAstChat = { id: null, title: titleSrc.slice(0, 32), messages: [], workspace_files: { ...STATE.astWorkspace } };
+            }
+            STATE.activeAstChat.messages.push({ role: "user", content: content || "(Ekli Dosya/Görsel)", attachments: attsToSend });
+            STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
+            renderAssistantMessages();
+
+            const payload = Object.assign(getAstParamsPayload(), {
+                chat_id: STATE.activeAstChat.id,
+                content,
+                attachments: attsToSend
+            });
+            await runAstStreamFetch("/api/assistant/send/stream", payload);
         }
-        async function deleteGlobalMessage(msgId) {
-            await fetch(`/api/global/message/${msgId}`, {method: "DELETE"}); loadGlobalChat();
+
+        async function regenerateAstChat() {
+            if (!STATE.activeAstChat || !STATE.activeAstChat.id || !STATE.activeAstChat.messages.length) return;
+            const msgs = STATE.activeAstChat.messages;
+            if (msgs[msgs.length - 1].role === "assistant") {
+                msgs[msgs.length - 1].content = "";
+                msgs[msgs.length - 1]._streamTarget = true;
+            } else {
+                msgs.push({ role: "assistant", content: "", _streamTarget: true });
+            }
+            renderAssistantMessages();
+            await runAstStreamFetch(`/api/assistant/chats/${STATE.activeAstChat.id}/regenerate/stream`, getAstParamsPayload());
+        }
+
+        async function regenerateAstFromIdx(idx) {
+            if (!STATE.activeAstChat || !STATE.activeAstChat.id) return;
+            const msgs = STATE.activeAstChat.messages;
+            const m = msgs[idx];
+            if (!m) return;
+            if (idx === msgs.length - 1) return regenerateAstChat();
+
+            let trimIdx = idx;
+            if (m.role === "assistant") {
+                if (idx > 0 && msgs[idx - 1].role === "user") trimIdx = idx - 1;
+            }
+            const targetMsg = msgs[trimIdx];
+            if (targetMsg) {
+                const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/message/${trimIdx}`, {
+                    method: "PUT",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ content: targetMsg.content, trim_after: true })
+                });
+                const data = await res.json();
+                if (data.chat) {
+                    STATE.activeAstChat = data.chat;
+                }
+            }
+            await regenerateAstChat();
+        }
+
+        async function editAstMsg(idx) {
+            if (!STATE.activeAstChat || !STATE.activeAstChat.id) return;
+            const m = STATE.activeAstChat.messages[idx];
+            if (!m) return;
+            openMsgEditModal({ scope: "ast", idx, role: m.role, content: m.content });
+        }
+
+        async function deleteAstMsg(idx) {
+            if (!STATE.activeAstChat || !STATE.activeAstChat.id) return;
+            const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/message/${idx}`, { method: "DELETE" });
+            const data = await res.json();
+            if (data.chat) {
+                const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+                if (cIdx > -1) STATE.assistant_chats[cIdx] = data.chat;
+                STATE.activeAstChat = data.chat;
+                renderAssistantSidebar();
+                renderAssistantMessages();
+            }
         }
 
         function filterDmContacts() {
-            const q = document.getElementById("dmSearchInput").value.toLowerCase();
-            const filtered = STATE.users_directory.filter(u => u.username.toLowerCase().includes(q) || u.persona_name.toLowerCase().includes(q));
-            renderDmContacts(filtered);
+            const q = (document.getElementById("dmSearchInput").value || "").toLowerCase();
+            const filteredUsers = STATE.users_directory.filter(u => u.username.toLowerCase().includes(q) || (u.persona_name || "").toLowerCase().includes(q));
+            const filteredGroups = STATE.dm_groups.filter(g => (g.name || "").toLowerCase().includes(q));
+            renderDmGroups(filteredGroups);
+            renderDmContacts(filteredUsers);
+        }
+        function renderDmGroups(list) {
+            const box = document.getElementById("dmGroupsList");
+            if (!box) return;
+            if (!list.length) {
+                box.innerHTML = `<p class="text-[11px] text-zinc-500 px-1">Henüz grup yok.</p>`;
+                return;
+            }
+            box.innerHTML = list.map(g => `
+                <div onclick="selectDmGroup('${g.id}'); closeMobileDrawer();" class="p-2.5 rounded-xl cursor-pointer flex items-center justify-between transition ${STATE.activeDmGroup === g.id ? 'bg-zinc-900 border border-cyan-500/60 text-white' : 'card-surface'}">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <span class="font-extrabold text-xs text-cyan-300 truncate">${escapeHtml(g.name)}</span>
+                            <span class="text-[9px] text-zinc-400 shrink-0">${(g.members || []).length} üye</span>
+                        </div>
+                        <p class="text-[10px] text-zinc-400 truncate mt-0.5">${escapeHtml(g.last_message || 'Grup sohbeti')}</p>
+                    </div>
+                </div>`).join("");
         }
         function renderDmContacts(list) {
             const box = document.getElementById("dmContactsList");
@@ -2236,13 +2675,76 @@
             try {
                 const res = await fetch("/api/dm/list"); const data = await res.json();
                 STATE.users_directory = data.contacts || [];
-                renderDmContacts(STATE.users_directory);
+                STATE.dm_groups = data.groups || [];
+                filterDmContacts();
             } catch (e) {}
         }
         function selectDmUser(username) {
+            STATE.activeDmGroup = null;
             STATE.activeDmUser = username;
             document.getElementById("activeDmUserTitle").innerText = `@${username}`;
-            loadDmContacts(); loadDmMessages();
+            const sub = document.getElementById("activeDmSubtitle");
+            if (sub) sub.innerText = "AI komut destekli özel mesajlaşma";
+            const delBtn = document.getElementById("deleteDmGroupBtn");
+            if (delBtn) delBtn.classList.add("hidden");
+            filterDmContacts(); loadDmMessages();
+        }
+        function selectDmGroup(groupId) {
+            STATE.activeDmUser = null;
+            STATE.activeDmGroup = groupId;
+            const grp = STATE.dm_groups.find(g => g.id === groupId);
+            document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Grup";
+            const sub = document.getElementById("activeDmSubtitle");
+            if (sub) sub.innerText = grp ? `Üyeler: ${(grp.members || []).join(", ")}` : "Grup Sohbeti";
+            const delBtn = document.getElementById("deleteDmGroupBtn");
+            if (delBtn) {
+                if (grp && STATE.user && (grp.creator === STATE.user.username || STATE.user.role === "admin")) delBtn.classList.remove("hidden");
+                else delBtn.classList.add("hidden");
+            }
+            filterDmContacts(); loadDmMessages();
+        }
+        function openCreateGroupModal() {
+            const box = document.getElementById("groupMembersSelect");
+            document.getElementById("groupNameInput").value = "";
+            const users = (STATE.users_directory || []).filter(u => !STATE.user || u.username !== STATE.user.username);
+            box.innerHTML = users.map(u => `
+                <label class="flex items-center justify-between p-2 rounded-xl bg-zinc-950 border border-white/10 cursor-pointer text-xs">
+                    <span><strong class="text-emerald-300">${escapeHtml(u.persona_name || u.username)}</strong> <span class="text-zinc-500">@${escapeHtml(u.username)}</span></span>
+                    <input type="checkbox" value="${escapeHtml(u.username)}" class="dm-group-member-cb accent-emerald-400">
+                </label>`).join("") || `<p class="text-xs text-zinc-500">Eklenecek başka kullanıcı bulunamadı.</p>`;
+            const modal = document.getElementById("dmGroupModal");
+            modal.classList.remove("hidden"); modal.classList.add("flex");
+        }
+        function closeCreateGroupModal() {
+            const modal = document.getElementById("dmGroupModal");
+            modal.classList.add("hidden"); modal.classList.remove("flex");
+        }
+        async function createDmGroup() {
+            const name = (document.getElementById("groupNameInput").value || "").trim();
+            const members = Array.from(document.querySelectorAll(".dm-group-member-cb:checked")).map(el => el.value);
+            if (!name) return alert("Grup adı zorunludur.");
+            if (!members.length) return alert("En az 1 üye seçmelisiniz.");
+            const res = await fetch("/api/dm/groups", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ name, members })
+            });
+            const data = await res.json();
+            if (data.error) return alert(data.error);
+            closeCreateGroupModal();
+            await loadDmContacts();
+            if (data.group) selectDmGroup(data.group.id);
+        }
+        async function deleteActiveDmGroup() {
+            if (!STATE.activeDmGroup) return;
+            if (!confirm("Bu grubu kalıcı olarak silmek istiyor musunuz?")) return;
+            const res = await fetch(`/api/dm/groups/${STATE.activeDmGroup}`, { method: "DELETE" });
+            const data = await res.json();
+            if (data.error) return alert(data.error);
+            STATE.activeDmGroup = null;
+            document.getElementById("activeDmUserTitle").innerText = "Kişi veya Grup Seçin";
+            document.getElementById("deleteDmGroupBtn").classList.add("hidden");
+            document.getElementById("dmMessagesBox").innerHTML = `<div class="text-center text-zinc-500 text-xs mt-20">Sol listeden bir kullanıcı veya grup seçerek sohbete başlayın.</div>`;
+            await loadDmContacts();
         }
         function encodeDmAttachment(input) {
             const file = input.files[0]; if (!file) return;
@@ -2251,8 +2753,9 @@
             reader.readAsDataURL(file);
         }
         async function loadDmMessages() {
-            if (!STATE.activeDmUser) return;
-            const res = await fetch(`/api/dm/${STATE.activeDmUser}`); const data = await res.json();
+            if (!STATE.activeDmUser && !STATE.activeDmGroup) return;
+            const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}` : `/api/dm/${STATE.activeDmUser}`;
+            const res = await fetch(url); const data = await res.json();
             const box = document.getElementById("dmMessagesBox");
             if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-zinc-500 text-xs mt-20">İlk mesajı gönderin.</div>`; return; }
             box.innerHTML = data.messages.map(m => {
@@ -2279,18 +2782,20 @@
             box.scrollTop = box.scrollHeight;
         }
         async function sendDmMessage() {
-            if (!STATE.activeDmUser) return alert("Önce sol menüden bir kişi seçin!");
+            if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Önce sol menüden bir kişi veya grup seçin!");
             const input = document.getElementById("dmInput"); const content = input.value.trim();
             if (!content && !STATE.dmAttachmentBase64) return;
             input.value = ""; input.placeholder = "Mesaj veya @komut...";
             const media_data = STATE.dmAttachmentBase64; STATE.dmAttachmentBase64 = "";
-            const res = await fetch(`/api/dm/${STATE.activeDmUser}/send`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content, media_data}) });
+            const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}/send` : `/api/dm/${STATE.activeDmUser}/send`;
+            const res = await fetch(url, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content, media_data}) });
             const data = await res.json(); if (data.error) return alert(data.error);
             STATE.user.credits = data.credits; renderHeader(); loadDmMessages(); loadDmContacts();
         }
         async function deleteDmMessage(msgId) {
-            if (!STATE.activeDmUser) return;
-            await fetch(`/api/dm/${STATE.activeDmUser}/message/${msgId}`, {method: "DELETE"});
+            if (!STATE.activeDmUser && !STATE.activeDmGroup) return;
+            const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}/message/${msgId}` : `/api/dm/${STATE.activeDmUser}/message/${msgId}`;
+            await fetch(url, {method: "DELETE"});
             loadDmMessages(); loadDmContacts();
         }
 
@@ -2600,8 +3105,9 @@
         async function deleteTrainedModel(id) { await fetch(`/api/trained-models/${id}`, {method: "DELETE"}); await loadInit(); }
 
         function switchTab(tab) {
+            if (tab === "global") tab = "dm";
             STATE.activeTab = tab; closeMobileDrawer();
-            const titles = { rp: "AI Roleplay", assistant: "AI Asistan", global: "Ortak Oda", dm: "Özel Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", studio: "Karakter & LoRA" };
+            const titles = { rp: "AI Roleplay", assistant: "AI Asistan", dm: "Özel Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", studio: "Karakter & LoRA" };
             document.getElementById("mobileHeaderTitle").innerText = titles[tab] || "NEXUS AI";
             
             const drawerBtn = document.getElementById("mobileDrawerBtn");
@@ -2610,14 +3116,13 @@
             const activeBorderMap = {
                 rp: "btn-outline-violet",
                 assistant: "btn-outline-cyan",
-                global: "btn-outline-cyan",
                 dm: "btn-outline-emerald",
                 image: "btn-outline-pink",
                 video: "btn-outline-cyan",
                 studio: "btn-outline-violet"
             };
 
-            ["rp", "assistant", "global", "dm", "image", "video", "studio"].forEach(t => {
+            ["rp", "assistant", "dm", "image", "video", "studio"].forEach(t => {
                 const sec = document.getElementById("tab_" + t);
                 const pcBtn = document.getElementById("tabBtn_" + t);
                 const mobBtn = document.getElementById("mTabBtn_" + t);
@@ -2627,7 +3132,7 @@
             });
 
             const target = document.getElementById("tab_" + tab);
-            if (target) { target.classList.remove("hidden"); if (["rp", "assistant", "global", "dm"].includes(tab)) target.classList.add("flex"); }
+            if (target) { target.classList.remove("hidden"); if (["rp", "assistant", "dm"].includes(tab)) target.classList.add("flex"); }
             
             const outlineCls = activeBorderMap[tab] || "btn-outline-white";
             const activePc = document.getElementById("tabBtn_" + tab);
@@ -2636,11 +3141,9 @@
             const activeMob = document.getElementById("mTabBtn_" + tab);
             if (activeMob) activeMob.className = `flex flex-col items-center justify-center py-2 rounded-xl ${outlineCls} font-bold text-[11px]`;
 
-            if (globalPollInterval) { clearInterval(globalPollInterval); globalPollInterval = null; }
             if (dmPollInterval) { clearInterval(dmPollInterval); dmPollInterval = null; }
 
-            if (tab === 'global') { loadGlobalChat(); globalPollInterval = setInterval(loadGlobalChat, 3500); } 
-            else if (tab === 'dm') { loadDmContacts(); loadDmMessages(); dmPollInterval = setInterval(loadDmMessages, 3500); }
+            if (tab === 'dm') { loadDmContacts(); loadDmMessages(); dmPollInterval = setInterval(() => { loadDmMessages(); loadDmContacts(); }, 3500); }
             else if (tab === 'image' || tab === 'video') { renderMediaGalleries(); }
         }
 
