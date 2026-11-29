@@ -524,7 +524,6 @@
                             + Dosya
                             <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
                         </label>
-                        <button onclick="regenerateAstChat()" id="astRegenBtn" class="h-[44px] px-3 flex items-center justify-center rounded-xl btn-outline-zinc text-xs font-bold shrink-0" title="Son Yanıtı Yeniden Oluştur">Yenile</button>
                         <textarea id="astInput" rows="1" placeholder="Soru sor, dosya/görsel ekle veya kod yazdır..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="flex-1 rounded-xl px-3.5 py-2.5 text-sm resize-none min-h-[44px] max-h-36"></textarea>
                         <button onclick="sendAssistantMessage()" id="astSendBtn" class="h-[44px] px-5 rounded-xl btn-outline-cyan font-bold text-xs shrink-0">Gönder</button>
                     </div>
@@ -2432,7 +2431,6 @@
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-[10px] text-zinc-500">
                             <span class="font-bold uppercase tracking-wider ${isUser ? 'text-cyan-300' : 'text-zinc-400'}">${isUser ? 'Sen' : 'Asistan'}</span>
                             <div class="flex items-center gap-2.5">
-                                ${canMutate ? `<button onclick="regenerateAstFromIdx(${idx})" class="text-[10px] text-cyan-300 hover:text-white font-semibold">Yenile</button>` : ""}
                                 ${canMutate ? `<button onclick="editAstMsg(${idx})" class="text-[10px] text-zinc-400 hover:text-white font-semibold">Düzenle</button>` : ""}
                                 <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="text-[10px] text-zinc-400 hover:text-white font-semibold">Kopyala</button>
                                 ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="text-[10px] text-zinc-500 hover:text-rose-400 font-semibold">Sil</button>` : ""}
@@ -2462,9 +2460,7 @@
 
         async function runAstStreamFetch(url, bodyObj) {
             const btn = document.getElementById("astSendBtn");
-            const rbtn = document.getElementById("astRegenBtn");
             if (btn) { btn.disabled = true; btn.innerText = "..."; }
-            if (rbtn) rbtn.disabled = true;
             const box = document.getElementById("astMessagesBox");
             let streamText = "";
             let rafScheduled = false;
@@ -2540,7 +2536,6 @@
                     renderAssistantMessages();
                 }
                 if (btn) { btn.disabled = false; btn.innerText = "Gönder"; }
-                if (rbtn) rbtn.disabled = false;
             }
         }
 
