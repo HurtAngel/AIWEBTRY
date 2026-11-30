@@ -3452,7 +3452,14 @@ def api_admin_access_keys():
             "authorized_devices": list(DB["authorized_devices"].values())
         })
     import secrets
-    new_key = "nx_" + secrets.token_urlsafe(24)
+    data = request.json or {}
+    manual_key = (data.get("key") or "").strip()
+    if manual_key:
+        if manual_key in DB["access_keys"]:
+            return jsonify({"error": "Bu anahtar zaten mevcut."}), 400
+        new_key = manual_key
+    else:
+        new_key = "nx_" + secrets.token_urlsafe(24)
     DB["access_keys"][new_key] = {
         "key": new_key,
         "used": False,

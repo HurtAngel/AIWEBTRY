@@ -287,6 +287,32 @@
             <div id="settingsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
         </section>
 
+        <!-- 5. BÖLÜM: GİRİŞ ANAHTARLARI & TANINAN CİHAZLAR -->
+        <section class="panel-surface rounded-2xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="font-bold text-sm lg:text-base text-white">Giriş Anahtarları &amp; Tanınan Cihazlar</h2>
+                    <p class="text-xs text-zinc-400">Rastgele veya manuel tek kullanımlık giriş anahtarı üretin, doğrulanmış cihazları yönetin.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <input id="manualAccessKeyInput" type="text" placeholder="Manuel anahtar yaz (opsiyonel)..." class="rounded-xl px-3 py-2 text-xs font-mono w-48 sm:w-56">
+                    <button onclick="generateAccessKey(true)" class="px-4 py-2.5 rounded-xl btn-outline-emerald font-bold text-xs shrink-0">Manuel Ekle</button>
+                    <button onclick="generateAccessKey(false)" class="px-4 py-2.5 rounded-xl btn-outline-cyan font-bold text-xs shrink-0">+ Rastgele Üret</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="space-y-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Üretilen Tek Kullanımlık Anahtarlar</h3>
+                    <div id="accessKeysList" class="space-y-2 max-h-64 overflow-y-auto"></div>
+                </div>
+                <div class="space-y-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Tanınan Cihazlar</h3>
+                    <div id="authorizedDevicesList" class="space-y-2 max-h-64 overflow-y-auto"></div>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <script>
@@ -352,12 +378,21 @@
             }
         }
 
-        async function generateAccessKey() {
-            const res = await fetch("/api/admin/access-keys", { method: "POST" });
+        async function generateAccessKey(isManual = false) {
+            const input = document.getElementById("manualAccessKeyInput");
+            const manualKey = isManual && input ? input.value.trim() : "";
+            if (isManual && !manualKey) return alert("Lütfen manuel bir anahtar yazın.");
+            const res = await fetch("/api/admin/access-keys", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ key: manualKey })
+            });
             const data = await res.json();
+            if (data.error) return alert(data.error);
             if (data.key) {
+                if (isManual && input) input.value = "";
                 try { await navigator.clipboard.writeText(data.key); } catch (e) {}
-                alert("Yeni Tek Kullanımlık Anahtar Üretildi (Panoya kopyalandı):\n\n" + data.key);
+                alert("Yeni Tek Kullanımlık Anahtar Eklendi (Panoya kopyalandı):\n\n" + data.key);
                 await loadAdmin();
             }
         }

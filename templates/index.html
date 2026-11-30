@@ -262,11 +262,15 @@
                 <h1 id="authSiteTitle" class="text-xl font-extrabold tracking-tight text-white">NEXUS AI</h1>
                 <p id="authSiteSubtitle" class="text-xs text-zinc-400 mt-1.5">Rol Yapma ve Üretim Stüdyosu</p>
             </div>
-            <div class="space-y-3.5">
-                <div id="authAccessKeyWrap" class="hidden space-y-1.5">
-                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">Giriş Anahtarı (Cihaz Doğrulama)</label>
-                    <input id="authAccessKey" type="password" placeholder="Giriş anahtarını yapıştırın..." class="w-full px-4 py-3 rounded-xl font-mono text-xs">
+            <div id="authKeyGateWrap" class="hidden space-y-3.5">
+                <div class="space-y-1.5">
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">Giriş Anahtarı</label>
+                    <input id="authAccessKey" type="password" placeholder="Giriş anahtarını girin..." onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-xl font-mono text-xs">
                 </div>
+                <p id="authKeyError" class="text-xs text-rose-400 hidden text-center"></p>
+                <button onclick="verifyAccessKeyGate()" class="w-full py-3 rounded-xl btn-outline-cyan font-bold text-xs">Anahtarı Doğrula ve Aç</button>
+            </div>
+            <div id="authCredentialsWrap" class="space-y-3.5">
                 <input id="authUser" type="text" placeholder="Kullanıcı Adı" class="w-full px-4 py-3 rounded-xl">
                 <input id="authPass" type="password" placeholder="Şifre" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-xl">
                 <p id="authError" class="text-xs text-rose-400 hidden text-center"></p>
@@ -1114,6 +1118,13 @@
                 document.getElementById("rpSendBtn").innerText = STATE.settings.ui_btn_send || "Gönder";
                 document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Görseli Üret";
                 document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Videoyu Üret";
+
+                STATE.device_authorized = !!data.device_authorized;
+                STATE.venice_balance = data.venice_balance !== undefined ? data.venice_balance : null;
+                const keyGate = document.getElementById("authKeyGateWrap");
+                const credWrap = document.getElementById("authCredentialsWrap");
+                if (keyGate) keyGate.classList.toggle("hidden", STATE.device_authorized);
+                if (credWrap) credWrap.classList.toggle("hidden", !STATE.device_authorized);
 
                 if (!data.authenticated) {
                     document.getElementById("authScreen").classList.remove("hidden");
@@ -3166,6 +3177,31 @@
             else if (tab === 'image' || tab === 'video') { renderMediaGalleries(); }
         }
 
+        async function verifyAccessKeyGate() {
+            const access_key = (document.getElementById("authAccessKey")?.value || "").trim();
+            const errEl = document.getElementById("authKeyError");
+            if (errEl) errEl.classList.add("hidden");
+            if (!access_key) {
+                if (errEl) { errEl.innerText = "Lütfen giriş anahtarını girin."; errEl.classList.remove("hidden"); }
+                return;
+            }
+            const res = await fetch("/api/auth/verify-key", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ access_key, device_id: getDeviceId() })
+            });
+            const data = await res.json();
+            if (data.error) {
+                if (errEl) { errEl.innerText = data.error; errEl.classList.remove("hidden"); }
+                return;
+            }
+            if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
+            STATE.device_authorized = true;
+            document.getElementById("authKeyGateWrap")?.classList.add("hidden");
+            document.getElementById("authCredentialsWrap")?.classList.remove("hidden");
+            document.getElementById("authUser")?.focus();
+        }
+
         async function submitAuth(mode) {
             const username = document.getElementById("authUser").value;
             const password = document.getElementById("authPass").value;
@@ -3178,8 +3214,8 @@
             });
             const data = await res.json();
             if (data.need_access_key) {
-                const akWrap = document.getElementById("authAccessKeyWrap");
-                if (akWrap) akWrap.classList.remove("hidden");
+                document.getElementById("authKeyGateWrap")?.classList.remove("hidden");
+                document.getElementById("authCredentialsWrap")?.classList.add("hidden");
             }
             if (data.error) { errEl.innerText = data.error; errEl.classList.remove("hidden"); return; }
             if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
