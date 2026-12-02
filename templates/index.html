@@ -976,13 +976,6 @@
 
     <script>
         document.addEventListener('gesturestart', e => e.preventDefault());
-        let lastTouchEnd = 0;
-        document.addEventListener('touchend', e => {
-            const now = Date.now();
-            const tag = e.target && e.target.tagName ? e.target.tagName : '';
-            if (now - lastTouchEnd <= 250 && !['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT', 'LABEL'].includes(tag)) e.preventDefault();
-            lastTouchEnd = now;
-        }, { passive: false });
 
         let STATE = {
             user: null, users_directory: [], dm_groups: [], settings: {}, models: [], characters: [], trained_models: [],
@@ -1011,37 +1004,6 @@
                 if (main) main.classList.add("pb-[62px]");
                 if (restoreBtn) restoreBtn.classList.add("hidden");
             }
-        }
-
-        if (window.visualViewport) {
-            let vpResizeTimer = null;
-            window.visualViewport.addEventListener('resize', () => {
-                clearTimeout(vpResizeTimer);
-                vpResizeTimer = setTimeout(() => {
-                    const isKeyboardOpen = window.visualViewport.height < window.innerHeight * 0.78;
-                    const nav = document.getElementById("mobileBottomNav");
-                    const main = document.getElementById("mainContentArea");
-                    if (nav && main && window.innerWidth < 1024 && !STATE.menusHidden) {
-                        if (isKeyboardOpen) {
-                            nav.classList.add("hidden");
-                            main.classList.remove("pb-[62px]");
-                        } else {
-                            nav.classList.remove("hidden");
-                            main.classList.add("pb-[62px]");
-                        }
-                    }
-                    const activeEl = document.activeElement;
-                    if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) {
-                        return;
-                    }
-                    const activeBox = document.getElementById(
-                        STATE.activeTab === "rp" ? "rpMessagesBox" :
-                        STATE.activeTab === "assistant" ? "astMessagesBox" :
-                        STATE.activeTab === "dm" ? "dmMessagesBox" : ""
-                    );
-                    if (activeBox) activeBox.scrollTop = activeBox.scrollHeight;
-                }, 120);
-            });
         }
 
         function stripQueryParams(url) {
