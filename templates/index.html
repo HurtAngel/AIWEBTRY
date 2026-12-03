@@ -701,8 +701,15 @@
                     <!-- PARAMETRELER ÇEKMECESİ -->
                     <div id="astParamsDrawer" class="hidden panel-surface border-b p-3.5 text-xs space-y-3 shrink-0 z-10">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="font-semibold text-[#eceef1]">Model Parametreleri</span>
-                            <span class="px-2.5 py-0.5 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-[11px]">Düşünme (Process): Kapalı</span>
+                            <span class="font-semibold text-[#eceef1]">Model Parameters</span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label class="pill-toggle" title="Allow Assistant to autonomously generate Images, Videos, and PDFs">
+                                    <input id="astAutoMedia" type="checkbox" checked>
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
+                                    <span>Auto Media &amp; PDF</span>
+                                </label>
+                                <span class="px-2.5 py-0.5 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-[11px]">Thinking: Off</span>
+                            </div>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <div class="space-y-1.5">
@@ -713,18 +720,18 @@
                                 <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.70" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
                             </div>
                             <div class="space-y-1">
-                                <label class="text-[11px] text-[#9aa0a6] block">Maksimum Token</label>
+                                <label class="text-[11px] text-[#9aa0a6] block">Max Tokens</label>
                                 <select id="astMaxTokens" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
-                                    <option value="1024">1024 Token</option>
-                                    <option value="2048">2048 Token</option>
-                                    <option value="4096" selected>4096 Token</option>
-                                    <option value="8192">8192 Token</option>
+                                    <option value="1024">1024 Tokens</option>
+                                    <option value="2048">2048 Tokens</option>
+                                    <option value="4096" selected>4096 Tokens</option>
+                                    <option value="8192">8192 Tokens</option>
                                 </select>
                             </div>
                             <div class="space-y-1">
                                 <label class="text-[11px] text-[#9aa0a6] block">Vision Detail</label>
                                 <select id="astImageDetail" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
-                                    <option value="auto" selected>Otomatik</option>
+                                    <option value="auto" selected>Auto</option>
                                     <option value="high">High Detail</option>
                                     <option value="low">Fast / Low</option>
                                 </select>
@@ -2975,8 +2982,8 @@
                 box.innerHTML = `
                 <div class="h-full flex flex-col items-center justify-center text-center px-4">
                     <div class="max-w-md w-full space-y-3">
-                        <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">Nasıl yardımcı olabilirim?</h4>
-                        <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Dosya ve görsel yükleyebilir, Web Arama ile güncel bilgi alabilir veya Kod Alanında canlı test yapabilirsiniz.</p>
+                        <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">How can I help you?</h4>
+                        <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Upload files or images, search the web, test code in the workspace, or generate images, videos, and PDFs.</p>
                     </div>
                 </div>`;
                 return;
@@ -2989,10 +2996,53 @@
                     if (a.kind === "image" && src) {
                         return `<img src="${src}" onclick="openLightbox('${src}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">`;
                     }
-                    return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "dosya")}</span></span>`;
+                    return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "file")}</span></span>`;
                 }).join("")}</div>` : "";
+
+                const genFiles = Array.isArray(m.generated_files) ? m.generated_files : [];
+                const genHtml = genFiles.length ? `<div class="space-y-3 pt-2">${genFiles.map(g => {
+                    const cleanUrl = stripQueryParams(g.url || "");
+                    if (g.type === "image") {
+                        return `
+                        <div class="inline-block max-w-sm rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
+                            <img src="${cleanUrl}" onclick="openLightbox('${cleanUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
+                            <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
+                                <span class="truncate">${escapeHtml(g.title || "Generated Image")}</span>
+                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1] shrink-0" title="Download">${ICON.download}</a>
+                            </div>
+                        </div>`;
+                    }
+                    if (g.type === "video") {
+                        return `
+                        <div class="max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
+                            <video src="${cleanUrl}" controls preload="metadata" class="w-full max-h-72 bg-black"></video>
+                            <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
+                                <span class="truncate">${escapeHtml(g.title || "Generated Video")}</span>
+                                <div class="flex items-center gap-1 shrink-0">
+                                    <button onclick="openLightbox('${cleanUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Fullscreen">${ICON.eye}</button>
+                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                                </div>
+                            </div>
+                        </div>`;
+                    }
+                    return `
+                    <div class="max-w-md flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#17181b] border border-white/[0.08]">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-xl bg-[#a8c7fa]/15 text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</div>
+                            <div class="min-w-0">
+                                <div class="text-[13px] font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Document.pdf")}</div>
+                                <div class="text-[11px] text-[#9aa0a6]">PDF Document · ${escapeHtml(g.size_kb || "")} KB</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="Open PDF">${ICON.eye}</a>
+                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download PDF">${ICON.download}</a>
+                        </div>
+                    </div>`;
+                }).join("")}</div>` : "";
+
                 const bodyHtml = m._streamTarget
-                    ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div>`
+                    ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
                     : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : formatAssistantContent(m.content));
                 const canMutate = !m._streamTarget && !!STATE.activeAstChat.id;
 
@@ -3017,6 +3067,7 @@
                     <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 text-[#e3e5e8] text-[14.5px] lg:text-[15px] select-text space-y-2">
                         ${attHtml}
                         ${bodyHtml}
+                        ${genHtml}
                         <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
                             <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
                             ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
@@ -3033,6 +3084,7 @@
                 model_id: document.getElementById("astModelSelect").value,
                 code_mode: document.getElementById("astCodeMode")?.checked ?? false,
                 web_search: document.getElementById("astWebSearch")?.checked ?? false,
+                auto_media: document.getElementById("astAutoMedia")?.checked ?? false,
                 image_detail: document.getElementById("astImageDetail")?.value || "auto",
                 temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
                 max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
@@ -3074,7 +3126,7 @@
                 });
                 if (!res.ok) {
                     const errData = await res.json().catch(() => ({}));
-                    throw new Error(errData.error || "Asistan yanıt veremedi.");
+                    throw new Error(errData.error || "Assistant failed to respond.");
                 }
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
@@ -3090,6 +3142,15 @@
                             const msgs = STATE.activeAstChat.messages;
                             if (msgs.length) msgs[msgs.length - 1].content = streamText;
                             scheduleAstUpdate();
+                        }
+                        if (evt.status) {
+                            const stEl = document.getElementById("astStreamStatus");
+                            if (stEl) {
+                                stEl.classList.remove("hidden");
+                                stEl.classList.add("flex");
+                                stEl.innerHTML = `${ICON.spinner}<span>${escapeHtml(evt.status)}</span>`;
+                                if (box) box.scrollTop = box.scrollHeight;
+                            }
                         }
                         if (evt.done && evt.chat) {
                             completedCleanly = true;

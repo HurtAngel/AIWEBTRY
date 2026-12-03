@@ -2104,7 +2104,7 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="NEXUS AI"):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="NEXUS AI", auto_media=False):
     identity_rule = (
         f"KİMLİK KURALI: Sen NEXUS AI platformuna ait '{model_name}' modelisin. "
         "Hangi API, sağlayıcı veya altyapı modelini kullandığını (Venice, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google vb.) "
@@ -2113,6 +2113,24 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "Düşünme sürecini (<think>) asla yazma, doğrudan cevabı ver."
     )
     base = ((custom_system or "").strip() or "Sen yardımcı, zeki, sansürsüz, doğrudan sonuca giden ve net yanıtlar veren bir AI asistansın.") + "\n\n" + identity_rule
+
+    if auto_media:
+        base += (
+            "\n\n[AUTONOMOUS MEDIA & PDF GENERATION ENABLED]\n"
+            "You can autonomously generate real Images, Videos, and downloadable PDF documents whenever the user asks for them or when they meaningfully enhance your response.\n"
+            "Use these exact tags anywhere in your response (each tag will be executed automatically and turned into a downloadable/viewable file for the user):\n"
+            "1. Image: [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
+            "   (aspect_ratio options: 1:1, 16:9, 9:16, 4:3)\n"
+            "2. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion and camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
+            "   (duration options: 5s, 10s)\n"
+            "3. PDF Document (use [[GENERATE_PDF: Document Title]] ... [[/GENERATE_PDF]] for clean multi-line content):\n"
+            "   [[GENERATE_PDF: Document Title]]\n"
+            "   # Heading\n"
+            "   Full structured text, bullet points, and details...\n"
+            "   [[/GENERATE_PDF]]\n"
+            "Keep your surrounding explanation concise and let the generated file speak for itself."
+        )
+
     if not code_mode:
         return base
 
@@ -2493,6 +2511,294 @@ def build_assistant_venice_params(web_search=False):
     }
 
 
+def _pdf_safe_text(s):
+    tr_map = str.maketrans({
+        "ğ": "g", "Ğ": "G", "ş": "s", "Ş": "S", "ı": "i", "İ": "I",
+        "ü": "u", "Ü": "U", "ö": "o", "Ö": "O", "ç": "c", "Ç": "C",
+        "—": "-", "–": "-", "“": '"', "”": '"', "‘": "'", "’": "'", "•": "-"
+    })
+    s = str(s or "").translate(tr_map)
+    s = s.encode("latin-1", "replace").decode("latin-1")
+    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def generate_pdf_bytes(title, content):
+    import textwrap
+    clean_title = (title or "NEXUS AI Document").strip()
+    raw_lines = str(content or "").replace("\r\n", "\n").split("\n")
+
+    styled_lines = []
+    for raw in raw_lines:
+        stripped = raw.strip()
+        if not stripped:
+            styled_lines.append(("blank", ""))
+            continue
+        if stripped.startswith("### "):
+            for w in textwrap.wrap(stripped[4:].strip(), width=76):
+                styled_lines.append(("h3", w))
+        elif stripped.startswith("## "):
+            for w in textwrap.wrap(stripped[3:].strip(), width=70):
+                styled_lines.append(("h2", w))
+        elif stripped.startswith("# "):
+            for w in textwrap.wrap(stripped[2:].strip(), width=64):
+                styled_lines.append(("h1", w))
+        elif stripped.startswith(("- ", "* ")):
+            wrapped = textwrap.wrap(stripped[2:].strip(), width=82)
+            for idx, w in enumerate(wrapped):
+                styled_lines.append(("body", ("- " + w) if idx == 0 else ("  " + w)))
+        else:
+            for w in textwrap.wrap(stripped, width=86):
+                styled_lines.append(("body", w))
+
+    pages_ops = []
+    y = 775
+    cur_ops = []
+    # Title banner on page 1
+    cur_ops.append(f"BT /F2 17 Tf 50 {y} Td ({_pdf_safe_text(clean_title[:72])}) Tj ET")
+    y -= 10
+    cur_ops.append(f"0.75 0.78 0.82 RG 1 w 50 {y} m 545 {y} l S")
+    y -= 24
+
+    for kind, txt in styled_lines:
+        if kind == "blank":
+            y -= 8
+        elif kind == "h1":
+            y -= 6
+            if y < 60:
+                pages_ops.append(cur_ops)
+                cur_ops = []
+                y = 785
+            cur_ops.append(f"BT /F2 14 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
+            y -= 20
+        elif kind == "h2":
+            y -= 4
+            if y < 60:
+                pages_ops.append(cur_ops)
+                cur_ops = []
+                y = 785
+            cur_ops.append(f"BT /F2 12.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
+            y -= 18
+        elif kind == "h3":
+            if y < 60:
+                pages_ops.append(cur_ops)
+                cur_ops = []
+                y = 785
+            cur_ops.append(f"BT /F2 11.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
+            y -= 16
+        else:
+            if y < 60:
+                pages_ops.append(cur_ops)
+                cur_ops = []
+                y = 785
+            cur_ops.append(f"BT /F1 10.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
+            y -= 15
+
+    if cur_ops or not pages_ops:
+        pages_ops.append(cur_ops)
+
+    total_pages = len(pages_ops)
+    objects = []
+    # 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold
+    page_obj_nums = []
+    next_id = 5
+    page_entries = []
+    for p_idx, ops in enumerate(pages_ops, 1):
+        ops.append(f"0.45 0.48 0.52 rg BT /F1 9 Tf 50 32 Td (NEXUS AI  |  Page {p_idx} / {total_pages}) Tj ET 0 0 0 rg")
+        stream_data = "\n".join(ops).encode("latin-1", "replace")
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_obj_nums.append(page_id)
+        page_entries.append((page_id, content_id, stream_data))
+
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_nums)
+    objects.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
+    objects.append((2, f"<< /Type /Pages /Kids [{kids_str}] /Count {total_pages} >>".encode("latin-1")))
+    objects.append((3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    objects.append((4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"))
+    for page_id, content_id, stream_data in page_entries:
+        objects.append((
+            page_id,
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>".encode("latin-1")
+        ))
+        objects.append((
+            content_id,
+            f"<< /Length {len(stream_data)} >>\nstream\n".encode("latin-1") + stream_data + b"\nendstream"
+        ))
+
+    buf = BytesIO()
+    buf.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for obj_id, body in objects:
+        offsets[obj_id] = buf.tell()
+        buf.write(f"{obj_id} 0 obj\n".encode("latin-1"))
+        buf.write(body)
+        buf.write(b"\nendobj\n")
+    xref_pos = buf.tell()
+    buf.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1"))
+    for obj_id, _ in objects:
+        buf.write(f"{offsets[obj_id]:010d} 00000 n \n".encode("latin-1"))
+    buf.write(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1"))
+    return buf.getvalue()
+
+
+def save_generated_pdf_helper(user, title, content):
+    pdf_bytes = generate_pdf_bytes(title, content)
+    media_id = "med_" + uuid.uuid4().hex[:8]
+    filename = f"nexus_{media_id}.pdf"
+    filepath = os.path.join(MEDIA_DIR, filename)
+    with open(filepath, "wb") as f:
+        f.write(pdf_bytes)
+    save_media_blob_to_pg(filename, "application/pdf", pdf_bytes)
+    size_kb = round(len(pdf_bytes) / 1024.0, 2)
+    public_url = f"/static/media/{filename}"
+    media_item = {
+        "id": media_id,
+        "user": user["username"],
+        "type": "pdf",
+        "mode": "assistant_pdf",
+        "prompt": title or "Document",
+        "model": "NEXUS PDF",
+        "aspect_ratio": "A4",
+        "file_path": public_url,
+        "size_kb": size_kb,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    }
+    DB.setdefault("media", {})[media_id] = media_item
+    return {
+        "id": media_id,
+        "type": "pdf",
+        "url": public_url,
+        "title": title or "NEXUS Document",
+        "size_kb": size_kb
+    }
+
+
+def _parse_tag_payload(raw):
+    raw = (raw or "").strip()
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return {"prompt": raw}
+
+
+def process_assistant_auto_media(user, reply):
+    generated_files = []
+    clean_reply = reply
+
+    # 1. Multi-line PDF blocks: [[GENERATE_PDF: Title]] ... [[/GENERATE_PDF]]
+    pdf_block_pat = re.compile(r'\[\[GENERATE_PDF(?::\s*([^\]]*))?\]\]([\s\S]*?)\[\[/GENERATE_PDF\]\]', re.IGNORECASE)
+    for m in list(pdf_block_pat.finditer(clean_reply)):
+        title = (m.group(1) or "NEXUS AI Document").strip()
+        body = (m.group(2) or "").strip()
+        yield ("status", f"Generating PDF: {title}...")
+        try:
+            item = save_generated_pdf_helper(user, title, body)
+            generated_files.append(item)
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        except Exception as e:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[PDF generation failed: {e}]\n", 1)
+
+    # 2. Inline JSON/text PDF tag: [GENERATE_PDF: {...}]
+    pdf_inline_pat = re.compile(r'\[GENERATE_PDF:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    for m in list(pdf_inline_pat.finditer(clean_reply)):
+        payload = _parse_tag_payload(m.group(1))
+        title = str(payload.get("title") or "NEXUS AI Document").strip()
+        body = str(payload.get("content") or payload.get("prompt") or "").strip()
+        yield ("status", f"Generating PDF: {title}...")
+        try:
+            item = save_generated_pdf_helper(user, title, body)
+            generated_files.append(item)
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        except Exception as e:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[PDF generation failed: {e}]\n", 1)
+
+    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"} if api_key else {}
+
+    # 3. Image generation tags: [GENERATE_IMAGE: {...}]
+    img_pat = re.compile(r'\[GENERATE_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    for m in list(img_pat.finditer(clean_reply)):
+        payload = _parse_tag_payload(m.group(1))
+        prompt = str(payload.get("prompt") or "").strip()
+        aspect_ratio = str(payload.get("aspect_ratio") or "1:1").strip()
+        if not prompt:
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+            continue
+        yield ("status", "Generating image...")
+        model_obj = next((x for x in DB["models"] if x["type"] == "image" and x.get("active", True)), None)
+        if not model_obj or not api_key:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Image model or API key unavailable]\n", 1)
+            continue
+        ok, err, _ = check_and_deduct_credit(user, model_obj)
+        if not ok:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Image skipped: {err}]\n", 1)
+            continue
+        try:
+            endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
+            data_url, api_err = smart_generate_image(endpoint, headers, model_obj["api_model_id"], prompt, "", aspect_ratio)
+            if api_err or not data_url:
+                refund_credit(user, model_obj)
+                clean_reply = clean_reply.replace(m.group(0), f"\n[Image generation failed: {api_err}]\n", 1)
+                continue
+            media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
+            DB.setdefault("media", {})[media_id] = {
+                "id": media_id, "user": user["username"], "type": "image", "mode": "assistant_auto",
+                "prompt": prompt, "model": model_obj["name"], "aspect_ratio": aspect_ratio,
+                "file_path": public_url, "size_kb": size_kb,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            generated_files.append({"id": media_id, "type": "image", "url": public_url, "title": prompt[:70], "size_kb": size_kb})
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        except Exception as e:
+            refund_credit(user, model_obj)
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Image generation error: {e}]\n", 1)
+
+    # 4. Video generation tags: [GENERATE_VIDEO: {...}]
+    vid_pat = re.compile(r'\[GENERATE_VIDEO:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    for m in list(vid_pat.finditer(clean_reply)):
+        payload = _parse_tag_payload(m.group(1))
+        prompt = str(payload.get("prompt") or "").strip()
+        aspect_ratio = str(payload.get("aspect_ratio") or "16:9").strip()
+        if not prompt:
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+            continue
+        yield ("status", "Generating video...")
+        model_obj = next((x for x in DB["models"] if x["type"] == "video" and x.get("active", True)), None)
+        if not model_obj or not api_key:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Video model or API key unavailable]\n", 1)
+            continue
+        ok, err, _ = check_and_deduct_credit(user, model_obj)
+        if not ok:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Video skipped: {err}]\n", 1)
+            continue
+        try:
+            endpoint = model_obj.get("endpoint_override") or DB["settings"].get("video_endpoint", "https://api.venice.ai/api/v1/video/queue")
+            data_url, api_err = smart_generate_video(endpoint, headers, model_obj["api_model_id"], prompt, "", aspect_ratio)
+            if api_err or not data_url:
+                refund_credit(user, model_obj)
+                clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation failed: {api_err}]\n", 1)
+                continue
+            media_id, public_url, size_kb = save_media_file_helper(data_url, "video")
+            DB.setdefault("media", {})[media_id] = {
+                "id": media_id, "user": user["username"], "type": "video", "mode": "assistant_auto",
+                "prompt": prompt, "model": model_obj["name"], "aspect_ratio": aspect_ratio,
+                "file_path": public_url, "size_kb": size_kb,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            generated_files.append({"id": media_id, "type": "video", "url": public_url, "title": prompt[:70], "size_kb": size_kb})
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        except Exception as e:
+            refund_credit(user, model_obj)
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {e}]\n", 1)
+
+    yield ("result", (clean_reply.strip(), generated_files))
+
+
 @app.route("/api/assistant/send/stream", methods=["POST"])
 @login_required
 def api_assistant_send_stream():
@@ -2504,6 +2810,7 @@ def api_assistant_send_stream():
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
+    auto_media = bool(data.get("auto_media", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
@@ -2553,7 +2860,8 @@ def api_assistant_send_stream():
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "NEXUS AI")
+        model_name=model_obj.get("name", "NEXUS AI"),
+        auto_media=auto_media
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -2574,7 +2882,17 @@ def api_assistant_send_stream():
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
             reply = strip_thinking_tags("".join(full_reply))
-            chat["messages"].append({"role": "assistant", "content": reply})
+            generated_files = []
+            if auto_media and ("GENERATE_IMAGE" in reply or "GENERATE_VIDEO" in reply or "GENERATE_PDF" in reply):
+                for kind, payload in process_assistant_auto_media(user, reply):
+                    if kind == "status":
+                        yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "result":
+                        reply, generated_files = payload
+            msg_obj = {"role": "assistant", "content": reply}
+            if generated_files:
+                msg_obj["generated_files"] = generated_files
+            chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
             yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
@@ -2716,6 +3034,7 @@ def api_assistant_regenerate_stream(chat_id):
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
+    auto_media = bool(data.get("auto_media", False))
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
@@ -2746,7 +3065,8 @@ def api_assistant_regenerate_stream(chat_id):
         workspace_files=workspace_files or chat.get("workspace_files"),
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "NEXUS AI")
+        model_name=model_obj.get("name", "NEXUS AI"),
+        auto_media=auto_media
     )
     if web_search:
         last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
@@ -2768,7 +3088,17 @@ def api_assistant_regenerate_stream(chat_id):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
             reply = strip_thinking_tags("".join(full_reply))
-            chat["messages"].append({"role": "assistant", "content": reply})
+            generated_files = []
+            if auto_media and ("GENERATE_IMAGE" in reply or "GENERATE_VIDEO" in reply or "GENERATE_PDF" in reply):
+                for kind, payload in process_assistant_auto_media(user, reply):
+                    if kind == "status":
+                        yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "result":
+                        reply, generated_files = payload
+            msg_obj = {"role": "assistant", "content": reply}
+            if generated_files:
+                msg_obj["generated_files"] = generated_files
+            chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
             yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
