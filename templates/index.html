@@ -629,7 +629,7 @@
 
                 <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012]">
                     <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
-                        <textarea id="rpInput" rows="1" placeholder="*Bir aksiyon yaz* veya &quot;bir şey söyle...&quot;" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendRpMessage();}" class="composer-input flex-1 px-2.5 py-2 text-[14.5px] leading-snug resize-none min-h-[40px] max-h-32" oninput="this.style.height = '';this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
+                        <textarea id="rpInput" rows="1" placeholder="*Aksiyon* veya &quot;söz...&quot;" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendRpMessage();}" class="composer-input flex-1 px-2.5 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-32" oninput="this.style.height = '';this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
                         <button onclick="sendRpMessage()" id="rpSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                         </button>
