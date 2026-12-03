@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="tr" class="dark">
+<html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
     <title>NEXUS AI // RP & Studio</title>
     <meta property="og:title" content="NEXUS AI // RP & Studio">
-    <meta property="og:description" content="Yeni Nesil Rol Yapma ve Üretim Stüdyosu">
+    <meta property="og:description" content="Next-Gen Roleplay & Creative Studio">
     <meta property="og:image" content="/static/og-image.jpg">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:image" content="/static/og-image.jpg">
@@ -429,11 +429,11 @@
             <div class="text-center mb-7">
                 <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">N</div>
                 <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">NEXUS AI</h1>
-                <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Rol Yapma ve Üretim Stüdyosu</p>
+                <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Roleplay & Creative Studio</p>
             </div>
             <div id="authKeyGateWrap" class="hidden space-y-3.5">
                 <div class="space-y-1.5">
-                    <label class="text-xs font-medium text-[#9aa0a6] block">Giriş Anahtarı</label>
+                    <label class="text-xs font-medium text-[#9aa0a6] block">Access Key</label>
                     <input id="authAccessKey" type="password" placeholder="Enter access key" onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-2xl font-mono text-xs">
                 </div>
                 <p id="authKeyError" class="text-xs text-[#f28b82] hidden text-center"></p>
@@ -444,8 +444,8 @@
                 <input id="authPass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
                 <p id="authError" class="text-xs text-[#f28b82] hidden text-center"></p>
                 <div class="grid grid-cols-2 gap-2.5 pt-2">
-                    <button onclick="submitAuth('login')" class="py-3 rounded-2xl btn-primary font-semibold text-sm">Giriş Yap</button>
-                    <button onclick="submitAuth('register')" class="py-3 rounded-2xl btn-surface font-medium text-sm">Kayıt Ol</button>
+                    <button onclick="submitAuth('login')" class="py-3 rounded-2xl btn-primary font-semibold text-sm">Sign In</button>
+                    <button onclick="submitAuth('register')" class="py-3 rounded-2xl btn-surface font-medium text-sm">Sign Up</button>
                 </div>
             </div>
         </div>
@@ -458,7 +458,7 @@
                 <div class="w-8 h-8 rounded-xl bg-[#202226] border border-white/10 flex items-center justify-center font-bold text-sm text-white font-display">N</div>
                 <div class="min-w-0">
                     <h1 id="navSiteTitle" class="font-semibold text-sm tracking-tight truncate text-[#eceef1]">NEXUS AI</h1>
-                    <p id="navWelcome" class="text-[11px] text-[#9aa0a6] truncate">Stüdyo Aktif</p>
+                    <p id="navWelcome" class="text-[11px] text-[#9aa0a6] truncate">Studio Active</p>
                 </div>
             </div>
 
@@ -473,20 +473,20 @@
                 </button>
                 <button onclick="switchTab('dm')" id="tabBtn_dm" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    <span>Mesajlar</span>
+                    <span>Messages</span>
                 </button>
                 <div class="h-px w-full bg-white/[0.06] my-2.5"></div>
                 <button onclick="switchTab('image')" id="tabBtn_image" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-                    <span>Görsel Stüdyo</span>
+                    <span>Image Studio</span>
                 </button>
                 <button onclick="switchTab('video')" id="tabBtn_video" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
-                    <span>Video Stüdyo</span>
+                    <span>Video Studio</span>
                 </button>
                 <button onclick="switchTab('studio')" id="tabBtn_studio" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
-                    <span>Karakter &amp; LoRA</span>
+                    <span>Characters &amp; LoRA</span>
                 </button>
             </nav>
         </div>
@@ -497,14 +497,14 @@
                 <span id="userCredits" class="font-semibold tabular-nums">0</span>
             </div>
             <div class="flex items-center gap-1">
-                <button onclick="openPersonaModal()" class="flex-1 flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-white/[0.06] text-[#eceef1] text-xs font-medium truncate text-left transition" title="Kimlik / Persona">
+                <button onclick="openPersonaModal()" class="flex-1 flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-white/[0.06] text-[#eceef1] text-xs font-medium truncate text-left transition" title="Identity / Persona">
                     <svg class="w-4 h-4 shrink-0 text-[#9aa0a6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                    <span id="userNameBadge" class="truncate">Kullanıcı</span>
+                    <span id="userNameBadge" class="truncate">User</span>
                 </button>
-                <a id="adminPanelBtn" href="/admin" class="hidden icon-btn w-8 h-8" title="Admin Paneli" aria-label="Admin Paneli">
+                <a id="adminPanelBtn" href="/admin" class="hidden icon-btn w-8 h-8" title="Admin Panel" aria-label="Admin Panel">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </a>
-                <button onclick="logout()" class="icon-btn icon-btn-danger w-8 h-8" title="Hesaptan Çık" aria-label="Hesaptan Çık">
+                <button onclick="logout()" class="icon-btn icon-btn-danger w-8 h-8" title="Sign Out" aria-label="Sign Out">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
                 </button>
             </div>
@@ -514,7 +514,7 @@
     <!-- MOBİL ÜST BAR (YUKARI SÜRÜKLEYEREK KAPATILIR) -->
     <header id="mobileTopHeader" class="lg:hidden px-3 flex items-center justify-between">
         <div class="flex items-center gap-1.5 min-w-0">
-            <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="icon-btn w-9 h-9" title="Menü / Liste" aria-label="Menü">
+            <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="icon-btn w-9 h-9" title="Menu / List" aria-label="Menu">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
             </button>
             <span id="mobileHeaderTitle" class="font-semibold text-[15px] tracking-tight truncate max-w-[140px] text-[#eceef1]">AI Roleplay</span>
@@ -524,33 +524,33 @@
             <div id="userCreditsMobileBox" class="px-2.5 h-7 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums">
                 <span id="userCreditsMobile">0</span>
             </div>
-            <button onclick="switchTab('studio')" class="icon-btn w-8 h-8" title="Karakter & LoRA" aria-label="Karakter Stüdyo">
+            <button onclick="switchTab('studio')" class="icon-btn w-8 h-8" title="Characters & LoRA" aria-label="Karakter Stüdyo">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
             </button>
-            <button onclick="openPersonaModal()" class="icon-btn w-8 h-8" title="Kimlik / Persona" aria-label="Kimlik">
+            <button onclick="openPersonaModal()" class="icon-btn w-8 h-8" title="Identity / Persona" aria-label="Kimlik">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             </button>
-            <a id="adminPanelBtnMobile" href="/admin" class="hidden icon-btn w-8 h-8" title="Admin Paneli" aria-label="Admin">
+            <a id="adminPanelBtnMobile" href="/admin" class="hidden icon-btn w-8 h-8" title="Admin Panel" aria-label="Admin">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </a>
-            <button onclick="logout()" class="icon-btn icon-btn-danger w-8 h-8" title="Hesaptan Çık" aria-label="Çıkış">
+            <button onclick="logout()" class="icon-btn icon-btn-danger w-8 h-8" title="Sign Out" aria-label="Sign Out">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
             </button>
         </div>
 
         <!-- Üst barı yukarı sürükleyip kapatmak için tutamaç -->
-        <div id="topDragHandle" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-24 h-3 flex items-end justify-center pb-0.5 cursor-grab" style="touch-action: none;" title="Yukarı sürükleyip gizle">
+        <div id="topDragHandle" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-24 h-3 flex items-end justify-center pb-0.5 cursor-grab" style="touch-action: none;" title="Swipe up to hide">
             <div class="chrome-grab-pill"></div>
         </div>
     </header>
 
     <!-- ÜST BARI AŞAĞI SÜRÜKLEYEREK GERİ AÇMA ALANI -->
-    <div id="topPullZone" class="chrome-pull-zone hidden lg:hidden fixed top-0 left-1/2 -translate-x-1/2 w-28 h-6 z-40 flex items-start justify-center pt-1.5 cursor-grab" title="Aşağı sürükle veya dokun: Üst menüyü aç">
+    <div id="topPullZone" class="chrome-pull-zone hidden lg:hidden fixed top-0 left-1/2 -translate-x-1/2 w-28 h-6 z-40 flex items-start justify-center pt-1.5 cursor-grab" title="Swipe down or tap to open">
         <div class="chrome-grab-pill"></div>
     </div>
 
     <!-- ALT BARI YUKARI SÜRÜKLEYEREK GERİ AÇMA ALANI -->
-    <div id="bottomPullZone" class="chrome-pull-zone hidden lg:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-28 h-6 z-40 flex items-end justify-center pb-1.5 cursor-grab" title="Yukarı sürükle veya dokun: Alt menüyü aç">
+    <div id="bottomPullZone" class="chrome-pull-zone hidden lg:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-28 h-6 z-40 flex items-end justify-center pb-1.5 cursor-grab" title="Swipe up or tap to open">
         <div class="chrome-grab-pill"></div>
     </div>
 
@@ -564,15 +564,15 @@
         <section id="tab_rp" class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden w-full">
             <aside id="rpSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[290px] lg:w-[300px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-5 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between lg:hidden pb-3 border-b border-white/[0.08]">
-                    <span class="text-sm font-semibold text-[#eceef1]">Karakterler &amp; Sohbetler</span>
-                    <button onclick="closeMobileDrawer()" class="icon-btn w-8 h-8" title="Kapat" aria-label="Kapat">
+                    <span class="text-sm font-semibold text-[#eceef1]">Characters &amp; Chats</span>
+                    <button onclick="closeMobileDrawer()" class="icon-btn w-8 h-8" title="Close" aria-label="Close">
                         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                     </button>
                 </div>
                 <div>
                     <div class="flex items-center justify-between mb-2 px-1">
-                        <h2 class="text-[11px] font-medium text-[#9aa0a6]">Karakterlerin</h2>
-                        <button onclick="openCreateCharacterTab(); closeMobileDrawer();" class="icon-btn w-7 h-7" title="Yeni Karakter" aria-label="Yeni Karakter">
+                        <h2 class="text-[11px] font-medium text-[#9aa0a6]">Characters</h2>
+                        <button onclick="openCreateCharacterTab(); closeMobileDrawer();" class="icon-btn w-7 h-7" title="New Character" aria-label="New Character">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                         </button>
                     </div>
@@ -583,7 +583,7 @@
                     <div id="rpCharListCommunity" class="space-y-1.5"></div>
                 </div>
                 <div class="border-t border-white/[0.07] pt-3 flex-1">
-                    <h2 class="text-[11px] font-medium text-[#9aa0a6] mb-2 px-1">Sohbet Geçmişi</h2>
+                    <h2 class="text-[11px] font-medium text-[#9aa0a6] mb-2 px-1">Chat History</h2>
                     <div id="rpChatList" class="space-y-1"></div>
                 </div>
             </aside>
@@ -596,16 +596,16 @@
                             <span class="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#0f1012]"></span>
                         </div>
                         <div class="min-w-0">
-                            <h3 id="activeCharName" class="text-[13.5px] font-semibold truncate text-[#eceef1]">Karakter Seçin</h3>
+                            <h3 id="activeCharName" class="text-[13.5px] font-semibold truncate text-[#eceef1]">Select a Character</h3>
                             <p id="activeCharTitle" class="text-[11px] text-[#9aa0a6] truncate">Listeden bir karaktere dokunun</p>
                         </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
                         <select id="rpModelSelect" class="rounded-full px-3 py-1.5 text-xs max-w-[125px] sm:max-w-[180px]"></select>
-                        <button onclick="toggleSceneDrawer()" class="icon-btn w-8 h-8" title="Sahne Görseli Üret" aria-label="Sahne Görseli">
+                        <button onclick="toggleSceneDrawer()" class="icon-btn w-8 h-8" title="Generate Scene Image" aria-label="Scene Image">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
                         </button>
-                        <button onclick="toggleMemoryDrawer()" class="icon-btn w-8 h-8" title="Hafıza Özeti" aria-label="Hafıza">
+                        <button onclick="toggleMemoryDrawer()" class="icon-btn w-8 h-8" title="Memory Summary" aria-label="Memory">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
                         </button>
                     </div>
@@ -613,32 +613,32 @@
 
                 <div id="rpSceneDrawer" class="hidden panel-surface border-b p-3.5 text-xs space-y-2.5 shrink-0 z-10">
                     <div class="flex items-center justify-between">
-                        <span class="font-semibold text-[#eceef1]">Sahne Görseli Üretimi</span>
-                        <button onclick="toggleSceneDrawer()" class="icon-btn w-7 h-7" title="Kapat">
+                        <span class="font-semibold text-[#eceef1]">Scene Image Generation</span>
+                        <button onclick="toggleSceneDrawer()" class="icon-btn w-7 h-7" title="Close">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                         </button>
                     </div>
                     <div class="flex flex-col sm:flex-row gap-2">
                         <input id="rpScenePrompt" type="text" placeholder="Describe the scene..." class="flex-1 rounded-xl px-3.5 py-2 text-xs">
                         <div class="flex items-center gap-2.5">
-                            <label class="text-[11px] text-[#9aa0a6]">Sadakat</label>
+                            <label class="text-[11px] text-[#9aa0a6]">Fidelity</label>
                             <input id="rpSceneStrength" type="range" min="0.25" max="0.85" step="0.05" value="0.60" class="w-16 accent-[#a8c7fa]">
-                            <button onclick="generateRpSceneImage()" id="rpSceneBtn" class="px-4 py-2 rounded-xl btn-primary font-semibold text-xs whitespace-nowrap">Sahne Çiz</button>
+                            <button onclick="generateRpSceneImage()" id="rpSceneBtn" class="px-4 py-2 rounded-xl btn-primary font-semibold text-xs whitespace-nowrap">Draw Scene</button>
                         </div>
                     </div>
                 </div>
 
                 <div id="memoryDrawer" class="hidden panel-surface border-b p-3.5 text-xs space-y-2 shrink-0 z-10">
                     <div class="flex items-center justify-between">
-                        <span class="font-semibold text-[#eceef1]">Hafıza Özeti</span>
+                        <span class="font-semibold text-[#eceef1]">Memory Summary</span>
                         <div class="flex items-center gap-1.5">
-                            <button onclick="manualCompressMemory()" class="px-3 py-1.5 rounded-xl btn-surface text-xs font-medium">Özetle</button>
-                            <button onclick="toggleMemoryDrawer()" class="icon-btn w-7 h-7" title="Kapat">
+                            <button onclick="manualCompressMemory()" class="px-3 py-1.5 rounded-xl btn-surface text-xs font-medium">Summarize</button>
+                            <button onclick="toggleMemoryDrawer()" class="icon-btn w-7 h-7" title="Close">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                             </button>
                         </div>
                     </div>
-                    <p id="memorySummaryText" class="text-[#c4c7c5] text-[13px] leading-relaxed bg-[#131417] p-3 rounded-xl border border-white/[0.06] max-h-32 overflow-y-auto">Henüz özetlenmiş uzun süreli hafıza yok.</p>
+                    <p id="memorySummaryText" class="text-[#c4c7c5] text-[13px] leading-relaxed bg-[#131417] p-3 rounded-xl border border-white/[0.06] max-h-32 overflow-y-auto">No long-term memory summarized yet.</p>
                 </div>
 
                 <div id="rpMessagesBox" class="flex-1 min-h-0 overflow-y-auto scroll-smooth-box px-3 lg:px-6 py-5 space-y-5"></div>
@@ -646,7 +646,7 @@
                 <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012]">
                     <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
                         <textarea id="rpInput" rows="1" placeholder="*Action* or &quot;speak...&quot;" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendRpMessage();}" class="composer-input flex-1 px-2.5 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-32" oninput="this.style.height = '';this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
-                        <button onclick="sendRpMessage()" id="rpSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
+                        <button onclick="sendRpMessage()" id="rpSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Send" aria-label="Send">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                         </button>
                     </div>
@@ -658,12 +658,12 @@
         <section id="tab_assistant" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
             <aside id="astSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[260px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-4 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
-                    <h2 class="text-xs font-semibold text-[#eceef1]">Asistan Geçmişi</h2>
+                    <h2 class="text-xs font-semibold text-[#eceef1]">Assistant History</h2>
                     <div class="flex items-center gap-1">
-                        <button onclick="resetAssistantChat(); closeMobileDrawer();" class="icon-btn w-8 h-8" title="Yeni Sohbet" aria-label="Yeni Sohbet">
+                        <button onclick="resetAssistantChat(); closeMobileDrawer();" class="icon-btn w-8 h-8" title="New Chat" aria-label="New Chat">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                         </button>
-                        <button onclick="closeMobileDrawer()" class="lg:hidden icon-btn w-8 h-8" title="Kapat" aria-label="Kapat">
+                        <button onclick="closeMobileDrawer()" class="lg:hidden icon-btn w-8 h-8" title="Close" aria-label="Close">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                         </button>
                     </div>
@@ -692,7 +692,7 @@
                             <button onclick="toggleAstParams()" class="icon-btn w-8 h-8" title="Model Parametreleri" aria-label="Parametreler">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="1" x2="7" y1="14" y2="14"/><line x1="9" x2="15" y1="8" y2="8"/><line x1="17" x2="23" y1="16" y2="16"/></svg>
                             </button>
-                            <button onclick="toggleAstWorkspace()" id="astWorkspaceToggleBtn" class="icon-btn w-8 h-8" title="Kod Alanı & Sanal Makine" aria-label="Kod Alanı">
+                            <button onclick="toggleAstWorkspace()" id="astWorkspaceToggleBtn" class="icon-btn w-8 h-8" title="Kod Alanı & Virtual Machine" aria-label="Kod Alanı">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
                             </button>
                         </div>
@@ -707,7 +707,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <div class="space-y-1.5">
                                 <div class="flex justify-between text-[11px] text-[#9aa0a6]">
-                                    <span>Sıcaklık</span>
+                                    <span>Temperature</span>
                                     <span id="astTempVal" class="text-[#eceef1] font-medium tabular-nums">0.70</span>
                                 </div>
                                 <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.70" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
@@ -722,15 +722,15 @@
                                 </select>
                             </div>
                             <div class="space-y-1">
-                                <label class="text-[11px] text-[#9aa0a6] block">Görsel Analiz Detayı</label>
+                                <label class="text-[11px] text-[#9aa0a6] block">Vision Detail</label>
                                 <select id="astImageDetail" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
                                     <option value="auto" selected>Otomatik</option>
-                                    <option value="high">Yüksek Detay</option>
-                                    <option value="low">Hızlı / Düşük</option>
+                                    <option value="high">High Detail</option>
+                                    <option value="low">Fast / Low</option>
                                 </select>
                             </div>
                             <div class="space-y-1">
-                                <label class="text-[11px] text-[#9aa0a6] block">Özel Sistem Talimatı</label>
+                                <label class="text-[11px] text-[#9aa0a6] block">Custom System Prompt</label>
                                 <input id="astSystemPrompt" type="text" placeholder="Optional instruction..." class="w-full rounded-xl px-3 py-1.5 text-xs">
                             </div>
                         </div>
@@ -742,12 +742,12 @@
 
                     <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012]">
                         <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
-                            <label class="icon-btn w-9 h-9 shrink-0 mb-0.5" title="Dosya veya Görsel Ekle" aria-label="Dosya Ekle">
+                            <label class="icon-btn w-9 h-9 shrink-0 mb-0.5" title="Attach File or Image" aria-label="Attach File">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                                 <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
                             </label>
                             <textarea id="astInput" rows="1" placeholder="Ask anything..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
-                            <button onclick="sendAssistantMessage()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
+                            <button onclick="sendAssistantMessage()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Send" aria-label="Send">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                             </button>
                         </div>
@@ -758,30 +758,30 @@
                 <div id="astWorkspacePanel" class="hidden w-full lg:w-[46%] xl:w-[48%] border-t lg:border-t-0 lg:border-l border-white/[0.08] bg-[#141518] flex flex-col min-h-0 h-[55%] lg:h-full shrink-0">
                     <div class="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#17181b]">
                         <div class="flex items-center gap-1">
-                            <button onclick="setAstWsView('editor')" id="wsTabEditor" class="icon-btn active px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Kod Editörü">
+                            <button onclick="setAstWsView('editor')" id="wsTabEditor" class="icon-btn active px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Code Editor">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
                                 <span class="hidden sm:inline">Editör</span>
                             </button>
-                            <button onclick="setAstWsView('preview')" id="wsTabPreview" class="icon-btn px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Canlı Önizleme">
+                            <button onclick="setAstWsView('preview')" id="wsTabPreview" class="icon-btn px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Live Preview">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                                 <span class="hidden sm:inline">Önizle</span>
                             </button>
-                            <button onclick="runWorkspaceInVm()" id="wsRunVmBtn" class="icon-btn px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Sanal Makinede Çalıştır">
+                            <button onclick="runWorkspaceInVm()" id="wsRunVmBtn" class="icon-btn px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Run in VM">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
                                 <span class="hidden sm:inline">VM</span>
                             </button>
                         </div>
                         <div class="flex items-center gap-1">
-                            <button onclick="createWorkspaceFile()" class="icon-btn w-8 h-8" title="Yeni Dosya">
+                            <button onclick="createWorkspaceFile()" class="icon-btn w-8 h-8" title="New File">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                             </button>
-                            <button onclick="copyActiveWorkspaceFile()" class="icon-btn w-8 h-8" title="Kopyala">
+                            <button onclick="copyActiveWorkspaceFile()" class="icon-btn w-8 h-8" title="Copy">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                             </button>
-                            <button onclick="downloadActiveWorkspaceFile()" class="icon-btn w-8 h-8" title="İndir">
+                            <button onclick="downloadActiveWorkspaceFile()" class="icon-btn w-8 h-8" title="Download">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                             </button>
-                            <button onclick="saveWorkspaceToServer(true)" class="icon-btn w-8 h-8" title="Kaydet">
+                            <button onclick="saveWorkspaceToServer(true)" class="icon-btn w-8 h-8" title="Save">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
                             </button>
                         </div>
@@ -796,7 +796,7 @@
 
                     <div id="astVmOutputWrap" class="hidden border-t border-white/[0.08] bg-[#0e0f11] p-3 max-h-52 overflow-y-auto shrink-0 font-mono text-xs space-y-2">
                         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] border-b border-white/[0.07] pb-2">
-                            <span id="astVmMeta">Sanal Makine (64 MB · 0.01 CPU · 120s)</span>
+                            <span id="astVmMeta">Virtual Machine (64 MB · 0.01 CPU · 120s)</span>
                             <div class="flex flex-wrap items-center gap-1.5 font-sans">
                                 <label class="text-[#6c727a]">Sn:</label>
                                 <input id="vmTimeoutInput" type="number" min="5" max="300" value="120" class="w-14 px-1.5 py-0.5 rounded-lg text-[11px] text-center">
@@ -804,10 +804,10 @@
                                 <input id="vmRamInput" type="number" min="32" max="512" value="64" class="w-14 px-1.5 py-0.5 rounded-lg text-[11px] text-center">
                                 <label class="text-[#6c727a]">CPU:</label>
                                 <input id="vmCpuInput" type="text" value="0.01" class="w-12 px-1.5 py-0.5 rounded-lg text-[11px] text-center">
-                                <button onclick="saveVmConfigFromUi()" class="icon-btn w-7 h-7" title="VM Ayarını Kaydet">
+                                <button onclick="saveVmConfigFromUi()" class="icon-btn w-7 h-7" title="Save VM Settings">
                                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
                                 </button>
-                                <button onclick="document.getElementById('astVmOutputWrap').classList.add('hidden')" class="icon-btn w-7 h-7" title="Kapat">
+                                <button onclick="document.getElementById('astVmOutputWrap').classList.add('hidden')" class="icon-btn w-7 h-7" title="Close">
                                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                                 </button>
                             </div>
@@ -817,8 +817,8 @@
 
                     <div id="astWsPreviewWrap" class="hidden flex-1 min-h-0 flex flex-col bg-white">
                         <div class="px-3 py-1.5 bg-[#17181b] border-b border-white/[0.08] flex items-center justify-between text-xs text-[#9aa0a6]">
-                            <span id="astPreviewLabel">Önizleme: index.html</span>
-                            <button onclick="runWorkspacePreview()" class="icon-btn w-7 h-7" title="Yeniden Çalıştır">
+                            <span id="astPreviewLabel">Preview: index.html</span>
+                            <button onclick="runWorkspacePreview()" class="icon-btn w-7 h-7" title="Rerun">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
                             </button>
                         </div>
@@ -832,12 +832,12 @@
         <section id="tab_dm" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
             <aside id="dmSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[300px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-3 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
-                    <h2 class="text-xs font-semibold text-[#eceef1]">Kişiler &amp; Gruplar</h2>
+                    <h2 class="text-xs font-semibold text-[#eceef1]">People &amp; Groups</h2>
                     <div class="flex items-center gap-1">
                         <button onclick="openCreateGroupModal()" class="icon-btn w-8 h-8" title="Yeni Grup Kur" aria-label="Grup Kur">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
                         </button>
-                        <button onclick="closeMobileDrawer()" class="lg:hidden icon-btn w-8 h-8" title="Kapat">
+                        <button onclick="closeMobileDrawer()" class="lg:hidden icon-btn w-8 h-8" title="Close">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                         </button>
                     </div>
@@ -851,7 +851,7 @@
                         <div id="dmGroupsList" class="space-y-1"></div>
                     </div>
                     <div class="pt-2 border-t border-white/[0.07]">
-                        <div class="text-[11px] font-medium text-[#9aa0a6] px-1 mb-1.5">Kullanıcılar</div>
+                        <div class="text-[11px] font-medium text-[#9aa0a6] px-1 mb-1.5">Users</div>
                         <div id="dmContactsList" class="space-y-1"></div>
                     </div>
                 </div>
@@ -864,12 +864,12 @@
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                         </div>
                         <div class="min-w-0">
-                            <h3 id="activeDmUserTitle" class="font-semibold text-[13.5px] text-[#eceef1] truncate">Kişi veya Grup Seçin</h3>
+                            <h3 id="activeDmUserTitle" class="font-semibold text-[13.5px] text-[#eceef1] truncate">Select a Person or Group</h3>
                             <p id="activeDmSubtitle" class="text-[11px] text-[#9aa0a6] truncate">AI komut destekli özel sohbet</p>
                         </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                        <button id="deleteDmGroupBtn" onclick="deleteActiveDmGroup()" class="hidden icon-btn icon-btn-danger w-8 h-8" title="Grubu Sil" aria-label="Grubu Sil">
+                        <button id="deleteDmGroupBtn" onclick="deleteActiveDmGroup()" class="hidden icon-btn icon-btn-danger w-8 h-8" title="Grubu Delete" aria-label="Grubu Delete">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
                         </button>
                         <button onclick="loadDmMessages()" class="icon-btn w-8 h-8" title="Yenile" aria-label="Yenile">
@@ -888,12 +888,12 @@
                         <button onclick="insertCommand('@vid ', 'dm')" class="px-2.5 py-1 rounded-full bg-[#1b1c20] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] font-mono transition shrink-0">@vid</button>
                     </div>
                     <div class="max-w-[780px] mx-auto composer-shell flex items-center gap-1.5 px-2.5 py-1.5">
-                        <label class="icon-btn w-9 h-9 shrink-0" title="Görsel Ekle" aria-label="Görsel Ekle">
+                        <label class="icon-btn w-9 h-9 shrink-0" title="Attach Image" aria-label="Attach Image">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                             <input id="dmMediaFile" type="file" accept="image/*" onchange="encodeDmAttachment(this)" class="hidden">
                         </label>
                         <input id="dmInput" type="text" placeholder="Message or @command..." onkeydown="if(event.key==='Enter') sendDmMessage()" class="composer-input flex-1 h-[40px] px-2 text-[14.5px]">
-                        <button onclick="sendDmMessage()" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0" title="Gönder" aria-label="Gönder">
+                        <button onclick="sendDmMessage()" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0" title="Send" aria-label="Send">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                         </button>
                     </div>
@@ -906,13 +906,13 @@
             <div class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 pb-12 lg:pb-8">
                 <div class="lg:col-span-4 panel-surface border rounded-3xl p-5 space-y-4 h-fit">
                     <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                        <h2 class="font-semibold text-base text-[#eceef1]">Görsel Stüdyo</h2>
+                        <h2 class="font-semibold text-base text-[#eceef1]">Image Studio</h2>
                         <span id="imgModeBadge" class="text-[10px] tracking-wider uppercase px-2.5 py-1 rounded-full bg-[#202226] text-[#a8c7fa] font-semibold">TXT2IMG</span>
                     </div>
 
                     <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.06] space-y-2.5">
                         <div class="flex items-center justify-between">
-                            <label class="text-xs font-medium text-[#9aa0a6]">Kaynak Görsel (IMG2IMG)</label>
+                            <label class="text-xs font-medium text-[#9aa0a6]">Source Image (IMG2IMG)</label>
                             <button onclick="clearSourceMedia('image')" id="clearImgSourceBtn" class="hidden icon-btn icon-btn-danger w-7 h-7" title="Temizle">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                             </button>
@@ -922,7 +922,7 @@
                             <img id="imgSourcePreview" src="" class="w-12 h-12 rounded-xl object-cover border border-white/10 shrink-0">
                             <div class="flex-1 space-y-1">
                                 <div class="flex justify-between text-[11px] text-[#9aa0a6]">
-                                    <span>Değişim Oranı</span>
+                                    <span>Denoise Strength</span>
                                     <span id="imgStrengthVal" class="text-[#eceef1] tabular-nums">0.65</span>
                                 </div>
                                 <input id="imgStrength" type="range" min="0.15" max="0.95" step="0.05" value="0.65" oninput="document.getElementById('imgStrengthVal').innerText=this.value" class="w-full h-1.5 bg-[#2a2d33] rounded-lg appearance-none cursor-pointer accent-[#a8c7fa]">
@@ -932,8 +932,8 @@
 
                     <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.06] space-y-2">
                         <div class="flex items-center justify-between">
-                            <label class="text-xs font-medium text-[#9aa0a6]">Çoklu Referans</label>
-                            <label class="icon-btn w-7 h-7" title="Çoklu Görsel Ekle">
+                            <label class="text-xs font-medium text-[#9aa0a6]">Multi Reference</label>
+                            <label class="icon-btn w-7 h-7" title="Add Multiple Images">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                                 <input type="file" accept="image/*" multiple class="hidden" onchange="addMultiEditImages(event)">
                             </label>
@@ -976,11 +976,11 @@
                         <select id="imgTrainedSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
                     </div>
 
-                    <button onclick="generateMedia('image')" id="btnGenImg" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Görseli Üret</button>
+                    <button onclick="generateMedia('image')" id="btnGenImg" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Generate Image</button>
                 </div>
 
                 <div class="lg:col-span-8 space-y-4">
-                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Üretilen Görseller</h3>
+                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Generated Images</h3>
                     <div id="imageGallery" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
                 </div>
             </div>
@@ -991,13 +991,13 @@
             <div class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 pb-12 lg:pb-8">
                 <div class="lg:col-span-4 panel-surface border rounded-3xl p-5 space-y-4 h-fit">
                     <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                        <h2 class="font-semibold text-base text-[#eceef1]">Video Stüdyo</h2>
+                        <h2 class="font-semibold text-base text-[#eceef1]">Video Studio</h2>
                         <span id="vidModeBadge" class="text-[10px] tracking-wider uppercase px-2.5 py-1 rounded-full bg-[#202226] text-[#a8c7fa] font-semibold">TXT2VID</span>
                     </div>
 
                     <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.06] space-y-2.5">
                         <div class="flex items-center justify-between">
-                            <label class="text-xs font-medium text-[#9aa0a6]">Kaynak Görsel / Video</label>
+                            <label class="text-xs font-medium text-[#9aa0a6]">Source Image / Video</label>
                             <button onclick="clearSourceMedia('video')" id="clearVidSourceBtn" class="hidden icon-btn icon-btn-danger w-7 h-7" title="Temizle">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                             </button>
@@ -1040,7 +1040,7 @@
                         <select id="vidTrainedSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
                     </div>
 
-                    <button onclick="generateMedia('video')" id="btnGenVid" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Videoyu Üret</button>
+                    <button onclick="generateMedia('video')" id="btnGenVid" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Generate Video</button>
                 </div>
 
                 <div class="lg:col-span-8 space-y-4">
@@ -1055,9 +1055,9 @@
             <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6 pb-12 lg:pb-8">
                 <div class="panel-surface border rounded-3xl p-5 lg:p-6 space-y-4">
                     <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                        <h2 id="charFormHeading" class="font-semibold text-base text-[#eceef1]">Yeni Karakter</h2>
+                        <h2 id="charFormHeading" class="font-semibold text-base text-[#eceef1]">New Character</h2>
                         <div class="flex items-center gap-2">
-                            <button id="cancelCharEditBtn" onclick="resetCharacterForm()" class="hidden icon-btn w-7 h-7" title="Düzenlemeyi İptal Et">
+                            <button id="cancelCharEditBtn" onclick="resetCharacterForm()" class="hidden icon-btn w-7 h-7" title="Editmeyi İptal Et">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                             </button>
                             <span id="charQuotaBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-[#202226] text-[#9aa0a6] font-medium">Kota: -</span>
@@ -1076,11 +1076,11 @@
                     <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.06] space-y-2.5">
                         <div class="flex items-center justify-between">
                             <span class="text-xs font-medium text-[#eceef1]">Referans Görseli</span>
-                            <span id="charRefStatus" class="text-[11px] text-[#9aa0a6]">Seçilmedi</span>
+                            <span id="charRefStatus" class="text-[11px] text-[#9aa0a6]">Not selected</span>
                         </div>
                         <div class="flex flex-col sm:flex-row gap-2">
                             <input id="cRefPrompt" type="text" placeholder="Describe appearance..." class="flex-1 rounded-xl px-3 py-2 text-xs">
-                            <button type="button" onclick="generateCharReferenceImage()" id="btnGenCharRef" class="px-3.5 py-2 rounded-xl btn-surface font-medium text-xs shrink-0">Portre Üret</button>
+                            <button type="button" onclick="generateCharReferenceImage()" id="btnGenCharRef" class="px-3.5 py-2 rounded-xl btn-surface font-medium text-xs shrink-0">Generate Portrait</button>
                         </div>
                         <div class="flex items-center gap-3 pt-0.5">
                             <input id="cRefFile" type="file" accept="image/*" onchange="encodeCharRefFile(this)" class="flex-1 text-[11px] text-[#9aa0a6] file:mr-2 file:py-1.5 file:px-2.5 file:rounded-xl file:border-0 file:bg-[#202226] file:text-[#eceef1] cursor-pointer">
@@ -1099,7 +1099,7 @@
                             <input id="cPublic" type="checkbox" checked class="accent-[#a8c7fa]"> Herkese Açık
                         </label>
                     </div>
-                    <button id="saveCharBtn" onclick="saveCharacter()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Karakteri Kaydet</button>
+                    <button id="saveCharBtn" onclick="saveCharacter()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Save Character</button>
                 </div>
 
                 <div class="panel-surface border rounded-3xl p-5 lg:p-6 space-y-4 h-fit">
@@ -1120,7 +1120,7 @@
                     <button onclick="trainCustomModel()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Eğit ve Ekle</button>
 
                     <div class="pt-3 border-t border-white/[0.07]">
-                        <h3 class="text-xs font-medium text-[#9aa0a6] mb-2.5 px-1">Eğitilmiş Modeller</h3>
+                        <h3 class="text-xs font-medium text-[#9aa0a6] mb-2.5 px-1">Trained Models</h3>
                         <div id="trainedModelsList" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
                     </div>
                 </div>
@@ -1140,15 +1140,15 @@
         </button>
         <button onclick="switchTab('assistant')" id="mTabBtn_assistant" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Asistan</span>
+            <span>Assistant</span>
         </button>
         <button onclick="switchTab('dm')" id="mTabBtn_dm" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span>Mesajlar</span>
+            <span>Messages</span>
         </button>
         <button onclick="switchTab('image')" id="mTabBtn_image" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-            <span>Görsel</span>
+            <span>Image</span>
         </button>
         <button onclick="switchTab('video')" id="mTabBtn_video" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
@@ -1158,22 +1158,22 @@
 
     <!-- TAM EKRAN MEDYA ÖNİZLEME (SİTE İÇİ ZOOM DESTEKLİ LIGHTBOX) -->
     <div id="lightbox" class="fixed inset-0 z-[100] bg-black/95 hidden flex-col items-center justify-center p-4">
-        <button onclick="closeLightbox()" class="icon-btn w-10 h-10 bg-[#202226]/90 text-white absolute top-4 right-4 z-50" title="Kapat" aria-label="Kapat">
+        <button onclick="closeLightbox()" class="icon-btn w-10 h-10 bg-[#202226]/90 text-white absolute top-4 right-4 z-50" title="Close" aria-label="Close">
             <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
         </button>
         <div id="lightboxZoomStage" class="w-full max-w-5xl flex-1 flex items-center justify-center overflow-hidden relative" style="touch-action: none;">
             <div id="lightboxContent" class="w-full h-full flex items-center justify-center"></div>
         </div>
         <div class="mt-4 flex items-center gap-2 shrink-0 z-50 bg-[#1b1c20] border border-white/10 rounded-full px-3 py-1.5">
-            <button onclick="stepLightboxZoom(-0.35)" class="icon-btn w-8 h-8" title="Uzaklaştır" aria-label="Uzaklaştır">
+            <button onclick="stepLightboxZoom(-0.35)" class="icon-btn w-8 h-8" title="Zoom Out" aria-label="Zoom Out">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></svg>
             </button>
-            <button onclick="resetLightboxZoom()" id="lightboxZoomLabel" class="px-2 text-xs font-medium text-[#eceef1] tabular-nums hover:text-[#a8c7fa] transition" title="Yakınlaştırmayı Sıfırla">100%</button>
-            <button onclick="stepLightboxZoom(0.35)" class="icon-btn w-8 h-8" title="Yakınlaştır" aria-label="Yakınlaştır">
+            <button onclick="resetLightboxZoom()" id="lightboxZoomLabel" class="px-2 text-xs font-medium text-[#eceef1] tabular-nums hover:text-[#a8c7fa] transition" title="Reset Zoom">100%</button>
+            <button onclick="stepLightboxZoom(0.35)" class="icon-btn w-8 h-8" title="Zoom In" aria-label="Zoom In">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg>
             </button>
             <div class="w-px h-4 bg-white/10 mx-1"></div>
-            <a id="lightboxDownloadBtn" href="#" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Dosyayı İndir" aria-label="İndir">
+            <a id="lightboxDownloadBtn" href="#" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download File" aria-label="Download">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             </a>
         </div>
@@ -1184,10 +1184,10 @@
         <div class="panel-surface border max-w-sm w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
                 <div>
-                    <h3 class="font-semibold text-base text-[#eceef1]">Persona (RP Kimliği)</h3>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Karakterler seni bu kimlikle tanır.</p>
+                    <h3 class="font-semibold text-base text-[#eceef1]">Persona (RP Identity)</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Characters will know you by this identity.</p>
                 </div>
-                <button onclick="closePersonaModal()" class="icon-btn w-8 h-8" title="Kapat">
+                <button onclick="closePersonaModal()" class="icon-btn w-8 h-8" title="Close">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                 </button>
             </div>
@@ -1196,8 +1196,8 @@
                 <textarea id="pDescInput" rows="3" placeholder="Describe your character..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-1">
-                <button onclick="closePersonaModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">İptal</button>
-                <button onclick="savePersona()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Kaydet</button>
+                <button onclick="closePersonaModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
+                <button onclick="savePersona()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Save</button>
             </div>
         </div>
     </div>
@@ -1207,23 +1207,23 @@
         <div class="panel-surface border max-w-sm w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
                 <div>
-                    <h3 class="font-semibold text-base text-[#eceef1]">Yeni Sohbet Grubu</h3>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Üyeleri seçip grup sohbeti başlatın.</p>
+                    <h3 class="font-semibold text-base text-[#eceef1]">New Chat Grubu</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Select members to start a group chat.</p>
                 </div>
-                <button onclick="closeCreateGroupModal()" class="icon-btn w-8 h-8" title="Kapat">
+                <button onclick="closeCreateGroupModal()" class="icon-btn w-8 h-8" title="Close">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                 </button>
             </div>
             <div class="space-y-3">
                 <input id="groupNameInput" type="text" placeholder="Group name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
                 <div>
-                    <div class="text-xs font-medium text-[#9aa0a6] mb-1.5">Üyeler</div>
+                    <div class="text-xs font-medium text-[#9aa0a6] mb-1.5">Members</div>
                     <div id="groupMembersSelect" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
                 </div>
             </div>
             <div class="flex justify-end gap-2 pt-1">
-                <button onclick="closeCreateGroupModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">İptal</button>
-                <button onclick="createDmGroup()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Grubu Kur</button>
+                <button onclick="closeCreateGroupModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
+                <button onclick="createDmGroup()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Create Group</button>
             </div>
         </div>
     </div>
@@ -1232,16 +1232,16 @@
     <div id="msgEditModal" class="fixed inset-0 z-[70] bg-black/75 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-lg w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="pb-2 border-b border-white/[0.08] flex items-center justify-between">
-                <h3 id="msgEditTitle" class="font-semibold text-sm text-[#eceef1]">Mesajı Düzenle</h3>
-                <button onclick="closeMsgEditModal()" class="icon-btn w-8 h-8" title="Kapat">
+                <h3 id="msgEditTitle" class="font-semibold text-sm text-[#eceef1]">Edit Message</h3>
+                <button onclick="closeMsgEditModal()" class="icon-btn w-8 h-8" title="Close">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
                 </button>
             </div>
             <textarea id="msgEditTextarea" rows="6" class="w-full rounded-2xl p-3.5 text-sm resize-y min-h-[120px]"></textarea>
             <div class="flex flex-wrap justify-end gap-2 pt-1">
-                <button onclick="closeMsgEditModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">İptal</button>
-                <button onclick="saveMsgEdit(false)" class="px-4 py-2 rounded-2xl btn-surface text-xs font-semibold">Kaydet</button>
-                <button id="msgEditRegenBtn" onclick="saveMsgEdit(true)" class="px-4 py-2 rounded-2xl btn-primary text-xs font-semibold">Kaydet &amp; Yeniden Üret</button>
+                <button onclick="closeMsgEditModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
+                <button onclick="saveMsgEdit(false)" class="px-4 py-2 rounded-2xl btn-surface text-xs font-semibold">Save</button>
+                <button id="msgEditRegenBtn" onclick="saveMsgEdit(true)" class="px-4 py-2 rounded-2xl btn-primary text-xs font-semibold">Save &amp; Regenerate</button>
             </div>
         </div>
     </div>
@@ -1249,22 +1249,22 @@
     <!-- BASILI TUTMA / BAĞLAM MENÜSÜ -->
     <div id="msgContextMenu" onclick="if(event.target===this) closeMsgContextMenu()" class="fixed inset-0 z-[80] bg-black/65 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-xs w-full rounded-3xl p-3 space-y-1 shadow-2xl">
-            <div id="msgContextTitle" class="text-xs font-medium text-[#9aa0a6] px-3 py-2 border-b border-white/[0.07]">Mesaj İşlemleri</div>
+            <div id="msgContextTitle" class="text-xs font-medium text-[#9aa0a6] px-3 py-2 border-b border-white/[0.07]">Message Actions</div>
             <button id="ctxRegenBtn" onclick="handleCtxAction('regen')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/[0.07] text-[#eceef1] text-[13px] font-medium transition">
                 <svg class="w-4 h-4 text-[#9aa0a6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-                <span>Yeniden Oluştur</span>
+                <span>Regenerate</span>
             </button>
             <button id="ctxEditBtn" onclick="handleCtxAction('edit')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/[0.07] text-[#eceef1] text-[13px] font-medium transition">
                 <svg class="w-4 h-4 text-[#9aa0a6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-                <span>Düzenle</span>
+                <span>Edit</span>
             </button>
             <button id="ctxCopyBtn" onclick="handleCtxAction('copy')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-white/[0.07] text-[#eceef1] text-[13px] font-medium transition">
                 <svg class="w-4 h-4 text-[#9aa0a6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                <span>Kopyala</span>
+                <span>Copy</span>
             </button>
             <button id="ctxDeleteBtn" onclick="handleCtxAction('delete')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-rose-500/10 text-[#f28b82] text-[13px] font-medium transition">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                <span>Sil</span>
+                <span>Delete</span>
             </button>
         </div>
     </div>
@@ -1600,8 +1600,8 @@
                 document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
                 document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
                 document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
-                document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Görseli Üret";
-                document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Videoyu Üret";
+                document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
+                document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Generate Video";
 
                 STATE.device_authorized = !!data.device_authorized;
                 STATE.venice_balance = data.venice_balance !== undefined ? data.venice_balance : null;
@@ -1661,7 +1661,7 @@
             } else {
                 document.getElementById("userCredits").innerText = STATE.user.credits;
                 document.getElementById("userCreditsMobile").innerText = STATE.user.credits;
-                if (deskLbl) deskLbl.innerText = "Kredi";
+                if (deskLbl) deskLbl.innerText = "Credits";
                 if (deskBox) deskBox.className = "px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center justify-between";
                 if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums";
             }
@@ -1677,7 +1677,7 @@
 
             const fill = (elId, list) => {
                 const el = document.getElementById(elId);
-                if (el) el.innerHTML = list.map(m => `<option value="${m.id}">${escapeHtml(m.name)} (-${m.cost} Kredi)</option>`).join("");
+                if (el) el.innerHTML = list.map(m => `<option value="${m.id}">${escapeHtml(m.name)} (-${m.cost} Credits)</option>`).join("");
             };
             fill("rpModelSelect", chatModels);
             fill("astModelSelect", chatModels);
@@ -1715,8 +1715,8 @@
                 const canManage = isAdmin || c.creator === STATE.user.username;
                 const actionsHtml = canManage ? `
                     <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
-                        <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Karakteri Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Karakteri Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Edit Character" aria-label="Edit">${ICON.pencil}</button>
+                        <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Character" aria-label="Delete">${ICON.trash}</button>
                     </div>
                 ` : "";
                 return `
@@ -1735,7 +1735,7 @@
             document.getElementById("rpChatList").innerHTML = STATE.chats.map(ch => `
                 <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeRpChat && STATE.activeRpChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
                     <span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-                    <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
+                    <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Delete Chat" aria-label="Delete">${ICON.trash}</button>
                 </div>
             `).join("") || `<p class="text-xs text-[#6c727a] px-1">Kayıtlı sohbet yok.</p>`;
         }
@@ -1753,8 +1753,8 @@
             STATE.editingCharId = c.id;
             STATE.avatarBase64 = "";
             STATE.charRefBase64 = "";
-            document.getElementById("charFormHeading").innerText = `Karakteri Düzenle: ${c.name}`;
-            document.getElementById("saveCharBtn").innerText = "Değişiklikleri Kaydet";
+            document.getElementById("charFormHeading").innerText = `Edit Character: ${c.name}`;
+            document.getElementById("saveCharBtn").innerText = "Save Changes";
             document.getElementById("cancelCharEditBtn").classList.remove("hidden");
             document.getElementById("cName").value = c.name || "";
             document.getElementById("cTitle").value = c.title || "";
@@ -1769,7 +1769,7 @@
                 const prev = document.getElementById("cRefPreview");
                 prev.src = c.reference_image;
                 prev.classList.remove("hidden");
-                document.getElementById("charRefStatus").innerText = "Mevcut Görsel";
+                document.getElementById("charRefStatus").innerText = "Current Image";
             }
         }
 
@@ -1777,8 +1777,8 @@
             STATE.editingCharId = null;
             STATE.avatarBase64 = "";
             STATE.charRefBase64 = "";
-            document.getElementById("charFormHeading").innerText = "Yeni Karakter Yarat";
-            document.getElementById("saveCharBtn").innerText = "Karakteri Kaydet";
+            document.getElementById("charFormHeading").innerText = "Create New Character";
+            document.getElementById("saveCharBtn").innerText = "Save Character";
             document.getElementById("cancelCharEditBtn").classList.add("hidden");
             document.getElementById("cName").value = "";
             document.getElementById("cTitle").value = "";
@@ -1790,7 +1790,7 @@
             document.getElementById("cTrainedModel").value = "";
             document.getElementById("cPublic").checked = true;
             document.getElementById("cRefPreview").classList.add("hidden");
-            document.getElementById("charRefStatus").innerText = "Seçilmedi";
+            document.getElementById("charRefStatus").innerText = "Not selected";
         }
 
         async function deleteCharacter(charId) {
@@ -1817,9 +1817,9 @@
             STATE.activeRpChat = chat;
             const char = STATE.characters.find(c => c.id === chat.character_id) || {};
             document.getElementById("activeCharName").innerText = chat.character_name;
-            document.getElementById("activeCharTitle").innerText = char.title || "Aktif Rol Yapma Oturumu";
+            document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Session";
             document.getElementById("activeCharAvatar").src = chat.character_avatar || "/static/og-image.jpg";
-            document.getElementById("memorySummaryText").innerText = chat.memory_summary || "Henüz özetlenmiş uzun süreli hafıza yok.";
+            document.getElementById("memorySummaryText").innerText = chat.memory_summary || "No long-term memory summarized yet.";
             document.getElementById("rpScenePrompt").value = "";
             document.getElementById("rpSceneDrawer").classList.add("hidden");
             renderRpMessages(); renderRpSidebar();
@@ -1866,8 +1866,8 @@
                             <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content)}</div>
                             ${mediaHtml}
                             <div class="flex items-center justify-end gap-0.5 pt-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                                <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                                <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                                <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
+                                <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
                             </div>
                         </div>
                     </div>`;
@@ -1881,8 +1881,8 @@
                             <span class="text-xs font-semibold text-[#eceef1]">${escapeHtml(STATE.activeRpChat.character_name)}</span>
                             <div class="flex items-center gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                                 ${swipeNav}
-                                <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                                <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                                <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
+                                <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
                             </div>
                         </div>
                         <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${formatRpText(m.content)}</div>
@@ -1897,9 +1897,9 @@
         function toggleMemoryDrawer() { document.getElementById("memoryDrawer").classList.toggle("hidden"); }
 
         async function generateRpSceneImage() {
-            if (!STATE.activeRpChat) return alert("Önce bir karakter seçin!");
+            if (!STATE.activeRpChat) return alert("Please select a character first!");
             const btn = document.getElementById("rpSceneBtn");
-            btn.disabled = true; btn.innerText = "Üretiliyor...";
+            btn.disabled = true; btn.innerText = "Generating...";
             try {
                 const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/scene-image`, {
                     method: "POST", headers: {"Content-Type": "application/json"},
@@ -1916,14 +1916,14 @@
                 if (data.media) { STATE.media.unshift(data.media); renderMediaGalleries(); }
                 updateChatInState(data.chat); STATE.user.credits = data.credits; renderHeader();
             } catch (err) {
-                alert("Bağlantı hatası: " + err.message);
+                alert("Connection error: " + err.message);
             } finally {
-                btn.disabled = false; btn.innerText = "Sahne Çiz";
+                btn.disabled = false; btn.innerText = "Draw Scene";
             }
         }
 
         async function sendRpMessage() {
-            if (!STATE.activeRpChat) return alert("Önce sol menüden bir karakter seçin!");
+            if (!STATE.activeRpChat) return alert("Please select a character from the sidebar first!");
             const input = document.getElementById("rpInput");
             const content = input.value.trim();
             if (!content) return;
@@ -2003,7 +2003,7 @@
                     STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
                     renderRpMessages();
                 }
-                alert("Mesaj gönderilirken hata oluştu: " + err.message);
+                alert("Error sending message: " + err.message);
             } finally {
                 if (!completedCleanly && streamText) {
                     flushRpStreamDom();
@@ -2088,7 +2088,7 @@
                     if (done) break;
                 }
             } catch (err) {
-                alert("Hata: " + err.message);
+                alert("Error: " + err.message);
             } finally {
                 if (!completedCleanly && STATE.activeRpChat) {
                     if (!hasTrailingAi && STATE.activeRpChat.messages.length && String(STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1].id || "").startsWith("tmp_rp_")) {
@@ -2112,7 +2112,7 @@
             const ta = document.getElementById("msgEditTextarea");
             const titleEl = document.getElementById("msgEditTitle");
             const regenBtn = document.getElementById("msgEditRegenBtn");
-            titleEl.innerText = ctx.role === "user" ? "Promptu Düzenle" : "Yanıtı Düzenle";
+            titleEl.innerText = ctx.role === "user" ? "Edit Prompt" : "Edit Reply";
             ta.value = ctx.content || "";
             if (ctx.role === "user") regenBtn.classList.remove("hidden");
             else regenBtn.classList.add("hidden");
@@ -2199,13 +2199,13 @@
                 const m = STATE.activeAstChat.messages[idOrIdx];
                 if (!m) return;
                 role = m.role;
-                document.getElementById("msgContextTitle").innerText = role === "user" ? "Prompt İşlemleri" : "Asistan Yanıtı İşlemleri";
+                document.getElementById("msgContextTitle").innerText = role === "user" ? "Prompt Actions" : "Assistant Reply Actions";
                 document.getElementById("ctxRegenBtn").classList.remove("hidden");
             } else if (scope === "rp" && STATE.activeRpChat) {
                 const m = STATE.activeRpChat.messages.find(x => x.id === idOrIdx);
                 if (!m) return;
                 role = m.role;
-                document.getElementById("msgContextTitle").innerText = role === "user" ? "RP Prompt İşlemleri" : "Karakter Yanıtı İşlemleri";
+                document.getElementById("msgContextTitle").innerText = role === "user" ? "RP Prompt Actions" : "Character Reply Actions";
                 document.getElementById("ctxRegenBtn").classList.remove("hidden");
             } else {
                 return;
@@ -2286,7 +2286,7 @@
             const idx = STATE.chats.findIndex(c => c.id === updated.id);
             if (idx !== -1) STATE.chats[idx] = updated;
             STATE.activeRpChat = updated;
-            document.getElementById("memorySummaryText").innerText = updated.memory_summary || "Henüz özetlenmiş hafıza yok.";
+            document.getElementById("memorySummaryText").innerText = updated.memory_summary || "No summarized memory yet.";
             renderRpMessages();
         }
 
@@ -2375,7 +2375,7 @@
                 return `
                 <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono shrink-0 cursor-pointer transition ${active ? 'bg-[#202226] text-[#eceef1] border border-white/15' : 'text-[#9aa0a6] hover:text-white border border-transparent hover:bg-white/[0.04]'}">
                     <span onclick="selectWorkspaceFile('${escapeHtml(fpath)}')">${escapeHtml(fpath)}</span>
-                    <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Sil">${ICON.close}</button>
+                    <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Delete">${ICON.close}</button>
                 </div>`;
             }).join("");
 
@@ -2484,7 +2484,7 @@
                 const data = await res.json();
                 if (data.success) {
                     const metaEl = document.getElementById("astVmMeta");
-                    if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+                    if (metaEl) metaEl.innerText = `Virtual Machine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
                 }
             } catch (e) {}
         }
@@ -2524,13 +2524,13 @@
                     outEl.innerText = data.error;
                     return;
                 }
-                metaEl.innerText = `Sanal Makine (${data.ram_mb || ram_mb} MB RAM · ${cpu_limit} CPU · ${data.timeout_seconds || timeout_seconds}s) · Çıkış: ${data.exit_code} · ${data.duration_ms} ms`;
+                metaEl.innerText = `Virtual Machine (${data.ram_mb || ram_mb} MB RAM · ${cpu_limit} CPU · ${data.timeout_seconds || timeout_seconds}s) · Exit: ${data.exit_code} · ${data.duration_ms} ms`;
                 const combined = [data.stdout, data.stderr ? `[STDERR]\n${data.stderr}` : ""].filter(Boolean).join("\n");
                 outEl.className = data.exit_code === 0 ? "m-0 whitespace-pre-wrap text-emerald-300" : "m-0 whitespace-pre-wrap text-rose-300";
-                outEl.innerText = combined || "(Çıktı yok)";
+                outEl.innerText = combined || "(No output)";
             } catch (e) {
                 outEl.className = "m-0 whitespace-pre-wrap text-rose-400";
-                outEl.innerText = "Bağlantı hatası: " + e.message;
+                outEl.innerText = "Connection error: " + e.message;
             } finally {
                 btn.disabled = false;
             }
@@ -2577,7 +2577,7 @@
                 return match;
             });
 
-            if (label) label.innerText = `Önizleme: ${entryName}`;
+            if (label) label.innerText = `Preview: ${entryName}`;
             frame.srcdoc = bundled;
         }
 
@@ -2736,8 +2736,8 @@
             if (STATE.astWsView === "preview") runWorkspacePreview();
             saveWorkspaceToServer(false);
             if (btnEl) {
-                btnEl.innerText = "Uygulandı";
-                setTimeout(() => { btnEl.innerText = "Satırları Uygula (Patch)"; }, 1800);
+                btnEl.innerText = "Applied";
+                setTimeout(() => { btnEl.innerText = "Apply Lines (Patch)"; }, 1800);
             }
         }
 
@@ -2799,10 +2799,10 @@
                     ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">VM Uygula</button>`
                     : (isPatch
                         ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Uygula</button>
-                           <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>`
-                        : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
-                           <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>
-                           <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="İndir">${ICON.download}</button>
+                           <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>`
+                        : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>
+                           <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Save">${ICON.save}</button>
+                           <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="Download">${ICON.download}</button>
                            ${isHtml ? `<button onclick="saveCodeBlockToWorkspace(${blockIdx}, true)" class="icon-btn w-7 h-7" title="Canlı Önizle">${ICON.eye}</button>` : ""}`);
 
                 out += `
@@ -2847,10 +2847,10 @@
                 if (document.getElementById("vmRamInput")) document.getElementById("vmRamInput").value = data.ram_mb;
                 if (document.getElementById("vmCpuInput")) document.getElementById("vmCpuInput").value = data.cpu_limit;
                 const metaEl = document.getElementById("astVmMeta");
-                if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+                if (metaEl) metaEl.innerText = `Virtual Machine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
                 if (btnEl) {
-                    btnEl.innerText = "Uygulandı";
-                    setTimeout(() => { btnEl.innerText = "VM Ayarlarını Uygula"; }, 1800);
+                    btnEl.innerText = "Applied";
+                    setTimeout(() => { btnEl.innerText = "Apply VM Settings"; }, 1800);
                 }
             }
         }
@@ -2859,7 +2859,7 @@
             document.getElementById("astChatList").innerHTML = STATE.assistant_chats.map(ch => `
                 <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && STATE.activeAstChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
                     <span onclick="selectAstChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-                    <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
+                    <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Delete Chat" aria-label="Delete">${ICON.trash}</button>
                 </div>
             `).join("") || `<p class="text-xs text-[#6c727a] px-1">Sohbet geçmişi boş.</p>`;
         }
@@ -3003,9 +3003,9 @@
                             ${attHtml}
                             ${bodyHtml}
                             <div class="flex items-center justify-end gap-0.5 pt-1 opacity-60 group-hover:opacity-100 transition-opacity">
-                                ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
-                                <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
-                                ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+                                ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
+                                <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
+                                ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
                             </div>
                         </div>
                     </div>`;
@@ -3018,9 +3018,9 @@
                         ${attHtml}
                         ${bodyHtml}
                         <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
-                            ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
-                            ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+                            <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
+                            ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
+                            ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
                         </div>
                     </div>
                 </div>`;
@@ -3112,7 +3112,7 @@
                     if (done) break;
                 }
             } catch (err) {
-                alert("Bağlantı hatası: " + err.message);
+                alert("Connection error: " + err.message);
             } finally {
                 if (!completedCleanly && STATE.activeAstChat) {
                     const msgs = STATE.activeAstChat.messages;
@@ -3219,7 +3219,7 @@
             const box = document.getElementById("dmGroupsList");
             if (!box) return;
             if (!list.length) {
-                box.innerHTML = `<p class="text-xs text-[#6c727a] px-1">Henüz grup yok.</p>`;
+                box.innerHTML = `<p class="text-xs text-[#6c727a] px-1">No groups yet.</p>`;
                 return;
             }
             box.innerHTML = list.map(g => `
@@ -3263,7 +3263,7 @@
             STATE.activeDmUser = username;
             document.getElementById("activeDmUserTitle").innerText = `@${username}`;
             const sub = document.getElementById("activeDmSubtitle");
-            if (sub) sub.innerText = "AI komut destekli özel mesajlaşma";
+            if (sub) sub.innerText = "AI-assisted private messaging";
             const delBtn = document.getElementById("deleteDmGroupBtn");
             if (delBtn) delBtn.classList.add("hidden");
             filterDmContacts(); loadDmMessages();
@@ -3274,7 +3274,7 @@
             const grp = STATE.dm_groups.find(g => g.id === groupId);
             document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Grup";
             const sub = document.getElementById("activeDmSubtitle");
-            if (sub) sub.innerText = grp ? `Üyeler: ${(grp.members || []).join(", ")}` : "Grup Sohbeti";
+            if (sub) sub.innerText = grp ? `Members: ${(grp.members || []).join(", ")}` : "Group Chat";
             const delBtn = document.getElementById("deleteDmGroupBtn");
             if (delBtn) {
                 if (grp && STATE.user && (grp.creator === STATE.user.username || STATE.user.role === "admin")) delBtn.classList.remove("hidden");
@@ -3320,7 +3320,7 @@
             const data = await res.json();
             if (data.error) return alert(data.error);
             STATE.activeDmGroup = null;
-            document.getElementById("activeDmUserTitle").innerText = "Kişi veya Grup Seçin";
+            document.getElementById("activeDmUserTitle").innerText = "Select a Person or Group";
             document.getElementById("deleteDmGroupBtn").classList.add("hidden");
             document.getElementById("dmMessagesBox").innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Sol listeden bir kullanıcı veya grup seçerek sohbete başlayın.</div>`;
             await loadDmContacts();
@@ -3351,7 +3351,7 @@
                             <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'NEXUS AI' : '@' + escapeHtml(m.sender)}</span>
                             <div class="flex items-center gap-1">
                                 <span>${m.timestamp}</span>
-                                ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ''}
+                                ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
                             </div>
                         </div>
                         <div class="text-[14.5px] leading-[1.6] text-[#eceef1]">${escapeHtml(m.content)}</div>
@@ -3454,7 +3454,7 @@
             strip.innerHTML = STATE.multiEditImages.map((src, i) => `
                 <div class="relative w-14 h-14 rounded-xl overflow-hidden border border-white/15 bg-[#17181b]">
                     <img src="${src}" class="w-full h-full object-cover">
-                    <button type="button" onclick="removeMultiEditImage(${i})" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white hover:bg-black flex items-center justify-center transition" title="Kaldır" aria-label="Kaldır">${ICON.close}</button>
+                    <button type="button" onclick="removeMultiEditImage(${i})" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white hover:bg-black flex items-center justify-center transition" title="Remove" aria-label="Remove">${ICON.close}</button>
                 </div>
             `).join("");
         }
@@ -3463,7 +3463,7 @@
             const btn = document.getElementById(type === "image" ? "btnGenImg" : "btnGenVid");
             const originalText = btn.innerText;
             btn.disabled = true;
-            btn.innerText = "Üretiliyor...";
+            btn.innerText = "Generating...";
 
             try {
                 const sourceMedia = type === "image" ? STATE.imgSourceMedia : STATE.vidSourceMedia;
@@ -3497,7 +3497,7 @@
                 });
                 const data = await res.json();
                 if (!res.ok || data.error) {
-                    alert(data.error || "Medya üretimi sırasında bir hata oluştu.");
+                    alert(data.error || "An error occurred during media generation.");
                     return;
                 }
                 if (data.media) {
@@ -3509,7 +3509,7 @@
                 renderHeader();
                 renderMediaGalleries();
             } catch (err) {
-                alert("Sunucu bağlantısı kesildi veya zaman aşımına uğradı: " + err.message);
+                alert("Server connection lost or timed out: " + err.message);
             } finally {
                 btn.disabled = false;
                 btn.innerText = originalText;
@@ -3534,15 +3534,15 @@
                             <p class="text-xs text-[#c4c7cc] truncate" title="${escapeHtml(m.prompt)}">${escapeHtml(m.prompt)}</p>
                             <div class="flex items-center justify-between gap-1">
                                 <div class="flex items-center gap-1">
-                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Görseli Düzenle (img2img)" aria-label="img2img">${ICON.image}</button>
-                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoya Dönüştür (img2vid)" aria-label="img2vid">${ICON.video}</button>
-                                    <button onclick="openLightbox('${cleanUrl}', 'image', '${m.id}')" class="icon-btn w-8 h-8" title="Yakınlaştır / Önizle" aria-label="Önizle">${ICON.eye}</button>
+                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Edit Image (img2img)" aria-label="img2img">${ICON.image}</button>
+                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Convert to Video (img2vid)" aria-label="img2vid">${ICON.video}</button>
+                                    <button onclick="openLightbox('${cleanUrl}', 'image', '${m.id}')" class="icon-btn w-8 h-8" title="Zoom / Preview" aria-label="Önizle">${ICON.eye}</button>
                                 </div>
-                                <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="İndir" aria-label="İndir">${ICON.download}</a>
+                                <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                             </div>
                         </div>
                     </div>`;
-                }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş görsel bulunamadı.</p>`;
+                }).join("") || `<p class="text-xs text-[#6c727a]">No generated images yet.</p>`;
             }
 
             const vidBox = document.getElementById("videoGallery");
@@ -3559,14 +3559,14 @@
                             <p class="text-xs text-[#c4c7cc] truncate" title="${escapeHtml(m.prompt)}">${escapeHtml(m.prompt)}</p>
                             <div class="flex items-center justify-between gap-1">
                                 <div class="flex items-center gap-1">
-                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoyu Düzenle (vid2vid)" aria-label="vid2vid">${ICON.video}</button>
-                                    <button onclick="openLightbox('${cleanUrl}', 'video', '${m.id}')" class="icon-btn w-8 h-8" title="Tam Ekran / Yakınlaştır" aria-label="Tam Ekran">${ICON.eye}</button>
+                                    <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Edit Video (vid2vid)" aria-label="vid2vid">${ICON.video}</button>
+                                    <button onclick="openLightbox('${cleanUrl}', 'video', '${m.id}')" class="icon-btn w-8 h-8" title="Fullscreen / Zoom" aria-label="Tam Ekran">${ICON.eye}</button>
                                 </div>
-                                <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="İndir" aria-label="İndir">${ICON.download}</a>
+                                <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                             </div>
                         </div>
                     </div>`;
-                }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş video bulunamadı.</p>`;
+                }).join("") || `<p class="text-xs text-[#6c727a]">No generated videos yet.</p>`;
             }
         }
 
@@ -3761,14 +3761,14 @@
             reader.onload = () => {
                 STATE.charRefBase64 = reader.result;
                 const prev = document.getElementById("cRefPreview"); prev.src = reader.result; prev.classList.remove("hidden");
-                document.getElementById("charRefStatus").innerText = "Dosyadan Seçildi";
+                document.getElementById("charRefStatus").innerText = "Selected from file";
             };
             reader.readAsDataURL(file);
         }
         async function generateCharReferenceImage() {
             const promptVal = document.getElementById("cRefPrompt").value.trim() || document.getElementById("cPersonality").value.trim();
-            if (!promptVal) return alert("Referans görünüm tarifi yazın!");
-            const btn = document.getElementById("btnGenCharRef"); btn.disabled = true; btn.innerText = "Üretiliyor...";
+            if (!promptVal) return alert("Please describe the reference appearance!");
+            const btn = document.getElementById("btnGenCharRef"); btn.disabled = true; btn.innerText = "Generating...";
             try {
                 const res = await fetch("/api/media/generate", {
                     method: "POST", headers: {"Content-Type": "application/json"},
@@ -3780,33 +3780,33 @@
                     })
                 });
                 const data = await res.json();
-                if (!res.ok || data.error) return alert(data.error || "Referans görsel üretilemedi.");
+                if (!res.ok || data.error) return alert(data.error || "Failed to generate reference image.");
                 STATE.charRefBase64 = data.media.preview_url;
                 if (!STATE.avatarBase64 && !document.getElementById("cAvatarUrl").value.trim()) document.getElementById("cAvatarUrl").value = data.media.preview_url;
                 const prev = document.getElementById("cRefPreview"); prev.src = data.media.preview_url; prev.classList.remove("hidden");
-                document.getElementById("charRefStatus").innerText = "AI Üretti";
+                document.getElementById("charRefStatus").innerText = "AI Generated";
                 STATE.user.credits = data.credits; renderHeader();
             } catch (err) {
-                alert("Hata: " + err.message);
+                alert("Error: " + err.message);
             } finally {
-                btn.disabled = false; btn.innerText = "Portre Üret";
+                btn.disabled = false; btn.innerText = "Generate Portrait";
             }
         }
         function renderStudio() {
             if (!STATE.user) return;
             const myChars = STATE.characters.filter(c => c.creator === STATE.user.username).length;
             const myTrn = STATE.trained_models.filter(t => t.creator === STATE.user.username).length;
-            document.getElementById("charQuotaBadge").innerText = `Kota: ${myChars}/${STATE.user.char_limit}`;
-            document.getElementById("trainQuotaBadge").innerText = `Kota: ${myTrn}/${STATE.user.train_limit}`;
+            document.getElementById("charQuotaBadge").innerText = `Quota: ${myChars}/${STATE.user.char_limit}`;
+            document.getElementById("trainQuotaBadge").innerText = `Quota: ${myTrn}/${STATE.user.train_limit}`;
             document.getElementById("trainedModelsList").innerHTML = STATE.trained_models.map(t => `
                 <div class="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-[#202226] border border-white/[0.07] text-xs">
                     <div class="min-w-0 flex-1">
                         <span class="font-semibold text-[#eceef1] block truncate">${escapeHtml(t.name)}</span>
                         <span class="text-[11px] text-[#9aa0a6] uppercase tracking-wide">${escapeHtml(t.type)}</span>
                     </div>
-                    <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Modeli Sil" aria-label="Sil">${ICON.trash}</button>
+                    <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Delete Model" aria-label="Delete">${ICON.trash}</button>
                 </div>
-            `).join("") || `<p class="text-xs text-[#6c727a]">Henüz eğitilmiş model yok.</p>`;
+            `).join("") || `<p class="text-xs text-[#6c727a]">No trained models yet.</p>`;
         }
         async function saveCharacter() {
             const avatarUrlVal = document.getElementById("cAvatarUrl").value.trim();
@@ -3830,7 +3830,7 @@
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
-            if (!res.ok || data.error) return alert(data.error || "Karakter kaydedilemedi.");
+            if (!res.ok || data.error) return alert(data.error || "Failed to save character.");
             resetCharacterForm();
             await loadInit();
             switchTab("rp");
@@ -3846,14 +3846,14 @@
                 })
             });
             const data = await res.json(); if (data.error) return alert(data.error);
-            await loadInit(); alert("Model havuza eklendi!");
+            await loadInit(); alert("Model added to pool!");
         }
         async function deleteTrainedModel(id) { await fetch(`/api/trained-models/${id}`, {method: "DELETE"}); await loadInit(); }
 
         function switchTab(tab) {
             if (tab === "global") tab = "dm";
             STATE.activeTab = tab; closeMobileDrawer();
-            const titles = { rp: "AI Roleplay", assistant: "AI Asistan", dm: "Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", studio: "Karakter & LoRA" };
+            const titles = { rp: "AI Roleplay", assistant: "AI Assistant", dm: "Messages", image: "Image Studio", video: "Video Studio", studio: "Characters & LoRA" };
             const hdrTitle = document.getElementById("mobileHeaderTitle");
             if (hdrTitle) hdrTitle.innerText = titles[tab] || "NEXUS AI";
 
@@ -3886,7 +3886,7 @@
             const errEl = document.getElementById("authKeyError");
             if (errEl) errEl.classList.add("hidden");
             if (!access_key) {
-                if (errEl) { errEl.innerText = "Lütfen giriş anahtarını girin."; errEl.classList.remove("hidden"); }
+                if (errEl) { errEl.innerText = "Please enter the access key."; errEl.classList.remove("hidden"); }
                 return;
             }
             const res = await fetch("/api/auth/verify-key", {

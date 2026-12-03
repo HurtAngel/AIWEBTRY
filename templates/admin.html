@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr" class="dark">
+<html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
-    <title>NEXUS AI // Yönetim Paneli</title>
+    <title>NEXUS AI // Admin Panel</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -146,25 +146,25 @@
     <!-- ÜST BAR -->
     <header class="panel-surface h-16 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-30 border-x-0 border-t-0">
         <div class="flex items-center gap-3 min-w-0">
-            <a href="/" class="icon-btn w-9 h-9 shrink-0" title="Siteye Dön" aria-label="Siteye Dön">
+            <a href="/" class="icon-btn w-9 h-9 shrink-0" title="Back to App" aria-label="Back to App">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="5" y1="12" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
             </a>
             <div class="min-w-0">
-                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">NEXUS // Yönetim Paneli</h1>
-                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">Sistem Değişkenleri, Modeller, Kullanıcılar, Anahtarlar ve Yedekleme</p>
+                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">NEXUS // Admin Panel</h1>
+                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">System Settings, Models, Users, Keys & Backups</p>
             </div>
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
-            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-white text-xs font-semibold flex items-center gap-1.5 tabular-nums" title="Venice API Kalan Limit">
+            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-white text-xs font-semibold flex items-center gap-1.5 tabular-nums" title="Venice API Balance">
                 <span class="text-[#9aa0a6] font-normal hidden sm:inline">Venice</span>
                 <span id="adminVeniceBalance" class="text-white">$--</span>
             </div>
-            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center gap-1.5 tabular-nums" title="Bellek Kullanımı">
+            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center gap-1.5 tabular-nums" title="Memory Usage">
                 <span class="text-[#9aa0a6]">RAM</span>
                 <span><span id="ramBadge">0</span> / 512 MB</span>
             </div>
-            <button onclick="loadAdmin()" class="icon-btn w-8 h-8" title="Yenile" aria-label="Yenile">
+            <button onclick="loadAdmin()" class="icon-btn w-8 h-8" title="Refresh" aria-label="Refresh">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
             </button>
         </div>
@@ -176,34 +176,34 @@
         <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
             <div class="panel-surface rounded-3xl p-5 space-y-4">
                 <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Sistem &amp; Metin JSON Yedekleme</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-1">Kullanıcılar, karakterler, sohbetler, modeller ve sistem ayarlarını indirir veya geri yükler.</p>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">System &amp; Text JSON Backup</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-1">Export or restore users, characters, chats, models, and system settings.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                     <a href="/api/admin/db/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-primary font-semibold text-xs">
                         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                        <span>İndir</span>
+                        <span>Export</span>
                     </a>
                     <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs cursor-pointer">
                         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-                        <span>Yükle</span>
+                        <span>Import</span>
                         <input type="file" accept=".json" onchange="uploadDbJson(this)" class="hidden">
                     </label>
                 </div>
 
                 <div class="border-t border-white/[0.08] pt-4 space-y-3">
                     <div>
-                        <h3 class="font-semibold text-sm text-[#eceef1]">Medya JSON Yedeği</h3>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Üretilen görsel ve videoları fiziksel dosyalarıyla ayrı JSON paketi olarak yönetin.</p>
+                        <h3 class="font-semibold text-sm text-[#eceef1]">Media JSON Backup</h3>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Export or restore generated images and videos as a separate JSON bundle.</p>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
                         <a href="/api/admin/media/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                            <span>İndir</span>
+                            <span>Export</span>
                         </a>
                         <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs cursor-pointer">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-                            <span>Yükle</span>
+                            <span>Import</span>
                             <input type="file" accept=".json" onchange="uploadMediaJson(this)" class="hidden">
                         </label>
                     </div>
@@ -213,12 +213,12 @@
             <div class="lg:col-span-2 panel-surface rounded-3xl p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Canlı RAM &amp; Üretilen Medya Yöneticisi</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Sohbet kayıtlarını veya üretilmiş görsel/videoları tek tek temizleyebilirsiniz.</p>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Live RAM &amp; Media Manager</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Inspect and delete chat records or generated media individually.</p>
                     </div>
                     <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                        <span>Tüm Medyaları Sil</span>
+                        <span>Delete All Media</span>
                     </button>
                 </div>
                 <div id="ramItemsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
@@ -229,26 +229,26 @@
         <section class="panel-surface rounded-3xl p-5 space-y-4">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Giriş Anahtarları &amp; Tanınan Cihazlar</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Rastgele veya manuel tek kullanımlık giriş anahtarı üretin, doğrulanmış cihazları yönetin.</p>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Access Keys &amp; Authorized Devices</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Generate random or manual one-time access keys and manage authorized devices.</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
-                    <input id="manualAccessKeyInput" type="text" placeholder="Manuel anahtar yaz (opsiyonel)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
-                    <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Manuel Ekle</button>
+                    <input id="manualAccessKeyInput" type="text" placeholder="Manual key (optional)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
+                    <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Add Manual</button>
                     <button onclick="generateAccessKey(false)" class="px-4 py-2 rounded-2xl btn-primary font-semibold text-xs shrink-0 flex items-center gap-1.5">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                        <span>Rastgele Üret</span>
+                        <span>Generate Random</span>
                     </button>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div class="space-y-2">
-                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Üretilen Tek Kullanımlık Anahtarlar</h3>
+                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Generated One-Time Keys</h3>
                     <div id="accessKeysList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
                 </div>
                 <div class="space-y-2">
-                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Tanınan Cihazlar</h3>
+                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Authorized Devices</h3>
                     <div id="authorizedDevicesList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
                 </div>
             </div>
@@ -256,18 +256,18 @@
 
         <!-- 3. BÖLÜM: MODEL HAVUZU VE KREDİ MALİYETLERİ -->
         <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <h2 class="font-semibold text-[15px] text-[#eceef1]">AI Model Havuzu &amp; Kredi Tüketim Oranları</h2>
+            <h2 class="font-semibold text-[15px] text-[#eceef1]">AI Model Pool &amp; Credit Costs</h2>
             <div class="grid grid-cols-1 md:grid-cols-6 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                <input id="mName" type="text" placeholder="Görünür Model Adı" class="rounded-xl px-3 py-2 text-xs">
-                <input id="mApiId" type="text" placeholder="API Model ID (venice-uncensored)" class="rounded-xl px-3 py-2 text-xs">
+                <input id="mName" type="text" placeholder="Display Name" class="rounded-xl px-3 py-2 text-xs">
+                <input id="mApiId" type="text" placeholder="API Model ID" class="rounded-xl px-3 py-2 text-xs">
                 <select id="mType" class="rounded-xl px-3 py-2 text-xs">
-                    <option value="chat">Dil / RP Modeli</option>
-                    <option value="image">Görsel Modeli</option>
-                    <option value="video">Video Modeli</option>
+                    <option value="chat">Chat / RP Model</option>
+                    <option value="image">Image Model</option>
+                    <option value="video">Video Model</option>
                 </select>
-                <input id="mCost" type="number" placeholder="Kredi Maliyeti" class="rounded-xl px-3 py-2 text-xs">
-                <input id="mEndpoint" type="text" placeholder="Özel Endpoint (Opsiyonel)" class="rounded-xl px-3 py-2 text-xs">
-                <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Ekle / Güncelle</button>
+                <input id="mCost" type="number" placeholder="Credit Cost" class="rounded-xl px-3 py-2 text-xs">
+                <input id="mEndpoint" type="text" placeholder="Custom Endpoint (Optional)" class="rounded-xl px-3 py-2 text-xs">
+                <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Add / Update</button>
             </div>
 
             <div id="modelsTable" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3"></div>
@@ -275,21 +275,21 @@
 
         <!-- 4. BÖLÜM: KULLANICI YÖNETİMİ, KREDİ VE ÖZEL KOTALAR -->
         <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <h2 class="font-semibold text-[15px] text-[#eceef1]">Kullanıcılar, Yetkiler, Krediler ve Model Kısıtlamaları</h2>
+            <h2 class="font-semibold text-[15px] text-[#eceef1]">Users, Roles, Credits &amp; Model Limits</h2>
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                <input id="uName" type="text" placeholder="Kullanıcı Adı" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uPass" type="text" placeholder="Şifre" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uName" type="text" placeholder="Username" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uPass" type="text" placeholder="Password" class="rounded-xl px-3 py-2 text-xs">
                 <select id="uRole" class="rounded-xl px-3 py-2 text-xs">
-                    <option value="user">Standart</option>
-                    <option value="vip">Özel Hesap (VIP)</option>
+                    <option value="user">Standard</option>
+                    <option value="vip">VIP</option>
                     <option value="admin">Admin</option>
                 </select>
-                <input id="uCredits" type="number" placeholder="Kredi Bakiyesi" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uCharLimit" type="number" placeholder="Karakter Limiti" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uTrainLimit" type="number" placeholder="Eğitim Limiti" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uModels" type="text" placeholder="İzinli Modeller (*)" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uCredits" type="number" placeholder="Credits" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uCharLimit" type="number" placeholder="Character Limit" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uTrainLimit" type="number" placeholder="Train Limit" class="rounded-xl px-3 py-2 text-xs">
+                <input id="uModels" type="text" placeholder="Allowed Models (*)" class="rounded-xl px-3 py-2 text-xs">
             </div>
-            <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Kullanıcıyı Oluştur / Güncelle</button>
+            <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Create / Update User</button>
 
             <div id="usersList" class="space-y-2"></div>
         </section>
@@ -298,16 +298,16 @@
         <section class="panel-surface rounded-3xl p-5 space-y-4">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Dinamik Sistem Değişkenleri</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">API Key (venice_api_key), hafıza sınırları, arayüz metinleri ve uyarıları anlık düzenleyin.</p>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Dynamic System Settings</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Edit API keys, memory limits, UI labels, and system prompts in real time.</p>
                 </div>
-                <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Tüm Değişkenleri Kaydet</button>
+                <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Save All Settings</button>
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2 bg-[#141518] border border-white/[0.06] p-3 rounded-2xl">
-                <input id="newSettingKey" type="text" placeholder="Yeni Değişken Anahtarı (Örn: ozel_duyuru_metni)" class="sm:w-1/3 rounded-xl px-3 py-2 text-xs font-mono">
-                <input id="newSettingVal" type="text" placeholder="Değeri" class="flex-1 rounded-xl px-3 py-2 text-xs">
-                <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Ekle</button>
+                <input id="newSettingKey" type="text" placeholder="New setting key..." class="sm:w-1/3 rounded-xl px-3 py-2 text-xs font-mono">
+                <input id="newSettingVal" type="text" placeholder="Value" class="flex-1 rounded-xl px-3 py-2 text-xs">
+                <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Add</button>
             </div>
 
             <div id="settingsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
@@ -388,15 +388,15 @@
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2">
                                 <span class="font-mono text-[11px] text-[#eceef1] truncate">${escapeHtml(k.key)}</span>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium ${k.used ? 'bg-white/[0.05] text-[#6c727a]' : 'bg-[#a8c7fa]/15 text-[#a8c7fa]'}">${k.used ? 'Kullanıldı' : 'Aktif'}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium ${k.used ? 'bg-white/[0.05] text-[#6c727a]' : 'bg-[#a8c7fa]/15 text-[#a8c7fa]'}">${k.used ? 'Used' : 'Active'}</span>
                             </div>
-                            <div class="text-[11px] text-[#6c727a] mt-0.5">${escapeHtml(k.created_at || '')}${k.used_at ? ' · Kullanım: ' + escapeHtml(k.used_at) : ''}</div>
+                            <div class="text-[11px] text-[#6c727a] mt-0.5">${escapeHtml(k.created_at || '')}${k.used_at ? ' · Used: ' + escapeHtml(k.used_at) : ''}</div>
                         </div>
                         <div class="flex items-center gap-0.5 shrink-0">
-                            <button onclick="copyKeyBtn(this, '${escapeHtml(k.key)}')" class="icon-btn w-8 h-8" title="Anahtarı Kopyala" aria-label="Kopyala">${ICON.copy}</button>
-                            <button onclick="deleteAccessKey('${escapeHtml(k.key)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Anahtarı Sil" aria-label="Sil">${ICON.trash}</button>
+                            <button onclick="copyKeyBtn(this, '${escapeHtml(k.key)}')" class="icon-btn w-8 h-8" title="Copy Key" aria-label="Copy">${ICON.copy}</button>
+                            <button onclick="deleteAccessKey('${escapeHtml(k.key)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete Key" aria-label="Delete">${ICON.trash}</button>
                         </div>
-                    </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">Henüz tek kullanımlık anahtar üretilmedi.</p>`;
+                    </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">No one-time keys generated yet.</p>`;
             }
 
             if (devBox) {
@@ -405,20 +405,20 @@
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="font-mono text-[11px] text-[#eceef1] truncate">${escapeHtml(d.device_id)}</span>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.06] text-[#9aa0a6]">${d.key_type === 'master' ? 'Master' : 'Tekli'}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.06] text-[#9aa0a6]">${d.key_type === 'master' ? 'Master' : 'One-Time'}</span>
                                 ${d.username ? `<span class="text-[11px] text-[#a8c7fa] font-medium">@${escapeHtml(d.username)}</span>` : ''}
                             </div>
-                            <div class="text-[11px] text-[#6c727a] truncate mt-0.5">${escapeHtml(d.ua || 'Bilinmeyen Tarayıcı')} · ${escapeHtml(d.last_seen || d.created_at || '')}</div>
+                            <div class="text-[11px] text-[#6c727a] truncate mt-0.5">${escapeHtml(d.ua || 'Unknown Browser')} · ${escapeHtml(d.last_seen || d.created_at || '')}</div>
                         </div>
-                        <button onclick="deleteAuthorizedDevice('${escapeHtml(d.device_id)}')" class="icon-btn icon-btn-danger w-8 h-8 shrink-0" title="Cihazı Kaldır" aria-label="Sil">${ICON.trash}</button>
-                    </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">Henüz tanınan cihaz yok.</p>`;
+                        <button onclick="deleteAuthorizedDevice('${escapeHtml(d.device_id)}')" class="icon-btn icon-btn-danger w-8 h-8 shrink-0" title="Remove Device" aria-label="Delete">${ICON.trash}</button>
+                    </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">No authorized devices yet.</p>`;
             }
         }
 
         async function generateAccessKey(isManual = false) {
             const input = document.getElementById("manualAccessKeyInput");
             const manualKey = isManual && input ? input.value.trim() : "";
-            if (isManual && !manualKey) return alert("Lütfen manuel bir anahtar yazın.");
+            if (isManual && !manualKey) return alert("Please enter a manual key.");
             const res = await fetch("/api/admin/access-keys", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
@@ -429,7 +429,7 @@
             if (data.key) {
                 if (isManual && input) input.value = "";
                 try { await navigator.clipboard.writeText(data.key); } catch (e) {}
-                alert("Yeni Tek Kullanımlık Anahtar Eklendi (Panoya kopyalandı):\n\n" + data.key);
+                alert("New One-Time Key Added (Copied to clipboard):\n\n" + data.key);
                 await loadAdmin();
             }
         }
@@ -440,7 +440,7 @@
         }
 
         async function deleteAuthorizedDevice(deviceId) {
-            if (!confirm("Bu cihazı tanınanlardan silmek istiyor musunuz? Tekrar giriş için anahtar gerekecek.")) return;
+            if (!confirm("Remove this device from authorized devices? An access key will be required next time.")) return;
             await fetch(`/api/admin/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
             await loadAdmin();
         }
@@ -448,7 +448,7 @@
         function renderRamItems() {
             const box = document.getElementById("ramItemsList");
             if (!ADMIN_DATA.ram_items.length) {
-                box.innerHTML = `<p class="text-xs text-[#6c727a]">RAM'de silinebilecek sohbet veya medya bulunmuyor.</p>`;
+                box.innerHTML = `<p class="text-xs text-[#6c727a]">No chats or media in RAM.</p>`;
                 return;
             }
             box.innerHTML = ADMIN_DATA.ram_items.map(item => {
@@ -464,7 +464,7 @@
                         <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] font-mono text-[10px] shrink-0">${escapeHtml(item.size_kb)} KB</span>
                         <span class="truncate text-[#eceef1]">${escapeHtml(item.label)}</span>
                     </div>
-                    <button onclick="deleteRamItem('${escapeHtml(item.category)}', '${escapeHtml(item.id)}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                    <button onclick="deleteRamItem('${escapeHtml(item.category)}', '${escapeHtml(item.id)}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Delete" aria-label="Delete">${ICON.trash}</button>
                 </div>`;
             }).join("");
         }
@@ -484,12 +484,12 @@
                 <div class="p-3.5 rounded-2xl card-surface space-y-2 text-xs">
                     <div class="flex items-center justify-between gap-2">
                         <span class="font-semibold text-[#eceef1] truncate">${escapeHtml(m.name)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] font-medium text-[10px] shrink-0 tabular-nums">${escapeHtml(m.cost)} Kredi</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] font-medium text-[10px] shrink-0 tabular-nums">${escapeHtml(m.cost)} Credits</span>
                     </div>
                     <p class="text-[11px] text-[#9aa0a6] font-mono truncate">${escapeHtml(m.api_model_id)} (${escapeHtml(m.type)})</p>
                     <div class="flex justify-end gap-1 pt-1">
-                        <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Modeli Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Modeli Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Edit Model" aria-label="Edit">${ICON.pencil}</button>
+                        <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Model" aria-label="Delete">${ICON.trash}</button>
                     </div>
                 </div>
             `).join("");
@@ -539,12 +539,12 @@
                         <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
                         <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] font-mono text-[11px]">${escapeHtml(u.password)}</span>
                         <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] text-[11px] tabular-nums">${escapeHtml(u.credits)} Kredi</span>
-                        <span class="text-[#9aa0a6] text-[11px]">Karakter: ${escapeHtml(u.char_limit)} · Eğitim: ${escapeHtml(u.train_limit)} · Modeller: ${escapeHtml((u.allowed_models || ['*']).join(','))}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] text-[11px] tabular-nums">${escapeHtml(u.credits)} Credits</span>
+                        <span class="text-[#9aa0a6] text-[11px]">Characters: ${escapeHtml(u.char_limit)} · Train: ${escapeHtml(u.train_limit)} · Models: ${escapeHtml((u.allowed_models || ['*']).join(','))}</span>
                     </div>
                     <div class="flex items-center gap-1">
-                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Kullanıcıyı Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Kullanıcıyı Sil" aria-label="Sil">${ICON.trash}</button>` : ''}
+                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Edit User" aria-label="Edit">${ICON.pencil}</button>
+                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete User" aria-label="Delete">${ICON.trash}</button>` : ''}
                     </div>
                 </div>
             `).join("");
@@ -590,7 +590,7 @@
                 <div class="p-3.5 rounded-2xl card-surface space-y-2">
                     <div class="flex items-center justify-between">
                         <label class="text-xs font-mono font-medium text-[#eceef1]">${escapeHtml(k)}</label>
-                        <button onclick="deleteSetting('${escapeHtml(k)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Değişkeni Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="deleteSetting('${escapeHtml(k)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Setting" aria-label="Delete">${ICON.trash}</button>
                     </div>
                     <textarea data-setting-key="${escapeHtml(k)}" rows="2" class="w-full rounded-xl p-2.5 text-xs">${escapeHtml(v)}</textarea>
                 </div>
@@ -608,7 +608,7 @@
                 headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({settings})
             });
-            alert("Tüm dinamik değişkenler veritabanına kaydedildi!");
+            alert("All settings saved to database!");
             loadAdmin();
         }
 
@@ -640,7 +640,7 @@
             const data = await res.json();
             input.value = "";
             if (data.error) return alert(data.error);
-            alert("Sistem JSON Veritabanı başarıyla yüklendi!");
+            alert("System JSON database imported successfully!");
             loadAdmin();
         }
 
@@ -653,7 +653,7 @@
             const data = await res.json();
             input.value = "";
             if (data.error) return alert(data.error);
-            alert(`Medya JSON yedeği başarıyla yüklendi! (${data.restored_count} medya dosyası geri getirildi)`);
+            alert(`Media JSON backup imported! (${data.restored_count} media files restored)`);
             loadAdmin();
         }
 
