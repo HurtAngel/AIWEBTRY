@@ -418,14 +418,14 @@
             <div id="authKeyGateWrap" class="hidden space-y-3.5">
                 <div class="space-y-1.5">
                     <label class="text-xs font-medium text-[#9aa0a6] block">Giriş Anahtarı</label>
-                    <input id="authAccessKey" type="password" placeholder="Giriş anahtarını girin..." onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-2xl font-mono text-xs">
+                    <input id="authAccessKey" type="password" placeholder="Enter access key" onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-2xl font-mono text-xs">
                 </div>
                 <p id="authKeyError" class="text-xs text-[#f28b82] hidden text-center"></p>
                 <button onclick="verifyAccessKeyGate()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Doğrula ve Aç</button>
             </div>
             <div id="authCredentialsWrap" class="space-y-3">
-                <input id="authUser" type="text" placeholder="Kullanıcı Adı" class="w-full px-4 py-3 rounded-2xl">
-                <input id="authPass" type="password" placeholder="Şifre" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
+                <input id="authUser" type="text" placeholder="Username" class="w-full px-4 py-3 rounded-2xl">
+                <input id="authPass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
                 <p id="authError" class="text-xs text-[#f28b82] hidden text-center"></p>
                 <div class="grid grid-cols-2 gap-2.5 pt-2">
                     <button onclick="submitAuth('login')" class="py-3 rounded-2xl btn-primary font-semibold text-sm">Giriş Yap</button>
@@ -603,7 +603,7 @@
                         </button>
                     </div>
                     <div class="flex flex-col sm:flex-row gap-2">
-                        <input id="rpScenePrompt" type="text" placeholder="Sahneyi tarif et (boşsa son mesajdan üretir)..." class="flex-1 rounded-xl px-3.5 py-2 text-xs">
+                        <input id="rpScenePrompt" type="text" placeholder="Describe the scene..." class="flex-1 rounded-xl px-3.5 py-2 text-xs">
                         <div class="flex items-center gap-2.5">
                             <label class="text-[11px] text-[#9aa0a6]">Sadakat</label>
                             <input id="rpSceneStrength" type="range" min="0.25" max="0.85" step="0.05" value="0.60" class="w-16 accent-[#a8c7fa]">
@@ -629,7 +629,7 @@
 
                 <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012]">
                     <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
-                        <textarea id="rpInput" rows="1" placeholder="*Aksiyon* veya &quot;söz...&quot;" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendRpMessage();}" class="composer-input flex-1 px-2.5 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-32" oninput="this.style.height = '';this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
+                        <textarea id="rpInput" rows="1" placeholder="*Action* or &quot;speak...&quot;" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendRpMessage();}" class="composer-input flex-1 px-2.5 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-32" oninput="this.style.height = '';this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
                         <button onclick="sendRpMessage()" id="rpSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                         </button>
@@ -715,7 +715,7 @@
                             </div>
                             <div class="space-y-1">
                                 <label class="text-[11px] text-[#9aa0a6] block">Özel Sistem Talimatı</label>
-                                <input id="astSystemPrompt" type="text" placeholder="Opsiyonel talimat..." class="w-full rounded-xl px-3 py-1.5 text-xs">
+                                <input id="astSystemPrompt" type="text" placeholder="Optional instruction..." class="w-full rounded-xl px-3 py-1.5 text-xs">
                             </div>
                         </div>
                     </div>
@@ -730,7 +730,7 @@
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                                 <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
                             </label>
-                            <textarea id="astInput" rows="1" placeholder="Bir şeyler sor veya kod yazdır..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
+                            <textarea id="astInput" rows="1" placeholder="Ask anything..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
                             <button onclick="sendAssistantMessage()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                             </button>
@@ -775,7 +775,7 @@
 
                     <div id="astWsEditorWrap" class="flex-1 min-h-0 flex overflow-hidden bg-[#121316]">
                         <pre id="astWsLineNumbers" class="m-0 py-3 px-2.5 text-right font-mono text-[12.5px] leading-[1.6] text-[#555a63] bg-[#141518] border-r border-white/[0.07] select-none overflow-hidden min-w-[2.75rem]">1</pre>
-                        <textarea id="astWsEditor" spellcheck="false" oninput="onWorkspaceEditorInput()" onscroll="syncWorkspaceLineScroll()" placeholder="Dosya seçin veya + ile yeni dosya oluşturun..." class="composer-input flex-1 w-full h-full p-3 font-mono text-[12.5px] leading-[1.6] text-[#eceef1] resize-none whitespace-pre overflow-auto"></textarea>
+                        <textarea id="astWsEditor" spellcheck="false" oninput="onWorkspaceEditorInput()" onscroll="syncWorkspaceLineScroll()" placeholder="Select or create file..." class="composer-input flex-1 w-full h-full p-3 font-mono text-[12.5px] leading-[1.6] text-[#eceef1] resize-none whitespace-pre overflow-auto"></textarea>
                     </div>
 
                     <div id="astVmOutputWrap" class="hidden border-t border-white/[0.08] bg-[#0e0f11] p-3 max-h-52 overflow-y-auto shrink-0 font-mono text-xs space-y-2">
@@ -827,7 +827,7 @@
                     </div>
                 </div>
                 <div>
-                    <input type="text" id="dmSearchInput" onkeyup="filterDmContacts()" placeholder="Kişi veya grup ara..." class="w-full rounded-xl px-3.5 py-2 text-xs">
+                    <input type="text" id="dmSearchInput" onkeyup="filterDmContacts()" placeholder="Search people..." class="w-full rounded-xl px-3.5 py-2 text-xs">
                 </div>
                 <div class="overflow-y-auto flex-1 space-y-4 pb-4">
                     <div>
@@ -876,7 +876,7 @@
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                             <input id="dmMediaFile" type="file" accept="image/*" onchange="encodeDmAttachment(this)" class="hidden">
                         </label>
-                        <input id="dmInput" type="text" placeholder="Mesaj veya @komut..." onkeydown="if(event.key==='Enter') sendDmMessage()" class="composer-input flex-1 h-[40px] px-2 text-[14.5px]">
+                        <input id="dmInput" type="text" placeholder="Message or @command..." onkeydown="if(event.key==='Enter') sendDmMessage()" class="composer-input flex-1 h-[40px] px-2 text-[14.5px]">
                         <button onclick="sendDmMessage()" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0" title="Gönder" aria-label="Gönder">
                             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                         </button>
@@ -933,7 +933,7 @@
                             <button type="button" onclick="applyPromptPreset('dark fantasy, atmospheric, moody shadows, epic composition')" class="px-2.5 py-1 rounded-full btn-surface text-[11px]">Dark Fantasy</button>
                             <button type="button" onclick="applyPromptPreset('studio portrait, softbox lighting, shallow depth of field, 85mm')" class="px-2.5 py-1 rounded-full btn-surface text-[11px]">Portre</button>
                         </div>
-                        <textarea id="imgPrompt" rows="3" placeholder="Üretmek istediğiniz görseli tarif edin..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
+                        <textarea id="imgPrompt" rows="3" placeholder="Describe your image..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
                     </div>
 
                     <div class="space-y-1">
@@ -1001,7 +1001,7 @@
 
                     <div class="space-y-1">
                         <label class="text-xs font-medium text-[#9aa0a6] px-0.5 block">Hareket Promptu</label>
-                        <textarea id="vidPrompt" rows="3" placeholder="Sahnedeki hareketi ve kamera açısını tarif edin..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
+                        <textarea id="vidPrompt" rows="3" placeholder="Describe the motion..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2.5">
@@ -1049,8 +1049,8 @@
                     </div>
 
                     <div class="grid grid-cols-2 gap-2.5">
-                        <input id="cName" type="text" placeholder="Karakter Adı" class="rounded-2xl px-3.5 py-2.5 text-sm">
-                        <input id="cTitle" type="text" placeholder="Unvan / Rol" class="rounded-2xl px-3.5 py-2.5 text-sm">
+                        <input id="cName" type="text" placeholder="Character name" class="rounded-2xl px-3.5 py-2.5 text-sm">
+                        <input id="cTitle" type="text" placeholder="Title or role" class="rounded-2xl px-3.5 py-2.5 text-sm">
                     </div>
                     <div class="flex items-center gap-2.5">
                         <input id="cAvatarUrl" type="text" placeholder="Avatar URL" class="flex-1 rounded-2xl px-3.5 py-2.5 text-sm">
@@ -1063,7 +1063,7 @@
                             <span id="charRefStatus" class="text-[11px] text-[#9aa0a6]">Seçilmedi</span>
                         </div>
                         <div class="flex flex-col sm:flex-row gap-2">
-                            <input id="cRefPrompt" type="text" placeholder="Dış görünüş tarifi..." class="flex-1 rounded-xl px-3 py-2 text-xs">
+                            <input id="cRefPrompt" type="text" placeholder="Describe appearance..." class="flex-1 rounded-xl px-3 py-2 text-xs">
                             <button type="button" onclick="generateCharReferenceImage()" id="btnGenCharRef" class="px-3.5 py-2 rounded-xl btn-surface font-medium text-xs shrink-0">Portre Üret</button>
                         </div>
                         <div class="flex items-center gap-3 pt-0.5">
@@ -1072,10 +1072,10 @@
                         </div>
                     </div>
 
-                    <textarea id="cPersonality" rows="2" placeholder="Kişilik Özellikleri" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
-                    <textarea id="cScenario" rows="2" placeholder="Senaryo / Başlangıç Durumu" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
-                    <textarea id="cFirstMsg" rows="3" placeholder="Karakterin İlk Mesajı" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
-                    <textarea id="cLorebook" rows="2" placeholder="Dünya Bilgisi (Lorebook)" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    <textarea id="cPersonality" rows="2" placeholder="Personality traits" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    <textarea id="cScenario" rows="2" placeholder="Starting scenario" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    <textarea id="cFirstMsg" rows="3" placeholder="First message" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    <textarea id="cLorebook" rows="2" placeholder="World details" class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
 
                     <div class="flex items-center justify-between gap-2.5">
                         <select id="cTrainedModel" class="flex-1 rounded-2xl p-2.5 text-xs"></select>
@@ -1091,16 +1091,16 @@
                         <h2 class="font-semibold text-base text-[#eceef1]">Özel Model (LoRA)</h2>
                         <span id="trainQuotaBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-[#202226] text-[#9aa0a6] font-medium">Kota: -</span>
                     </div>
-                    <input id="tName" type="text" placeholder="Model Adı" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
+                    <input id="tName" type="text" placeholder="Model name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
                     <div class="grid grid-cols-2 gap-2.5">
                         <select id="tType" class="rounded-2xl p-2.5 text-xs">
                             <option value="memory_pack">Hafıza Paketi</option>
                             <option value="image_lora">Görsel LoRA</option>
                             <option value="video_lora">Video LoRA</option>
                         </select>
-                        <input id="tTrigger" type="text" placeholder="Tetikleyici Kelime" class="rounded-2xl px-3.5 py-2.5 text-sm">
+                        <input id="tTrigger" type="text" placeholder="Trigger word" class="rounded-2xl px-3.5 py-2.5 text-sm">
                     </div>
-                    <textarea id="tData" rows="4" placeholder="Eğitim Verisi (Karakter detayları, stil kuralları)..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    <textarea id="tData" rows="4" placeholder="Training details..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
                     <button onclick="trainCustomModel()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Eğit ve Ekle</button>
 
                     <div class="pt-3 border-t border-white/[0.07]">
@@ -1176,8 +1176,8 @@
                 </button>
             </div>
             <div class="space-y-3">
-                <input id="pNameInput" type="text" placeholder="RP Adın" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
-                <textarea id="pDescInput" rows="3" placeholder="Görünümün, karakterin ve yeteneklerin..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
+                <input id="pNameInput" type="text" placeholder="Your RP name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
+                <textarea id="pDescInput" rows="3" placeholder="Describe your character..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-1">
                 <button onclick="closePersonaModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">İptal</button>
@@ -1199,7 +1199,7 @@
                 </button>
             </div>
             <div class="space-y-3">
-                <input id="groupNameInput" type="text" placeholder="Grup Adı" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
+                <input id="groupNameInput" type="text" placeholder="Group name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
                 <div>
                     <div class="text-xs font-medium text-[#9aa0a6] mb-1.5">Üyeler</div>
                     <div id="groupMembersSelect" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
