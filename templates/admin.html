@@ -638,8 +638,8 @@
                             : (r.status === "mismatch" ? '<span class="text-rose-400 font-semibold">Mismatch</span>'
                             : '<span class="text-[#6c727a]">Missing</span>')));
                         return `<div class="flex items-center justify-between gap-2 py-1 border-b border-white/[0.05] last:border-0">
-                            <span class="truncate font-medium text-[#eceef1] flex-1">${esc(r.name)} <span class="text-[#6c727a] font-mono">(${esc(r.api_model_id)})</span></span>
-                            <span class="font-mono text-[#9aa0a6]">${esc(r.current)} -> ${esc(r.live)}</span>
+                            <span class="truncate font-medium text-[#eceef1] flex-1">${escapeHtml(r.name)} <span class="text-[#6c727a] font-mono">(${escapeHtml(r.api_model_id)})</span></span>
+                            <span class="font-mono text-[#9aa0a6]">${escapeHtml(r.current)} -> ${escapeHtml(r.live)}</span>
                             <span class="w-16 text-right shrink-0">${badge}</span>
                         </div>`;
                     }).join("");
