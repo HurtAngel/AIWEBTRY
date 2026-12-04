@@ -327,8 +327,8 @@ async function loadInit() {
             document.getElementById("vmCpuInput").value = STATE.settings.vm_cpu_limit;
         }
 
-        document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
-        document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
+        document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "Aethel";
+        document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "Aethel";
         document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
         document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
         document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
@@ -687,7 +687,7 @@ function switchTab(tab) {
     STATE.activeTab = tab; closeMobileDrawer();
     const titles = { rp: "AI Roleplay", assistant: "AI Assistant", dm: "Messages", image: "Image Studio", video: "Video Studio", studio: "Characters & LoRA" };
     const hdrTitle = document.getElementById("mobileHeaderTitle");
-    if (hdrTitle) hdrTitle.innerText = titles[tab] || "NEXUS AI";
+    if (hdrTitle) hdrTitle.innerText = titles[tab] || "Aethel";
 
     const drawerBtn = document.getElementById("mobileDrawerBtn");
     if (drawerBtn) {

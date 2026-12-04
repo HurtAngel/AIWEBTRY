@@ -54,7 +54,7 @@ db_lock = threading.RLock()
 def get_default_db():
     return {
         "settings": {
-            "site_title": "NEXUS AI",
+            "site_title": "Aethel",
             "site_subtitle": "Next-Gen Roleplay & Creative Studio",
             "welcome_message": "Welcome to NEXUS AI! Pick a character or create a new world.",
             "api_base_url": "https://api.venice.ai/api/v1",
@@ -159,9 +159,9 @@ def ensure_db_compatibility(loaded):
 
     # Clean up legacy AETHER branding back to NEXUS AI
     if str(loaded["settings"].get("site_title", "")).strip().upper() == "AETHER":
-        loaded["settings"]["site_title"] = "NEXUS AI"
+        loaded["settings"]["site_title"] = "Aethel"
     if "AETHER" in str(loaded["settings"].get("welcome_message", "")):
-        loaded["settings"]["welcome_message"] = str(loaded["settings"]["welcome_message"]).replace("AETHER", "NEXUS AI")
+        loaded["settings"]["welcome_message"] = str(loaded["settings"]["welcome_message"]).replace("AETHER", "Aethel")
 
     if loaded["settings"].get("image_endpoint") == "https://api.venice.ai/api/v1/images/generations":
         loaded["settings"]["image_endpoint"] = "https://api.venice.ai/api/v1/image/generate"
@@ -2547,8 +2547,8 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="NEXUS AI", auto_media=False, chat=None):
-    platform_name = (DB["settings"].get("site_title") or "NEXUS AI").split("//")[0].strip() or "NEXUS AI"
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None):
+    platform_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
     identity_rule = (
@@ -3098,7 +3098,7 @@ def _client_chat_snapshot(chat):
 
 
 def save_generated_pdf_helper(user, chat, title, content, image_map=None):
-    brand_name = (DB["settings"].get("site_title") or "NEXUS AI").split("//")[0].strip() or "NEXUS AI"
+    brand_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     pdf_bytes = pdf_engine.build_rich_pdf_bytes(
         title=title or f"{brand_name} Document",
         markdown_content=content,
@@ -4119,7 +4119,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                 charge_cr, raw_u = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
                 msg_obj = {
                     "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                    "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                    "sender" if room_type in ("dm", "dm_group") else "user": "Aethel",
                     "type": "ai_text",
                     "content": reply,
                     "timestamp": datetime.now().strftime("%H:%M")
@@ -4162,7 +4162,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "Aethel",
                         "type": "image", "content": f"[Img2Img] {prompt}", "file_path": public_url,
                         "media_url": public_url, "media_id": m_id,
                         "timestamp": datetime.now().strftime("%H:%M")
@@ -4198,7 +4198,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "Aethel",
                         "type": "image", "content": prompt, "file_path": public_url,
                         "media_url": public_url, "media_id": m_id,
                         "timestamp": datetime.now().strftime("%H:%M")
@@ -4234,7 +4234,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "Aethel",
                         "type": "video", "content": prompt, "file_path": public_url,
                         "media_url": public_url, "media_id": m_id,
                         "timestamp": datetime.now().strftime("%H:%M")
@@ -4319,7 +4319,7 @@ def api_dm_img2img():
     }
     msg_obj = {
         "id": "dm_" + uuid.uuid4().hex[:8],
-        "sender": "NEXUS AI",
+        "sender": "Aethel",
         "type": "image",
         "content": f"[Img2Img by @{user['username']}] {prompt}",
         "media_url": public_url,

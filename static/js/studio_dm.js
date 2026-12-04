@@ -130,7 +130,7 @@ async function loadDmMessages() {
     if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Send the first message.</div>`; return; }
     box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-3">` + data.messages.map(m => {
         const isMine = m.sender === STATE.user.username; const canDel = isMine || STATE.user.role === "admin";
-        const isAi = (m.sender === "NEXUS AI" || m.sender === "AETHER");
+        const isAi = (m.sender === "Aethel" || m.sender === "AETHER");
         const cleanMedia = stripQueryParams(m.media_url);
         const safeMedia = escapeHtml(cleanMedia).replace(/'/g, "\\'");
         let cH = cleanMedia ? (cleanMedia.includes(".mp4")
@@ -143,7 +143,7 @@ async function loadDmMessages() {
         return `<div class="flex ${isMine ? 'justify-end' : (isAi ? 'justify-center' : 'justify-start')} group">
             <div class="max-w-[85%] lg:max-w-lg rounded-[22px] ${isMine ? 'rounded-br-md bg-[#23252a]' : (isAi ? 'bg-[#1a1c20] border border-white/[0.08]' : 'rounded-bl-md bg-[#17181b] border border-white/[0.06]')} px-4 py-3 space-y-1">
                 <div class="flex items-center justify-between gap-4 text-[11px] text-[#9aa0a6]">
-                    <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'NEXUS AI' : '@' + escapeHtml(m.sender)}</span>
+                    <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'Aethel' : '@' + escapeHtml(m.sender)}</span>
                     <div class="flex items-center gap-1">
                         <span>${m.timestamp}</span>
                         ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
