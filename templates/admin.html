@@ -227,6 +227,7 @@
                             <input id="syncAddMissing" type="checkbox" class="rounded accent-[#a8c7fa]">
                             <span>Import new models (inactive)</span>
                         </label>
+                        <button onclick="auditVenicePricing(false)" id="btnAuditPricing" class="px-4 py-2.5 rounded-2xl btn-surface text-xs font-semibold">Compare &amp; Audit</button>
                         <button id="btnVeniceSync" onclick="syncVenicePricingNow()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs flex items-center gap-2">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
                             <span>Sync Prices from Venice Now</span>
@@ -277,7 +278,8 @@
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] px-1">
-                    <span id="pricingSyncStatus">Last Sync: Never</span>
+                    <div id="pricingAuditBox" class="hidden rounded-2xl bg-[#131417] border border-white/[0.08] p-3.5 space-y-2.5 text-xs"></div>
+                <span id="pricingSyncStatus">Last Sync: Never</span>
                     <span id="pricingFormulaPreview" class="font-mono text-[#eceef1]">$1.00 = 100,000 cr · Margin 1.25x</span>
                 </div>
             </section>
@@ -613,6 +615,48 @@
             const data = await res.json();
             if (!res.ok || data.error) return alert(data.error || "Failed to save pricing config.");
             await loadAdmin();
+        }
+
+        async function auditVenicePricing(applyFixes = false) {
+            const btn = document.getElementById("btnAuditPricing");
+            const box = document.getElementById("pricingAuditBox");
+            if (btn) { btn.disabled = true; btn.innerText = applyFixes ? "Fixing..." : "Comparing..."; }
+            try {
+                const res = await fetch("/api/admin/pricing/audit", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ apply_fixes: applyFixes })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) return alert(data.error || "Audit failed.");
+                if (box) {
+                    box.classList.remove("hidden");
+                    const rows = (data.report || []).map(r => {
+                        const badge = r.status === "match" ? '<span class="text-emerald-400">Match</span>'
+                            : (r.status === "fixed" ? '<span class="text-[#a8c7fa]">Fixed</span>'
+                            : (r.status === "locked" ? '<span class="text-amber-300">Locked</span>'
+                            : (r.status === "mismatch" ? '<span class="text-rose-400 font-semibold">Mismatch</span>'
+                            : '<span class="text-[#6c727a]">Missing</span>')));
+                        return `<div class="flex items-center justify-between gap-2 py-1 border-b border-white/[0.05] last:border-0">
+                            <span class="truncate font-medium text-[#eceef1] flex-1">${esc(r.name)} <span class="text-[#6c727a] font-mono">(${esc(r.api_model_id)})</span></span>
+                            <span class="font-mono text-[#9aa0a6]">${esc(r.current)} -> ${esc(r.live)}</span>
+                            <span class="w-16 text-right shrink-0">${badge}</span>
+                        </div>`;
+                    }).join("");
+                    box.innerHTML = `
+                        <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.08]">
+                            <span class="font-semibold text-[#eceef1]">Live Venice Price Audit: ${data.mismatches} mismatches (${data.total} models)</span>
+                            ${data.mismatches > 0 && !applyFixes ? `<button onclick="auditVenicePricing(true)" class="px-3 py-1 rounded-xl btn-primary text-[11px] font-semibold">Fix All Mismatches</button>` : ""}
+                        </div>
+                        <div class="max-h-52 overflow-y-auto">${rows}</div>
+                    `;
+                }
+                if (applyFixes) await loadAdmin();
+            } catch (e) {
+                alert("Audit error: " + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Compare & Audit"; }
+            }
         }
 
         async function syncVenicePricingNow() {
