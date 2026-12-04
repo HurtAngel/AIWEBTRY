@@ -149,7 +149,7 @@ async function loadDmMessages() {
                         ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
                     </div>
                 </div>
-                <div class="text-[14.5px] leading-[1.6] text-[#eceef1]">${escapeHtml(m.content)}</div>
+                <div class="text-[14.5px] leading-[1.6] text-[#eceef1]">${linkifySafeHtml(escapeHtml(m.content))}</div>
                 ${cH}
             </div></div>`;
     }).join("") + `</div>`;

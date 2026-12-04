@@ -258,6 +258,24 @@ function escapeHtml(str) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+function linkifySafeHtml(safeHtml) {
+    if (!safeHtml) return "";
+    const slots = [];
+    // 1. Markdown links [label](https://...)
+    let out = safeHtml.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)<>"']+)\)/gi, (_, label, url) => {
+        const idx = slots.length;
+        slots.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all">${label}</a>`);
+        return `\u0001LINK${idx}\u0001`;
+    });
+    // 2. Bare URLs
+    out = out.replace(/(https?:\/\/[^\s<>"'\)]+)/gi, (url) => {
+        const idx = slots.length;
+        slots.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all">${url}</a>`);
+        return `\u0001LINK${idx}\u0001`;
+    });
+    return out.replace(/\u0001LINK(\d+)\u0001/g, (_, i) => slots[Number(i)] || "");
+}
+
 function formatRpText(text) {
     if (!text) return "";
     /* escapeHtml turns user double quotes into &quot;, so HTML class="..." attributes are NEVER matched */
@@ -266,7 +284,7 @@ function formatRpText(text) {
     safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong class="rp-bold">$1</strong>');
     safe = safe.replace(/\*([^*]+)\*/g, '<span class="rp-action">$1</span>');
     safe = safe.replace(/&quot;((?:(?!&quot;).)+?)&quot;/g, '<span class="rp-quote">&ldquo;$1&rdquo;</span>');
-    return safe.replace(/\n/g, "<br>");
+    return linkifySafeHtml(safe).replace(/\n/g, "<br>");
 }
 
 function toggleMobileDrawer() {

@@ -1049,6 +1049,7 @@ function formatInlineMarkdown(text) {
     safe = safe.replace(/^# (.+)$/gm, '<div class="text-lg font-semibold text-white mt-4 mb-2">$1</div>');
     safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
     safe = safe.replace(/\*([^*\n]+)\*/g, '<em class="text-[#c4c7c5] italic">$1</em>');
+    safe = linkifySafeHtml(safe);
     safe = safe.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSlots[Number(i)] || "");
     return safe.replace(/\n/g, "<br>");
 }
