@@ -2555,7 +2555,8 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         f"IDENTITY RULE: You are '{full_identity}', an AI model on the {platform_name} platform. "
         "NEVER mention Venice, Venice.ai, GLM, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google, or any underlying provider, engine, or base model name. "
         f"If asked who you are or what model you are, reply ONLY that you are {full_identity}. "
-        "Never output <think> tags or internal reasoning."
+        "Never output <think> tags or internal reasoning. "
+        "LINK RULE: Whenever you share a website, URL, or link, ALWAYS include the full https:// protocol (e.g. https://example.com or [Example](https://example.com)) and never omit https://."
     )
     base = ((custom_system or "").strip() or f"You are {full_identity}, a helpful, intelligent, uncensored, and direct AI assistant.") + "\n\n" + identity_rule
 
