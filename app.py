@@ -783,6 +783,130 @@ def strip_thinking_tags(text):
     return cleaned.lstrip("\n")
 
 
+def _platform_brand_name():
+    return (DB.get("settings", {}).get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
+
+
+def sanitize_user_error(err_msg):
+    """Strip any upstream provider branding/URLs (never expose 'venice' in user-facing errors)."""
+    txt = str(err_msg or "An unexpected error occurred.")
+    brand = _platform_brand_name()
+    txt = re.sub(r'https?://(?:api\.)?venice\.ai[^\s"\']*', "[api-endpoint]", txt, flags=re.IGNORECASE)
+    txt = re.sub(r'\bvenice\.ai\b', brand, txt, flags=re.IGNORECASE)
+    txt = re.sub(r'\bvenice[-_ ]?uncensored\b', "core-uncensored", txt, flags=re.IGNORECASE)
+    txt = re.sub(r'\bvenice\b', brand, txt, flags=re.IGNORECASE)
+    txt = re.sub(r'\bvenice_api_key\b', "api_key", txt, flags=re.IGNORECASE)
+    return txt
+
+
+def sanitize_model_leak(text):
+    """Remove accidental upstream provider technical references from model output."""
+    if not text:
+        return ""
+    brand = _platform_brand_name()
+    out = re.sub(r'https?://(?:api\.)?venice\.ai[^\s"\')\]]*', "", text, flags=re.IGNORECASE)
+    out = re.sub(r'\bvenice\.ai\b', brand, out, flags=re.IGNORECASE)
+    out = re.sub(r'\bvenice[-_ ]?uncensored\b', f"{brand} Uncensored", out, flags=re.IGNORECASE)
+    out = re.sub(r'\bvenice\s+(api|model|platform|engine|ai)\b', rf'{brand} \1', out, flags=re.IGNORECASE)
+    return out
+
+
+def _messages_contain_image(messages):
+    for m in (messages or []):
+        c = m.get("content") if isinstance(m, dict) else None
+        if isinstance(c, list):
+            for part in c:
+                if isinstance(part, dict) and part.get("type") == "image_url":
+                    return True
+    return False
+
+
+def _resolve_vision_fallback_model(primary_model=None):
+    models = DB.get("models", [])
+    fb = (
+        next((m for m in models if m.get("type") == "chat" and m.get("api_model_id") == "gemma-4-uncensored"), None)
+        or next((m for m in models if m.get("type") == "chat" and "gemma-4" in str(m.get("api_model_id", "")).lower()), None)
+    )
+    if fb:
+        return fb
+    return {
+        "id": "gemma-4-uncensored",
+        "name": f"{_platform_brand_name()} Vision",
+        "api_model_id": "gemma-4-uncensored",
+        "type": "chat",
+        "endpoint_override": "",
+        "supports_vision": True,
+        "price_per_1m_in": float((primary_model or {}).get("price_per_1m_in") or 0.2),
+        "price_per_1m_out": float((primary_model or {}).get("price_per_1m_out") or 0.8),
+    }
+
+
+def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None):
+    has_img = _messages_contain_image(messages)
+    fb_model = _resolve_vision_fallback_model(model_obj)
+    if has_img and model_obj.get("supports_vision") is False and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+        reply, usage = call_llm_api_with_usage(
+            messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+        )
+        return reply, usage, fb_model
+    try:
+        reply, usage = call_llm_api_with_usage(
+            messages, model_obj["api_model_id"], model_obj.get("endpoint_override", ""),
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+        )
+        return reply, usage, model_obj
+    except Exception:
+        if has_img and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+            reply, usage = call_llm_api_with_usage(
+                messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
+                temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+            )
+            return reply, usage, fb_model
+        raise
+
+
+def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None, usage_out=None, meta_out=None):
+    has_img = _messages_contain_image(messages)
+    fb_model = _resolve_vision_fallback_model(model_obj)
+    if has_img and model_obj.get("supports_vision") is False and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+        if isinstance(meta_out, dict):
+            meta_out["used_model"] = fb_model
+            meta_out["switched_vision"] = True
+        for delta in call_llm_api_stream(
+            messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+        ):
+            yield delta
+        return
+
+    emitted_any = False
+    try:
+        if isinstance(meta_out, dict):
+            meta_out["used_model"] = model_obj
+        for delta in call_llm_api_stream(
+            messages, model_obj["api_model_id"], model_obj.get("endpoint_override", ""),
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+        ):
+            emitted_any = True
+            yield delta
+    except Exception:
+        if has_img and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+            if isinstance(usage_out, dict):
+                usage_out.clear()
+            if isinstance(meta_out, dict):
+                meta_out["used_model"] = fb_model
+                meta_out["switched_vision"] = True
+                meta_out["needs_reset"] = emitted_any
+            for delta in call_llm_api_stream(
+                messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
+                temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+            ):
+                yield delta
+            return
+        raise
+
+
 def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
@@ -794,7 +918,7 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
             last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
             txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
             return txt, {"prompt_tokens": pricing_engine.estimate_tokens(messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
-        raise Exception("Venice API key is not configured!")
+        raise Exception("AI Engine API key is not configured!")
 
     v_params = {
         "include_venice_system_prompt": False,
@@ -817,9 +941,9 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=120)
     if resp.status_code != 200:
-        raise Exception(f"Venice Chat API Error ({resp.status_code}): {resp.text[:300]}")
+        raise Exception(sanitize_user_error(f"Chat API Error ({resp.status_code}): {resp.text[:300]}"))
     data = resp.json()
-    reply = strip_thinking_tags(data["choices"][0]["message"]["content"])
+    reply = sanitize_model_leak(strip_thinking_tags(data["choices"][0]["message"]["content"]))
     usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     usage = {
         "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(messages)),
@@ -848,13 +972,13 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
             last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
-            txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
+            txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure API key in Admin Panel.\""
             if isinstance(usage_out, dict):
                 usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(messages)
                 usage_out["completion_tokens"] = pricing_engine.estimate_tokens(txt)
             yield txt
             return
-        raise Exception("Venice API key is not configured!")
+        raise Exception("AI Engine API key is not configured!")
 
     v_params = {
         "include_venice_system_prompt": False,
@@ -879,7 +1003,7 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
     }
     with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as resp:
         if resp.status_code != 200:
-            raise Exception(f"Venice Chat API Error ({resp.status_code}): {resp.text[:300]}")
+            raise Exception(sanitize_user_error(f"Chat API Error ({resp.status_code}): {resp.text[:300]}"))
         in_think = False
         pending = ""
         for raw_line in resp.iter_lines(decode_unicode=True):
@@ -1043,10 +1167,10 @@ def execute_venice_edit_multipart(auth_header_val, model_api_id, prompt_text, ra
             data_url = extract_image_from_response(r)
             if data_url:
                 return data_url, None
-            return None, "Venice Edit API yanıtından görsel verisi okunamadı."
-        return None, f"Venice Edit API Hatası ({r.status_code}): {r.text[:300]}"
+            return None, "Edit API yanıtından görsel verisi okunamadı."
+        return None, sanitize_user_error(f"Edit API Hatası ({r.status_code}): {r.text[:300]}")
     except Exception as e:
-        return None, f"Venice Edit Bağlantı Hatası: {str(e)}"
+        return None, sanitize_user_error(f"Edit Bağlantı Hatası: {str(e)}")
 
 
 def execute_venice_multi_edit_multipart(auth_header_val, model_api_id, prompt_text, b64_list):
@@ -1228,9 +1352,9 @@ def smart_generate_image(
                 return data_url, None
             return None, f"Görsel verisi ayrıştırılamadı: {r.text[:200]}"
 
-        return None, f"Venice Görsel API Hatası ({r.status_code}): {r.text[:300]}"
+        return None, sanitize_user_error(f"Görsel API Hatası ({r.status_code}): {r.text[:300]}")
     except Exception as e:
-        return None, f"Venice Görsel Bağlantı Hatası: {str(e)}"
+        return None, sanitize_user_error(f"Görsel Bağlantı Hatası: {str(e)}")
 
 
 def smart_generate_video(endpoint, headers, model_api_id, final_prompt, negative_prompt, aspect_ratio, resolution="720p", source_media=None, strength=0.65):
@@ -1740,7 +1864,7 @@ def api_update_preferences():
     prefs = user.setdefault("preferences", {})
     allowed_keys = (
         "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
-        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media",
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode",
         "default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations"
     )
     for k in allowed_keys:
@@ -2148,7 +2272,7 @@ def api_send_rp_message_stream(chat_id):
             yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
             chat["messages"].pop()
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -2206,7 +2330,7 @@ def api_send_rp_message(chat_id):
             return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
         chat["messages"].pop()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
@@ -2275,7 +2399,7 @@ def api_rp_generate_scene_image(chat_id):
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        return jsonify({"error": "Venice API key is not configured."}), 400
+        return jsonify({"error": "AI Engine API key is not configured."}), 400
 
     ref_img = char.get("reference_image") or char.get("avatar")
     endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
@@ -2291,7 +2415,7 @@ def api_rp_generate_scene_image(chat_id):
             return jsonify({"error": api_err or "Scene image generation failed."}), 400
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     media_item = {
         "id": media_id,
@@ -2420,7 +2544,7 @@ def api_regenerate_rp_message_stream(chat_id):
             })
             yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -2462,7 +2586,7 @@ def api_regenerate_rp_message(chat_id):
         if not (ai_reply or "").strip():
             return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
@@ -3560,9 +3684,202 @@ def process_assistant_auto_media(user, chat, reply):
             generated_files.append({"id": media_id, "type": "video", "url": public_url, "title": prompt[:70], "size_kb": size_kb})
             clean_reply = clean_reply.replace(m.group(0), "", 1)
         except Exception as e:
-            clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {e}]\n", 1)
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
     yield ("result", (clean_reply.strip(), generated_files))
+
+
+def build_agent_mode_instructions(max_imgs=4):
+    return (
+        "\n\n[AUTONOMOUS AGENTIC MODE ENABLED]\n"
+        "You are operating in a multi-step autonomous agent loop (up to 5 steps). "
+        "Do NOT rush to a superficial single-turn answer when a task requires research, verification, multiple steps, or file/media/PDF creation.\n"
+        "HOW YOU WORK:\n"
+        "1. SELF-DEBATE & PLANNING: In intermediate steps, reason inside `[THOUGHT]...[/THOUGHT]` blocks. "
+        "Break complex requests into sub-tasks, question your own assumptions, check if any information is missing, and decide your next actions.\n"
+        "2. AUTONOMOUS TOOLS (you can call one or multiple tools in a single step; results will be returned to you in `[OBSERVATION]`):\n"
+        "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
+        "   - Read Full Webpage: `[WEB_SCRAPE: https://full-url]`\n"
+        "   - Inspect Session File: `[READ_FILE: file_id]`\n"
+        "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[/GENERATE_PDF]]`.\n"
+        f"3. MODERATION & VERIFICATION: Do NOT over-generate media. Respect the cap (max {max_imgs} images total, max 2 PDFs per request). "
+        "After generating a PDF or image, inspect the `[OBSERVATION]` feedback. If a step failed or produced incomplete results, critique why in `[THOUGHT]`, adjust your prompt/content, and retry.\n"
+        "4. FINAL DELIVERY: Once all sub-tasks are completed and verified, output your clean, complete, user-facing response wrapped in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]` or search tool tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+    )
+
+
+def _clean_agent_final_text(text):
+    if not text:
+        return ""
+    m = re.search(r'\[FINAL_ANSWER\]([\s\S]*?)\[/FINAL_ANSWER\]', text, re.IGNORECASE)
+    out = m.group(1) if m else text
+    out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[WEB_SCRAPE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[READ_FILE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    return sanitize_model_leak(out).strip()
+
+
+def run_assistant_agent_loop(
+    user, chat, prompt_msgs, model_obj,
+    temperature=None, max_tokens=None, venice_override=None,
+    auto_media=False, image_detail="auto"
+):
+    """
+    Multi-step autonomous agent loop:
+    - Self-critique & planning ([THOUGHT])
+    - Iterative web search & webpage scraping ([WEB_SEARCH], [WEB_SCRAPE])
+    - On-demand file reading ([READ_FILE])
+    - Budgeted media/PDF generation with observation feedback & retry
+    - Automatic gemma-4-uncensored vision fallback
+    Yields: ("status", str) ... and finally ("result", (final_reply, generated_files, total_in, total_out, used_model))
+    """
+    MAX_STEPS = 5
+    cfg = pricing_engine.get_pricing_config(DB)
+    max_imgs = int(cfg.get("max_images_per_turn", 4) or 4)
+
+    agent_msgs = list(prompt_msgs)
+    if agent_msgs and agent_msgs[0].get("role") == "system":
+        agent_msgs[0] = {
+            "role": "system",
+            "content": agent_msgs[0]["content"] + build_agent_mode_instructions(max_imgs=max_imgs)
+        }
+
+    total_in = 0
+    total_out = 0
+    used_model = model_obj
+    generated_files_all = []
+    media_gen_calls = 0
+    pdf_gen_calls = 0
+    final_reply = ""
+    last_step_reply = ""
+
+    for step in range(1, MAX_STEPS + 1):
+        yield ("status", f"Agent Step {step}/{MAX_STEPS}: Planning & reasoning...")
+        step_max_tokens = max(int(max_tokens or 2048), 2048)
+        raw_reply, usage, step_model = _call_llm_with_vision_fallback(
+            agent_msgs, used_model,
+            temperature=temperature,
+            max_tokens=step_max_tokens,
+            venice_params_override=venice_override
+        )
+        used_model = step_model or used_model
+        total_in += int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(agent_msgs))
+        total_out += int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(raw_reply))
+
+        step_reply = sanitize_model_leak(strip_thinking_tags(raw_reply)).strip()
+        last_step_reply = step_reply
+
+        # Check explicit [FINAL_ANSWER]
+        has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
+        web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
+        web_scrapes = re.findall(r'\[WEB_SCRAPE:\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
+        read_files = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
+        has_media_tag = any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+
+        if has_final_tag or (not web_searches and not web_scrapes and not read_files and not has_media_tag) or step == MAX_STEPS:
+            candidate = _clean_agent_final_text(step_reply)
+            if auto_media and any(tag in candidate.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+                for kind, payload in process_assistant_auto_media(user, chat, candidate):
+                    if kind == "status":
+                        yield ("status", payload)
+                    elif kind == "result":
+                        candidate, new_files = payload
+                        generated_files_all.extend(new_files)
+            final_reply = _clean_agent_final_text(candidate)
+            break
+
+        # Execute requested tools and collect observations
+        obs_texts = []
+        obs_parts = []
+
+        for q in web_searches[:3]:
+            q_clean = q.strip()
+            if not q_clean:
+                continue
+            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Searching web ({q_clean[:40]})...")
+            res = search_yandex_web(q_clean, max_results=5)
+            if res:
+                formatted = "\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in res)
+                obs_texts.append(f"[WEB_SEARCH '{q_clean}']:\n{formatted}")
+            else:
+                obs_texts.append(f"[WEB_SEARCH '{q_clean}']: No results found.")
+
+        for u in web_scrapes[:2]:
+            u_clean = u.strip()
+            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Reading webpage...")
+            scraped = scrape_web_page(u_clean, max_chars=3500)
+            if scraped:
+                obs_texts.append(f"[WEB_SCRAPE '{u_clean}']:\n{scraped}")
+            else:
+                obs_texts.append(f"[WEB_SCRAPE '{u_clean}']: Could not extract page content.")
+
+        if read_files:
+            session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+            for rfid in read_files[:3]:
+                frec = session_by_id.get(rfid.strip())
+                if frec:
+                    part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
+                    if part:
+                        obs_parts.append(part)
+                        obs_texts.append(f"[READ_FILE '{rfid}']: Loaded successfully.")
+                    else:
+                        obs_texts.append(f"[READ_FILE '{rfid}']: File content unavailable.")
+                else:
+                    obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
+
+        if auto_media and has_media_tag:
+            wants_pdf = "GENERATE_PDF" in step_reply.upper()
+            wants_img = any(t in step_reply.upper() for t in ("GENERATE_IMAGE", "EDIT_IMAGE", "GENERATE_VIDEO"))
+            budget_ok = True
+            if wants_pdf and pdf_gen_calls >= 2:
+                budget_ok = False
+                obs_texts.append("[MEDIA/PDF BUDGET]: Maximum 2 PDFs per request reached. Do not generate more PDFs; summarize existing files.")
+            if wants_img and media_gen_calls >= max_imgs:
+                budget_ok = False
+                obs_texts.append(f"[MEDIA BUDGET]: Maximum {max_imgs} media generations reached. Use existing generated files.")
+
+            if budget_ok:
+                yield ("status", f"Agent Step {step}/{MAX_STEPS}: Executing & verifying media/PDF...")
+                step_cleaned_media = step_reply
+                new_files = []
+                for kind, payload in process_assistant_auto_media(user, chat, step_reply):
+                    if kind == "status":
+                        yield ("status", f"Agent Step {step}/{MAX_STEPS}: {payload}")
+                    elif kind == "result":
+                        step_cleaned_media, new_files = payload
+                if wants_pdf:
+                    pdf_gen_calls += 1
+                if wants_img:
+                    media_gen_calls += max(1, len([f for f in new_files if f.get("type") in ("image", "video")]))
+                generated_files_all.extend(new_files)
+                if new_files:
+                    summary_lines = [
+                        f"  - {f.get('type', 'file').upper()}: '{f.get('title', '')}' ({f.get('size_kb', 0)} KB) URL: {f.get('url', '')}"
+                        for f in new_files
+                    ]
+                    obs_texts.append("[MEDIA/PDF EXECUTION SUCCEEDED]:\n" + "\n".join(summary_lines))
+                if any(err_tok in step_cleaned_media for err_tok in ("failed", "error", "Failed", "Error", "limit")):
+                    obs_texts.append(f"[MEDIA/PDF FEEDBACK]: {step_cleaned_media[:400]}")
+
+        agent_msgs.append({"role": "assistant", "content": step_reply})
+        obs_header = "[OBSERVATION]\n" + ("\n\n".join(obs_texts) if obs_texts else "No tool output.")
+        if step >= MAX_STEPS - 1:
+            obs_header += "\n\n[INSTRUCTION]: This is your final step. Critique everything briefly if needed, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user (no more search/tool tags)."
+        else:
+            obs_header += "\n\n[INSTRUCTION]: Review these observations, critique your progress inside `[THOUGHT]...[/THOUGHT]`, run any additional verification/retry if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]`."
+
+        if obs_parts:
+            agent_msgs.append({"role": "user", "content": [{"type": "text", "text": obs_header}] + obs_parts})
+        else:
+            agent_msgs.append({"role": "user", "content": obs_header})
+
+    if not final_reply:
+        final_reply = _clean_agent_final_text(last_step_reply)
+
+    yield ("result", (final_reply, generated_files_all, total_in, total_out, used_model))
+
 
 
 @app.route("/api/assistant/send/stream", methods=["POST"])
@@ -3578,13 +3895,14 @@ def api_assistant_send_stream():
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
+    agent_mode = bool(data.get("agent_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and code_mode:
+    if max_tokens is None and (code_mode or agent_mode):
         max_tokens = 4096
 
     if not content and not attachments and not referenced_file_ids:
@@ -3599,7 +3917,7 @@ def api_assistant_send_stream():
 
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
-        return jsonify({"error": err}), 403
+        return jsonify({"error": sanitize_user_error(err)}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
@@ -3643,21 +3961,68 @@ def api_assistant_send_stream():
     def generate():
         full_reply = []
         usage_out = {}
+        meta_out = {"used_model": model_obj}
         total_in = 0
         total_out = 0
+        active_model = model_obj
         try:
-            for delta in call_llm_api_stream(
+            if agent_mode:
+                reply = ""
+                generated_files = []
+                for kind, payload in run_assistant_agent_loop(
+                    user, chat, prompt_msgs, model_obj,
+                    temperature=temperature, max_tokens=max_tokens,
+                    venice_override=venice_override, auto_media=auto_media,
+                    image_detail=image_detail
+                ):
+                    if kind == "status":
+                        yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "result":
+                        reply, generated_files, total_in, total_out, active_model = payload
+
+                if not (reply or "").strip() and not generated_files:
+                    chat["messages"].pop()
+                    yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                    return
+
+                if reply:
+                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
+
+                charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model or model_obj, total_in, total_out, DB)
+                _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                    "model": (active_model or model_obj)["name"], "api_model_id": (active_model or model_obj)["api_model_id"],
+                    "action": "assistant_agent", "input_tokens": total_in, "output_tokens": total_out,
+                    "raw_usd_cost": raw_usd
+                })
+                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
+
+                msg_obj = {"role": "assistant", "content": reply}
+                if generated_files:
+                    msg_obj["generated_files"] = generated_files
+                chat["messages"].append(msg_obj)
+                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                save_db()
+                yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': (active_model or model_obj)['name']}}, ensure_ascii=False)}\n\n"
+                return
+
+            for delta in _stream_llm_with_vision_fallback(
                 prompt_msgs,
-                model_obj["api_model_id"],
-                model_obj.get("endpoint_override", ""),
+                model_obj,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 venice_params_override=venice_override,
-                usage_out=usage_out
+                usage_out=usage_out,
+                meta_out=meta_out
             ):
+                if meta_out.get("needs_reset"):
+                    meta_out["needs_reset"] = False
+                    full_reply.clear()
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            reply = strip_thinking_tags("".join(full_reply)).strip()
+
+            active_model = meta_out.get("used_model") or model_obj
+            reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
             total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
@@ -3681,20 +4046,26 @@ def api_assistant_send_stream():
                         {"role": "user", "content": tool_parts}
                     ]
                     usage_out2 = {}
+                    meta_out2 = {"used_model": active_model}
                     reply2_parts = []
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                    for delta2 in call_llm_api_stream(
+                    for delta2 in _stream_llm_with_vision_fallback(
                         pass2_msgs,
-                        model_obj["api_model_id"],
-                        model_obj.get("endpoint_override", ""),
+                        active_model,
                         temperature=temperature,
                         max_tokens=max_tokens,
                         venice_params_override=venice_override,
-                        usage_out=usage_out2
+                        usage_out=usage_out2,
+                        meta_out=meta_out2
                     ):
+                        if meta_out2.get("needs_reset"):
+                            meta_out2["needs_reset"] = False
+                            reply2_parts.clear()
+                            yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                         reply2_parts.append(delta2)
                         yield f"data: {json.dumps({'delta': delta2}, ensure_ascii=False)}\n\n"
-                    reply = strip_thinking_tags("".join(reply2_parts)).strip()
+                    active_model = meta_out2.get("used_model") or active_model
+                    reply = sanitize_model_leak(strip_thinking_tags("".join(reply2_parts))).strip()
                     total_in += int(usage_out2.get("prompt_tokens") or pricing_engine.estimate_tokens(pass2_msgs))
                     total_out += int(usage_out2.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
@@ -3704,9 +4075,9 @@ def api_assistant_send_stream():
                 return
 
             # Charge text tokens atomically
-            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, total_in, total_out, DB)
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, total_in, total_out, DB)
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "model": active_model["name"], "api_model_id": active_model["api_model_id"],
                 "action": "assistant_chat", "input_tokens": total_in, "output_tokens": total_out,
                 "raw_usd_cost": raw_usd
             })
@@ -3733,11 +4104,11 @@ def api_assistant_send_stream():
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': active_model['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
             if chat.get("messages"):
                 chat["messages"].pop()
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -3775,7 +4146,7 @@ def api_assistant_send():
 
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
-        return jsonify({"error": err}), 403
+        return jsonify({"error": sanitize_user_error(err)}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
@@ -3814,29 +4185,30 @@ def api_assistant_send():
     prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
     venice_override = build_assistant_venice_params(web_search=web_search)
 
+    used_model = model_obj
     try:
-        reply, usage = call_llm_api_with_usage(
+        reply, usage, used_model = _call_llm_with_vision_fallback(
             prompt_msgs,
-            model_obj["api_model_id"],
-            model_obj.get("endpoint_override", ""),
+            model_obj,
             temperature=temperature,
             max_tokens=max_tokens,
             venice_params_override=venice_override
         )
+        reply = sanitize_model_leak(reply)
         if not (reply or "").strip():
             chat["messages"].pop()
             return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
         chat["messages"].pop()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
-    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
     chat["messages"].append({"role": "assistant", "content": reply})
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "model": used_model["name"], "api_model_id": used_model["api_model_id"],
         "action": "assistant_chat", "input_tokens": in_tok, "output_tokens": out_tok,
         "raw_usd_cost": raw_usd
     })
@@ -3886,7 +4258,7 @@ def api_assistant_img2img():
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        return jsonify({"error": "Venice API key is not configured."}), 400
+        return jsonify({"error": "AI Engine API key is not configured."}), 400
 
     endpoint = edit_model.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
@@ -3899,7 +4271,7 @@ def api_assistant_img2img():
             return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     raw_bytes = _read_media_bytes_by_url(public_url)
     media_item = {
@@ -3979,12 +4351,13 @@ def api_assistant_regenerate_stream(chat_id):
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
+    agent_mode = bool(data.get("agent_mode", False))
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and code_mode:
+    if max_tokens is None and (code_mode or agent_mode):
         max_tokens = 4096
 
     model_obj = (
@@ -3996,7 +4369,7 @@ def api_assistant_regenerate_stream(chat_id):
 
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
-        return jsonify({"error": err}), 403
+        return jsonify({"error": sanitize_user_error(err)}), 403
 
     if chat["messages"][-1].get("role") == "assistant":
         chat["messages"].pop()
@@ -4021,27 +4394,71 @@ def api_assistant_regenerate_stream(chat_id):
     def generate():
         full_reply = []
         usage_out = {}
+        meta_out = {"used_model": model_obj}
         try:
-            for delta in call_llm_api_stream(
+            if agent_mode:
+                reply = ""
+                generated_files = []
+                in_tok = 0
+                out_tok = 0
+                active_model = model_obj
+                for kind, payload in run_assistant_agent_loop(
+                    user, chat, prompt_msgs, model_obj,
+                    temperature=temperature, max_tokens=max_tokens,
+                    venice_override=venice_override, auto_media=auto_media
+                ):
+                    if kind == "status":
+                        yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "result":
+                        reply, generated_files, in_tok, out_tok, active_model = payload
+
+                if not (reply or "").strip() and not generated_files:
+                    yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                    return
+                if reply:
+                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
+
+                charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model or model_obj, in_tok, out_tok, DB)
+                _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                    "model": (active_model or model_obj)["name"], "api_model_id": (active_model or model_obj)["api_model_id"],
+                    "action": "assistant_agent_regen", "input_tokens": in_tok, "output_tokens": out_tok,
+                    "raw_usd_cost": raw_usd
+                })
+                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
+                msg_obj = {"role": "assistant", "content": reply}
+                if generated_files:
+                    msg_obj["generated_files"] = generated_files
+                chat["messages"].append(msg_obj)
+                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                save_db()
+                yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': (active_model or model_obj)['name']}}, ensure_ascii=False)}\n\n"
+                return
+
+            for delta in _stream_llm_with_vision_fallback(
                 prompt_msgs,
-                model_obj["api_model_id"],
-                model_obj.get("endpoint_override", ""),
+                model_obj,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 venice_params_override=venice_override,
-                usage_out=usage_out
+                usage_out=usage_out,
+                meta_out=meta_out
             ):
+                if meta_out.get("needs_reset"):
+                    meta_out["needs_reset"] = False
+                    full_reply.clear()
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            reply = strip_thinking_tags("".join(full_reply)).strip()
+            active_model = meta_out.get("used_model") or model_obj
+            reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
             if not reply:
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
-            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, in_tok, out_tok, DB)
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "model": active_model["name"], "api_model_id": active_model["api_model_id"],
                 "action": "assistant_regen", "input_tokens": in_tok, "output_tokens": out_tok,
                 "raw_usd_cost": raw_usd
             })
@@ -4073,9 +4490,9 @@ def api_assistant_regenerate_stream(chat_id):
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': active_model['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -4307,7 +4724,7 @@ def api_dm_img2img():
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        return jsonify({"error": "Venice API key is not configured."}), 400
+        return jsonify({"error": "AI Engine API key is not configured."}), 400
 
     endpoint = edit_model.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
@@ -4320,7 +4737,7 @@ def api_dm_img2img():
             return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
         m_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
 
     DB.setdefault("media", {})[m_id] = {
         "id": m_id, "user": user["username"], "type": "image", "mode": "dm_img2img",
@@ -4691,7 +5108,7 @@ def api_generate_media():
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        return jsonify({"error": "Venice API key is not configured."}), 400
+        return jsonify({"error": "AI Engine API key is not configured."}), 400
 
     endpoint = model_obj.get("endpoint_override") or (
         DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")

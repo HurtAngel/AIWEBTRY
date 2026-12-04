@@ -1491,6 +1491,7 @@ function getAstParamsPayload() {
         code_mode: document.getElementById("astCodeMode")?.checked ?? false,
         web_search: document.getElementById("astWebSearch")?.checked ?? false,
         auto_media: document.getElementById("astAutoMedia")?.checked ?? false,
+        agent_mode: document.getElementById("astAgentMode")?.checked ?? false,
         image_detail: document.getElementById("astImageDetail")?.value || "auto",
         temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
         max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),

@@ -666,6 +666,9 @@ function applyUserPreferences() {
     if (typeof prefs.ast_auto_media === "boolean" && document.getElementById("astAutoMedia")) {
         document.getElementById("astAutoMedia").checked = prefs.ast_auto_media;
     }
+    if (typeof prefs.ast_agent_mode === "boolean" && document.getElementById("astAgentMode")) {
+        document.getElementById("astAgentMode").checked = prefs.ast_agent_mode;
+    }
     syncModelPickerButtons();
 }
 
@@ -678,7 +681,8 @@ function saveUserPreferences() {
         ast_image_detail: document.getElementById("astImageDetail")?.value || "auto",
         ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
         ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),
-        ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked)
+        ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked),
+        ast_agent_mode: Boolean(document.getElementById("astAgentMode")?.checked)
     };
     try { localStorage.setItem("nexus_user_prefs", JSON.stringify(prefs)); } catch (e) {}
     if (STATE.user) STATE.user.preferences = prefs;
