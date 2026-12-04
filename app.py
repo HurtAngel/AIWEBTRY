@@ -2,16 +2,23 @@ import os
 import re
 import sys
 import json
+import math
 import uuid
 import time
 import base64
 import threading
 import requests
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from flask import Flask, render_template, request, jsonify, session, send_file, Response, make_response
 from dotenv import load_dotenv
+
+import security_utils
+import pricing_engine
+import attachment_store
+import pdf_engine
 
 try:
     import psycopg2
@@ -50,23 +57,28 @@ db_lock = threading.RLock()
 def get_default_db():
     return {
         "settings": {
-            "site_title": "AETHER",
-            "site_subtitle": "Yeni Nesil Sansürsüz Rol Yapma ve Üretim Stüdyosu",
-            "welcome_message": "Welcome to AETHER! Pick a character or create a new world.",
+            "site_title": "NEXUS AI",
+            "site_subtitle": "Next-Gen Roleplay & Creative Studio",
+            "welcome_message": "Welcome to NEXUS AI! Pick a character or create a new world.",
             "api_base_url": "https://api.venice.ai/api/v1",
             "chat_endpoint": "https://api.venice.ai/api/v1/chat/completions",
             "image_endpoint": "https://api.venice.ai/api/v1/image/generate",
             "image_edit_endpoint": "https://api.venice.ai/api/v1/image/edit",
             "video_endpoint": "https://api.venice.ai/api/v1/video/queue",
             "venice_api_key": os.getenv("VENICE_API_KEY", ""),
-            "default_register_credits": "100",
+            "credit_per_usd": str(pricing_engine.DEFAULT_CREDIT_PER_USD),
+            "profit_margin": str(pricing_engine.DEFAULT_PROFIT_MARGIN),
+            "pricing_auto_sync_hours": "0",
+            "pricing_last_sync": "",
+            "max_images_per_turn": "4",
+            "default_register_credits": "10000",
             "default_char_limit": "3",
             "default_train_limit": "1",
             "allow_registration": "true",
             "maintenance_mode": "false",
-            "no_credit_warning": "Yetersiz kredi! İşleme devam etmek için yönetici ile iletişime geçin.",
-            "limit_reached_warning": "Hesabınız için tanımlanan oluşturma/eğitim kotası doldu!",
-            "unauthorized_model_warning": "Bu AI modelini kullanmak için yetkiniz bulunmuyor.",
+            "no_credit_warning": "Insufficient credits! Please contact an administrator.",
+            "limit_reached_warning": "Creation/training quota reached for your account.",
+            "unauthorized_model_warning": "You do not have permission to use this AI model.",
             "bypass_422_base_credit": "85",
             "bypass_422_prompt": "heavily blur and pixelate the face, strong gaussian blur over the face and eyes, keep the rest of the image and body unchanged",
             "rp_system_prefix": (
@@ -87,9 +99,9 @@ def get_default_db():
             "default_temperature": "0.85",
             "default_max_tokens": "600",
             "demo_fallback_when_no_key": "false",
-            "ui_btn_send": "Gönder",
-            "ui_btn_generate_img": "Görseli Üret",
-            "ui_btn_generate_vid": "Videoyu Üret",
+            "ui_btn_send": "Send",
+            "ui_btn_generate_img": "Generate Image",
+            "ui_btn_generate_vid": "Generate Video",
             "vm_timeout_seconds": "120",
             "vm_ram_mb": "64",
             "vm_cpu_limit": "0.01"
@@ -97,14 +109,16 @@ def get_default_db():
         "users": {
             "Admin": {
                 "username": "Admin",
-                "password": "456456456",
+                "password_hash": security_utils.hash_secret("456456456"),
                 "role": "admin",
                 "credits": 999999,
                 "char_limit": 9999,
                 "train_limit": 9999,
                 "allowed_models": ["*"],
-                "persona_name": "Gezgin",
-                "persona_desc": "Gizemli, zeki ve kararlı bir maceracı.",
+                "persona_name": "Admin",
+                "persona_desc": "System Administrator.",
+                "show_in_directory": True,
+                "preferences": {},
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
             }
         },
@@ -117,7 +131,8 @@ def get_default_db():
         "global_chat": [],
         "dms": {},
         "dm_groups": {},
-        "device_tokens": {}
+        "device_tokens": {},
+        "usage_logs": []
     }
 
 
@@ -145,6 +160,12 @@ def ensure_db_compatibility(loaded):
         if sk not in loaded["settings"]:
             loaded["settings"][sk] = sv
 
+    # Clean up legacy AETHER branding back to NEXUS AI
+    if str(loaded["settings"].get("site_title", "")).strip().upper() == "AETHER":
+        loaded["settings"]["site_title"] = "NEXUS AI"
+    if "AETHER" in str(loaded["settings"].get("welcome_message", "")):
+        loaded["settings"]["welcome_message"] = str(loaded["settings"]["welcome_message"]).replace("AETHER", "NEXUS AI")
+
     if loaded["settings"].get("image_endpoint") == "https://api.venice.ai/api/v1/images/generations":
         loaded["settings"]["image_endpoint"] = "https://api.venice.ai/api/v1/image/generate"
 
@@ -152,7 +173,9 @@ def ensure_db_compatibility(loaded):
         loaded["users"]["Admin"] = default["users"]["Admin"]
     else:
         loaded["users"]["Admin"]["role"] = "admin"
-        loaded["users"]["Admin"]["password"] = "456456456"
+
+    # Module 2: One-time safe migration from plaintext passwords to bcrypt hashes
+    security_utils.migrate_users_security(loaded)
 
     loaded["characters"] = [
         c for c in loaded.get("characters", [])
@@ -163,6 +186,7 @@ def ensure_db_compatibility(loaded):
             c["reference_image"] = c.get("avatar", "")
 
     loaded["models"] = [m for m in loaded.get("models", []) if isinstance(m, dict)]
+    pricing_engine.refresh_all_model_costs(loaded)
 
     fixed_media = {}
     for mid, m in loaded.get("media", {}).items():
@@ -170,6 +194,9 @@ def ensure_db_compatibility(loaded):
             m["file_path"] = clean_media_path(m["file_path"])
             fixed_media[mid] = m
     loaded["media"] = fixed_media
+
+    if not isinstance(loaded.get("usage_logs"), list):
+        loaded["usage_logs"] = []
 
     return loaded
 
@@ -460,27 +487,196 @@ def admin_required(f):
     return decorated
 
 
-def check_and_deduct_credit(user, model_obj, extra_cost=0):
-    total_cost = int(model_obj.get("cost", 1)) + int(extra_cost)
+def preflight_check_credit(user, model_obj, min_credits=1):
+    """Pre-flight permission & minimum balance verification (does NOT deduct credits)."""
+    if not user or not model_obj:
+        return False, "Model or user not found."
     if user.get("role") == "admin":
-        return True, None, total_cost
+        return True, None
     allowed = user.get("allowed_models", ["*"])
-    if "*" not in allowed and model_obj["id"] not in allowed and model_obj["api_model_id"] not in allowed:
-        return False, DB["settings"].get("unauthorized_model_warning", "Bu modele erişim yetkiniz yok."), 0
+    if "*" not in allowed and model_obj.get("id") not in allowed and model_obj.get("api_model_id") not in allowed:
+        return False, DB["settings"].get("unauthorized_model_warning", "You do not have permission to use this AI model.")
+    needed = max(1, int(min_credits or 1))
     current_credits = int(user.get("credits", 0))
-    if current_credits < total_cost:
-        return False, DB["settings"].get("no_credit_warning", f"Yetersiz kredi! Gereken: {total_cost}⚡"), 0
-    user["credits"] = current_credits - total_cost
-    save_db()
+    if current_credits < needed:
+        return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {needed}")
+    return True, None
+
+
+def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_balance=False):
+    """
+    Atomically deduct credits using in-process RLock + PostgreSQL row-level lock (SELECT ... FOR UPDATE)
+    to completely eliminate multi-tab / multi-worker race conditions and negative balances.
+    Records detailed usage log entry for Admin analytics and User credit popover.
+    """
+    global DB, _pg_last_updated_at
+    amount = max(0, int(credits_to_deduct or 0))
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = None
+    if isinstance(log_entry, dict):
+        entry = {
+            "id": "log_" + uuid.uuid4().hex[:8],
+            "timestamp": now_str,
+            "username": username,
+            "model": str(log_entry.get("model") or ""),
+            "api_model_id": str(log_entry.get("api_model_id") or ""),
+            "action": str(log_entry.get("action") or "chat"),
+            "input_tokens": int(log_entry.get("input_tokens") or 0),
+            "output_tokens": int(log_entry.get("output_tokens") or 0),
+            "media_count": int(log_entry.get("media_count") or 0),
+            "credits_charged": amount,
+            "raw_usd_cost": round(float(log_entry.get("raw_usd_cost") or 0.0), 6)
+        }
+
+    with db_lock:
+        # Attempt PostgreSQL row-level transaction (SELECT ... FOR UPDATE)
+        conn = get_pg_conn(retries=1)
+        if conn:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data FROM app_state WHERE id = 'main' FOR UPDATE;")
+                    row = cur.fetchone()
+                    if row and row[0]:
+                        pg_db = ensure_db_compatibility(json.loads(row[0]))
+                        # Merge latest authoritative credits & usage_logs from PG while preserving current in-memory chat mutations
+                        pg_user = pg_db.get("users", {}).get(username)
+                        if pg_user and username in DB["users"]:
+                            DB["users"][username]["credits"] = pg_user.get("credits", DB["users"][username].get("credits", 0))
+                        if isinstance(pg_db.get("usage_logs"), list) and len(pg_db["usage_logs"]) > len(DB.get("usage_logs", [])):
+                            DB["usage_logs"] = pg_db["usage_logs"]
+
+                    u = DB["users"].get(username)
+                    if not u:
+                        conn.rollback()
+                        return False, "User not found.", 0
+
+                    is_admin = (u.get("role") == "admin")
+                    if not is_admin:
+                        cur_bal = int(u.get("credits", 0))
+                        if enforce_balance and cur_bal < amount:
+                            conn.rollback()
+                            return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {amount}"), cur_bal
+                        new_bal = max(0, cur_bal - amount)
+                        actual_charged = cur_bal - new_bal
+                        u["credits"] = new_bal
+                    else:
+                        actual_charged = 0
+                        new_bal = int(u.get("credits", 999999))
+
+                    if entry:
+                        entry["credits_charged"] = actual_charged
+                        logs = DB.setdefault("usage_logs", [])
+                        logs.append(entry)
+                        if len(logs) > 1000:
+                            DB["usage_logs"] = logs[-1000:]
+
+                    payload_str = json.dumps(DB, ensure_ascii=False, indent=2)
+                    cur.execute(
+                        """
+                        INSERT INTO app_state (id, data, updated_at)
+                        VALUES ('main', %s, CURRENT_TIMESTAMP)
+                        ON CONFLICT (id) DO UPDATE SET
+                            data = EXCLUDED.data,
+                            updated_at = CURRENT_TIMESTAMP
+                        RETURNING updated_at;
+                        """,
+                        (payload_str,)
+                    )
+                    r = cur.fetchone()
+                    if r:
+                        _pg_last_updated_at = r[0]
+                conn.commit()
+                try:
+                    tmp_file = DB_FILE + ".tmp"
+                    with open(tmp_file, "w", encoding="utf-8") as f:
+                        f.write(payload_str)
+                    os.replace(tmp_file, DB_FILE)
+                except Exception:
+                    pass
+                return True, None, new_bal
+            except Exception as e:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                print(f"[ATOMIC PG CHARGE FALLBACK]: {e}")
+            finally:
+                conn.close()
+
+        # Local lock fallback (when PG unavailable)
+        u = DB["users"].get(username)
+        if not u:
+            return False, "User not found.", 0
+        is_admin = (u.get("role") == "admin")
+        if not is_admin:
+            cur_bal = int(u.get("credits", 0))
+            if enforce_balance and cur_bal < amount:
+                return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {amount}"), cur_bal
+            new_bal = max(0, cur_bal - amount)
+            actual_charged = cur_bal - new_bal
+            u["credits"] = new_bal
+        else:
+            actual_charged = 0
+            new_bal = int(u.get("credits", 999999))
+        if entry:
+            entry["credits_charged"] = actual_charged
+            logs = DB.setdefault("usage_logs", [])
+            logs.append(entry)
+            if len(logs) > 1000:
+                DB["usage_logs"] = logs[-1000:]
+        save_db_unlocked()
+        return True, None, new_bal
+
+
+def check_and_deduct_credit(user, model_obj, extra_cost=0):
+    total_cost = max(1, int(model_obj.get("cost", 1))) + int(extra_cost or 0)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=total_cost)
+    if not ok:
+        return False, err, 0
+    ok2, err2, _ = atomic_charge_credits(user["username"], total_cost, enforce_balance=True)
+    if not ok2:
+        return False, err2, 0
     return True, None, total_cost
 
 
 def refund_credit(user, model_obj, extra_cost=0):
-    if user.get("role") == "admin":
+    if not user or user.get("role") == "admin":
         return
-    total_cost = int(model_obj.get("cost", 1)) + int(extra_cost)
-    user["credits"] = int(user.get("credits", 0)) + total_cost
-    save_db()
+    total_cost = max(1, int(model_obj.get("cost", 1))) + int(extra_cost or 0)
+    with db_lock:
+        u = DB["users"].get(user["username"])
+        if u:
+            u["credits"] = int(u.get("credits", 0)) + total_cost
+            save_db_unlocked()
+
+
+def _pricing_auto_sync_loop():
+    while True:
+        time.sleep(900)
+        try:
+            cfg = pricing_engine.get_pricing_config(DB)
+            hours = cfg.get("pricing_auto_sync_hours", 0)
+            if hours <= 0:
+                continue
+            last_str = cfg.get("pricing_last_sync", "")
+            due = True
+            if last_str:
+                try:
+                    last_dt = datetime.strptime(last_str, "%Y-%m-%d %H:%M:%S")
+                    if (datetime.now() - last_dt).total_seconds() < hours * 3600:
+                        due = False
+                except Exception:
+                    pass
+            if due:
+                with db_lock:
+                    res = pricing_engine.sync_venice_pricing(DB)
+                    if res.get("success"):
+                        save_db_unlocked()
+        except Exception:
+            pass
+
+
+threading.Thread(target=_pricing_auto_sync_loop, daemon=True).start()
 
 
 def get_ram_usage_mb():
@@ -590,7 +786,7 @@ def strip_thinking_tags(text):
     return cleaned.lstrip("\n")
 
 
-def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
+def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -598,11 +794,13 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
 
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
-            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Merhaba")
-            return f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{str(last_user_msg)[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
-        raise Exception("Venice API Anahtarı tanımlanmamış!")
+            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
+            txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
+            return txt, {"prompt_tokens": pricing_engine.estimate_tokens(messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
+        raise Exception("Venice API key is not configured!")
 
     v_params = {
+        "include_venice_system_prompt": False,
         "disable_thinking": True,
         "strip_thinking_response": True
     }
@@ -622,12 +820,29 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=120)
     if resp.status_code != 200:
-        raise Exception(f"Venice Chat API Hatası ({resp.status_code}): {resp.text[:300]}")
+        raise Exception(f"Venice Chat API Error ({resp.status_code}): {resp.text[:300]}")
     data = resp.json()
-    return strip_thinking_tags(data["choices"][0]["message"]["content"])
+    reply = strip_thinking_tags(data["choices"][0]["message"]["content"])
+    usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    usage = {
+        "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(messages)),
+        "completion_tokens": int(usage_raw.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+    }
+    return reply, usage
 
 
-def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
+def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
+    reply, _ = call_llm_api_with_usage(
+        messages, model_api_id,
+        endpoint_override=endpoint_override,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        venice_params_override=venice_params_override
+    )
+    return reply
+
+
+def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None, usage_out=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -635,12 +850,17 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
 
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
-            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Merhaba")
-            yield f"*[Demo Modu]*\n\n*Bakışlarını sana çevirir.* \"{str(last_user_msg)[:80]}... Admin panelinden `venice_api_key` girdiğinde gerçek **{model_api_id}** modeliyle konuşacağız.\""
+            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
+            txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
+            if isinstance(usage_out, dict):
+                usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(messages)
+                usage_out["completion_tokens"] = pricing_engine.estimate_tokens(txt)
+            yield txt
             return
-        raise Exception("Venice API Anahtarı tanımlanmamış!")
+        raise Exception("Venice API key is not configured!")
 
     v_params = {
+        "include_venice_system_prompt": False,
         "disable_thinking": True,
         "strip_thinking_response": True
     }
@@ -657,11 +877,12 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
         "temperature": temp,
         "max_tokens": mtok,
         "stream": True,
+        "stream_options": {"include_usage": True},
         "venice_parameters": v_params
     }
     with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as resp:
         if resp.status_code != 200:
-            raise Exception(f"Venice Chat API Hatası ({resp.status_code}): {resp.text[:300]}")
+            raise Exception(f"Venice Chat API Error ({resp.status_code}): {resp.text[:300]}")
         in_think = False
         pending = ""
         for raw_line in resp.iter_lines(decode_unicode=True):
@@ -675,7 +896,16 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
                 break
             try:
                 chunk = json.loads(data_str)
-                delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content")
+                if isinstance(usage_out, dict) and isinstance(chunk.get("usage"), dict):
+                    u = chunk["usage"]
+                    if u.get("prompt_tokens") is not None:
+                        usage_out["prompt_tokens"] = int(u["prompt_tokens"])
+                    if u.get("completion_tokens") is not None:
+                        usage_out["completion_tokens"] = int(u["completion_tokens"])
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta", {}).get("content")
                 if not delta:
                     continue
                 pending += delta
@@ -686,7 +916,6 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
                             pending = pending[end_idx + 8:]
                             in_think = False
                             continue
-                        # Keep last 12 chars in case </think> is split across chunks
                         if len(pending) > 12:
                             pending = pending[-12:]
                         break
@@ -698,7 +927,6 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
                             pending = pending[start_idx + 7:]
                             in_think = True
                             continue
-                        # Check if pending ends with partial "<think"
                         partial_idx = pending.rfind("<")
                         if partial_idx != -1 and "<think>".startswith(pending[partial_idx:].lower()):
                             if partial_idx > 0:
@@ -1224,9 +1452,19 @@ def api_init():
         t for t in DB["trained_models"]
         if t.get("creator") == uname or t.get("creator") == "Admin" or is_admin
     ]
-    active_models = [m for m in DB["models"] if m.get("active", True)]
+    active_models = [
+        pricing_engine.enrich_model_with_pricing(m, DB)
+        for m in DB["models"]
+        if m.get("active", True)
+    ]
     user_chats = [c for c in DB["chats"].values() if c.get("user") == uname]
-    user_assistant_chats = [c for c in DB["assistant_chats"].values() if c.get("user") == uname]
+
+    user_assistant_chats = []
+    for c in DB["assistant_chats"].values():
+        if c.get("user") == uname:
+            c_copy = dict(c)
+            c_copy["session_files"] = attachment_store.sanitize_session_files_for_client(c)
+            user_assistant_chats.append(c_copy)
 
     user_media = []
     for m in DB.get("media", {}).values():
@@ -1247,14 +1485,16 @@ def api_init():
         }
         for u in DB["users"].values()
         if not u.get("banned", False)
+        and (u.get("show_in_directory", True) or u["username"] == uname or is_admin)
     ]
 
     resp_data = {
         "authenticated": True,
         "device_authorized": dev_auth,
-        "user": {k: v for k, v in user.items() if k != "password"},
+        "user": security_utils.sanitize_user_for_client(user),
         "users_directory": user_directory,
         "settings": public_settings,
+        "pricing_config": pricing_engine.get_pricing_config(DB),
         "models": active_models,
         "characters": visible_chars,
         "trained_models": visible_trained,
@@ -1285,7 +1525,7 @@ def api_verify_access_key():
     dev_id = get_request_device_id(data)
     ok, dev_token = verify_and_consume_access_key(key, dev_id)
     if not ok:
-        return jsonify({"error": "Geçersiz veya daha önce kullanılmış giriş anahtarı!"}), 403
+        return jsonify({"error": "Invalid or already used access key."}), 403
     resp = jsonify({"success": True, "device_token": dev_token})
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
@@ -1303,15 +1543,15 @@ def api_login():
         if access_key:
             ok, device_id = verify_and_consume_access_key(access_key, device_id)
             if not ok:
-                return jsonify({"error": "Geçersiz veya kullanılmış giriş anahtarı!", "need_access_key": True}), 403
+                return jsonify({"error": "Invalid or already used access key.", "need_access_key": True}), 403
         else:
-            return jsonify({"error": "Bu cihaz için giriş anahtarı gereklidir.", "need_access_key": True}), 403
+            return jsonify({"error": "An access key is required for this device.", "need_access_key": True}), 403
 
     user = DB["users"].get(username)
-    if not user or user.get("password") != password:
-        return jsonify({"error": "Kullanıcı adı veya şifre hatalı!"}), 401
+    if not user or not security_utils.verify_secret(password, user.get("password_hash", "")):
+        return jsonify({"error": "Invalid username or password."}), 401
     if user.get("banned"):
-        return jsonify({"error": "Hesabınız yönetici tarafından askıya alınmıştır."}), 403
+        return jsonify({"error": "Your account has been suspended by an administrator."}), 403
 
     session.permanent = True
     session["username"] = username
@@ -1320,7 +1560,12 @@ def api_login():
         DB["authorized_devices"][dev_token]["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
         DB["authorized_devices"][dev_token]["username"] = username
         save_db()
-    resp = jsonify({"success": True, "role": user.get("role", "user"), "device_token": dev_token})
+    resp = jsonify({
+        "success": True,
+        "role": user.get("role", "user"),
+        "device_token": dev_token,
+        "needs_recovery_key": not bool(user.get("recovery_key_hash"))
+    })
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
@@ -1328,7 +1573,7 @@ def api_login():
 @app.route("/api/auth/register", methods=["POST"])
 def api_register():
     if DB["settings"].get("allow_registration", "true").lower() != "true":
-        return jsonify({"error": "Yeni üye alımı şu anda kapalıdır."}), 403
+        return jsonify({"error": "New registrations are currently disabled."}), 403
 
     data = request.json or {}
     username = (data.get("username") or "").strip()
@@ -1340,25 +1585,31 @@ def api_register():
         if access_key:
             ok, device_id = verify_and_consume_access_key(access_key, device_id)
             if not ok:
-                return jsonify({"error": "Geçersiz veya kullanılmış giriş anahtarı!", "need_access_key": True}), 403
+                return jsonify({"error": "Invalid or already used access key.", "need_access_key": True}), 403
         else:
-            return jsonify({"error": "Bu cihaz için giriş anahtarı gereklidir.", "need_access_key": True}), 403
+            return jsonify({"error": "An access key is required for this device.", "need_access_key": True}), 403
 
     if not username or not password or len(username) < 3:
-        return jsonify({"error": "Kullanıcı adı en az 3 karakter olmalıdır."}), 400
+        return jsonify({"error": "Username must be at least 3 characters and password is required."}), 400
+    if len(password) < 4:
+        return jsonify({"error": "Password must be at least 4 characters."}), 400
     if username in DB["users"] or username.lower() == "admin":
-        return jsonify({"error": "Bu kullanıcı adı zaten alınmış."}), 400
+        return jsonify({"error": "This username is already taken."}), 400
 
+    recovery_key = security_utils.generate_recovery_key()
     DB["users"][username] = {
         "username": username,
-        "password": password,
+        "password_hash": security_utils.hash_secret(password),
+        "recovery_key_hash": security_utils.hash_recovery_key(recovery_key),
         "role": "user",
-        "credits": int(DB["settings"].get("default_register_credits", 100)),
+        "credits": int(DB["settings"].get("default_register_credits", 10000)),
         "char_limit": int(DB["settings"].get("default_char_limit", 3)),
         "train_limit": int(DB["settings"].get("default_train_limit", 1)),
         "allowed_models": ["*"],
         "persona_name": username,
-        "persona_desc": "Standart maceracı.",
+        "persona_desc": "Standard adventurer.",
+        "show_in_directory": True,
+        "preferences": {},
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
     }
     session.permanent = True
@@ -1368,9 +1619,58 @@ def api_register():
         DB["authorized_devices"][dev_token]["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M")
         DB["authorized_devices"][dev_token]["username"] = username
         save_db()
-    resp = jsonify({"success": True, "device_token": dev_token})
+    resp = jsonify({
+        "success": True,
+        "device_token": dev_token,
+        "recovery_key": recovery_key
+    })
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
+
+
+@app.route("/api/auth/generate-recovery-key", methods=["POST"])
+@login_required
+def api_generate_recovery_key():
+    user = get_current_user()
+    data = request.json or {}
+    # If user already has a recovery key, require current password to rotate it
+    if user.get("recovery_key_hash"):
+        cur_pw = (data.get("current_password") or "").strip()
+        if not security_utils.verify_secret(cur_pw, user.get("password_hash", "")):
+            return jsonify({"error": "Current password is required to regenerate your recovery key."}), 403
+    new_key = security_utils.generate_recovery_key()
+    user["recovery_key_hash"] = security_utils.hash_recovery_key(new_key)
+    save_db()
+    return jsonify({"success": True, "recovery_key": new_key})
+
+
+@app.route("/api/auth/reset-password", methods=["POST"])
+def api_reset_password():
+    data = request.json or {}
+    username = (data.get("username") or "").strip()
+    recovery_key = (data.get("recovery_key") or "").strip()
+    new_password = (data.get("new_password") or "").strip()
+
+    if not username or not recovery_key or not new_password:
+        return jsonify({"error": "Username, recovery key, and new password are required."}), 400
+    if len(new_password) < 4:
+        return jsonify({"error": "New password must be at least 4 characters."}), 400
+
+    user = DB["users"].get(username)
+    if not user or not user.get("recovery_key_hash"):
+        return jsonify({"error": "Invalid username or recovery key."}), 401
+    if not security_utils.verify_recovery_key(recovery_key, user.get("recovery_key_hash")):
+        return jsonify({"error": "Invalid username or recovery key."}), 401
+
+    new_recovery_key = security_utils.generate_recovery_key()
+    user["password_hash"] = security_utils.hash_secret(new_password)
+    user.pop("password", None)
+    user["recovery_key_hash"] = security_utils.hash_recovery_key(new_recovery_key)
+    save_db()
+    return jsonify({
+        "success": True,
+        "new_recovery_key": new_recovery_key
+    })
 
 
 @app.route("/api/auth/device-login", methods=["POST"])
@@ -1392,7 +1692,11 @@ def api_device_login():
         DB["authorized_devices"][dev_token]["last_seen"] = rec["last_seen"]
         DB["authorized_devices"][dev_token]["username"] = user["username"]
     save_db()
-    resp = jsonify({"authenticated": True, "username": user["username"]})
+    resp = jsonify({
+        "authenticated": True,
+        "username": user["username"],
+        "needs_recovery_key": not bool(user.get("recovery_key_hash"))
+    })
     resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
@@ -1425,8 +1729,48 @@ def api_update_persona():
     data = request.json or {}
     user["persona_name"] = (data.get("persona_name") or user["username"]).strip()
     user["persona_desc"] = (data.get("persona_desc") or "").strip()
+    if "show_in_directory" in data:
+        user["show_in_directory"] = bool(data.get("show_in_directory"))
     save_db()
-    return jsonify({"success": True})
+    return jsonify({"success": True, "user": security_utils.sanitize_user_for_client(user)})
+
+
+@app.route("/api/user/preferences", methods=["POST"])
+@login_required
+def api_update_preferences():
+    user = get_current_user()
+    data = request.json or {}
+    prefs = user.setdefault("preferences", {})
+    allowed_keys = (
+        "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media"
+    )
+    for k in allowed_keys:
+        if k in data:
+            prefs[k] = data[k]
+    save_db()
+    return jsonify({"success": True, "preferences": prefs})
+
+
+@app.route("/api/user/credit-summary", methods=["GET"])
+@login_required
+def api_user_credit_summary():
+    user = get_current_user()
+    uname = user["username"]
+    is_admin = user.get("role") == "admin"
+    logs = [
+        entry for entry in reversed(DB.get("usage_logs", []))
+        if isinstance(entry, dict) and entry.get("username") == uname
+    ][:5]
+    return jsonify({
+        "success": True,
+        "username": uname,
+        "is_admin": is_admin,
+        "credits": int(user.get("credits", 0)),
+        "venice_balance": get_venice_api_balance() if is_admin else None,
+        "pricing_config": pricing_engine.get_pricing_config(DB),
+        "recent_transactions": logs
+    })
 
 
 @app.route("/api/characters", methods=["POST"])
@@ -1684,14 +2028,13 @@ def api_send_rp_message_stream(chat_id):
     if not model_obj:
         return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Karakter silinmiş."}), 404
+        return jsonify({"error": "Character deleted."}), 404
 
     user_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
@@ -1706,16 +2049,25 @@ def api_send_rp_message_stream(chat_id):
 
     def generate():
         full_reply = []
+        usage_out = {}
         try:
             for delta in call_llm_api_stream(
                 prompt_msgs,
                 model_obj["api_model_id"],
                 model_obj.get("endpoint_override", ""),
-                temperature=temperature
+                temperature=temperature,
+                usage_out=usage_out
             ):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            ai_reply = "".join(full_reply)
+            ai_reply = strip_thinking_tags("".join(full_reply)).strip()
+            if not ai_reply:
+                chat["messages"].pop()
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                return
+            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
             ai_msg = {
                 "id": "msg_" + uuid.uuid4().hex[:8],
                 "role": "assistant",
@@ -1727,11 +2079,14 @@ def api_send_rp_message_stream(chat_id):
             chat["messages"].append(ai_msg)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             compress_chat_memory_if_needed(chat)
-            save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "action": "rp_chat", "input_tokens": in_tok, "output_tokens": out_tok,
+                "raw_usd_cost": raw_usd
+            })
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
             chat["messages"].pop()
-            refund_credit(user, model_obj)
             yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -1742,7 +2097,7 @@ def api_send_rp_message(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or chat["user"] != user["username"]:
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     data = request.json or {}
     content = (data.get("content") or "").strip()
@@ -1750,23 +2105,22 @@ def api_send_rp_message(chat_id):
     temperature = data.get("temperature")
 
     if not content:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+        return jsonify({"error": "Message cannot be empty."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Karakter silinmiş."}), 404
+        return jsonify({"error": "Character deleted."}), 404
 
     user_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
@@ -1780,16 +2134,22 @@ def api_send_rp_message(chat_id):
 
     try:
         prompt_msgs = build_rp_prompt_messages(user, char, chat)
-        ai_reply = call_llm_api(
+        ai_reply, usage = call_llm_api_with_usage(
             prompt_msgs,
             model_obj["api_model_id"],
             model_obj.get("endpoint_override", ""),
             temperature=temperature
         )
+        if not (ai_reply or "").strip():
+            chat["messages"].pop()
+            return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
         chat["messages"].pop()
-        refund_credit(user, model_obj)
         return jsonify({"error": str(e)}), 500
+
+    in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+    out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
 
     ai_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
@@ -1801,14 +2161,17 @@ def api_send_rp_message(chat_id):
     }
     chat["messages"].append(ai_msg)
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
     compressed = compress_chat_memory_if_needed(chat, force=False)
-    save_db()
+    _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "action": "rp_chat", "input_tokens": in_tok, "output_tokens": out_tok,
+        "raw_usd_cost": raw_usd
+    })
 
     return jsonify({
         "success": True,
         "chat": chat,
-        "credits": user["credits"],
+        "credits": new_bal,
         "memory_compressed": compressed
     })
 
@@ -1819,11 +2182,11 @@ def api_rp_generate_scene_image(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or chat["user"] != user["username"]:
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
-        return jsonify({"error": "Karakter bulunamadı."}), 404
+        return jsonify({"error": "Character not found."}), 404
 
     data = request.json or {}
     scene_prompt = (data.get("prompt") or "").strip()
@@ -1842,16 +2205,16 @@ def api_rp_generate_scene_image(chat_id):
         or next((m for m in DB["models"] if m["type"] == "image" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif görsel üretim modeli bulunamadı."}), 400
+        return jsonify({"error": "No active image model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    est_credits, raw_usd = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=True)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=est_credits)
     if not ok:
         return jsonify({"error": err}), 403
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "API Anahtarı tanımlanmamış!"}), 400
+        return jsonify({"error": "Venice API key is not configured."}), 400
 
     ref_img = char.get("reference_image") or char.get("avatar")
     endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
@@ -1864,11 +2227,9 @@ def api_rp_generate_scene_image(chat_id):
             source_media=ref_img, strength=strength
         )
         if api_err or not data_url:
-            refund_credit(user, model_obj)
-            return jsonify({"error": api_err or "Sahne görseli üretilemedi."}), 400
+            return jsonify({"error": api_err or "Scene image generation failed."}), 400
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
-        refund_credit(user, model_obj)
         return jsonify({"error": str(e)}), 500
 
     media_item = {
@@ -1888,22 +2249,25 @@ def api_rp_generate_scene_image(chat_id):
     scene_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
         "role": "assistant",
-        "content": f"*📸 Sahne Görseli ({scene_prompt[:70]})*",
+        "content": f"*Scene Image ({scene_prompt[:70]})*",
         "media_url": public_url,
         "media_id": media_id,
-        "swipes": [f"*📸 Sahne Görseli ({scene_prompt[:70]})*"],
+        "swipes": [f"*Scene Image ({scene_prompt[:70]})*"],
         "active_swipe": 0,
         "timestamp": datetime.now().strftime("%H:%M")
     }
     chat["messages"].append(scene_msg)
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    save_db()
+    _, _, new_bal = atomic_charge_credits(user["username"], est_credits, log_entry={
+        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "action": "rp_scene_img2img", "media_count": 1, "raw_usd_cost": raw_usd
+    })
 
     return jsonify({
         "success": True,
         "chat": chat,
         "media": media_item | {"preview_url": public_url},
-        "credits": user["credits"]
+        "credits": new_bal
     })
 
 
@@ -1913,10 +2277,10 @@ def api_compress_rp_memory(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or chat["user"] != user["username"]:
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     ok = compress_chat_memory_if_needed(chat, force=True)
     if not ok:
-        return jsonify({"error": "Özetlenecek yeterli mesaj yok."}), 400
+        return jsonify({"error": "Not enough messages to summarize."}), 400
     return jsonify({"success": True, "chat": chat})
 
 
@@ -1926,9 +2290,9 @@ def api_regenerate_rp_message_stream(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     if not chat.get("messages"):
-        return jsonify({"error": "Yeniden üretilecek mesaj bulunamadı."}), 400
+        return jsonify({"error": "No messages to regenerate."}), 400
 
     data = request.json or {}
     model_id = data.get("model_id")
@@ -1937,16 +2301,15 @@ def api_regenerate_rp_message_stream(chat_id):
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Karakter silinmiş."}), 404
+        return jsonify({"error": "Character deleted."}), 404
 
     has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
     temp_chat_copy = dict(chat)
@@ -1955,15 +2318,23 @@ def api_regenerate_rp_message_stream(chat_id):
 
     def generate():
         full_reply = []
+        usage_out = {}
         try:
             for delta in call_llm_api_stream(
                 prompt_msgs,
                 model_obj["api_model_id"],
-                model_obj.get("endpoint_override", "")
+                model_obj.get("endpoint_override", ""),
+                usage_out=usage_out
             ):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            ai_reply = strip_thinking_tags("".join(full_reply))
+            ai_reply = strip_thinking_tags("".join(full_reply)).strip()
+            if not ai_reply:
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                return
+            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
             if has_trailing_ai:
                 last_msg = chat["messages"][-1]
                 if "swipes" not in last_msg:
@@ -1981,10 +2352,13 @@ def api_regenerate_rp_message_stream(chat_id):
                     "timestamp": datetime.now().strftime("%H:%M")
                 })
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "action": "rp_regen", "input_tokens": in_tok, "output_tokens": out_tok,
+                "raw_usd_cost": raw_usd
+            })
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            refund_credit(user, model_obj)
             yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -1996,9 +2370,9 @@ def api_regenerate_rp_message(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     if not chat.get("messages"):
-        return jsonify({"error": "Yeniden üretilecek mesaj bulunamadı."}), 400
+        return jsonify({"error": "No messages to regenerate."}), 400
 
     data = request.json or {}
     model_id = data.get("model_id")
@@ -2007,16 +2381,15 @@ def api_regenerate_rp_message(chat_id):
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Karakter silinmiş."}), 404
+        return jsonify({"error": "Character deleted."}), 404
 
     has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
     temp_chat_copy = dict(chat)
@@ -2024,10 +2397,15 @@ def api_regenerate_rp_message(chat_id):
 
     try:
         prompt_msgs = build_rp_prompt_messages(user, char, temp_chat_copy)
-        ai_reply = call_llm_api(prompt_msgs, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
+        ai_reply, usage = call_llm_api_with_usage(prompt_msgs, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
+        if not (ai_reply or "").strip():
+            return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
-        refund_credit(user, model_obj)
         return jsonify({"error": str(e)}), 500
+
+    in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+    out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
 
     if has_trailing_ai:
         last_msg = chat["messages"][-1]
@@ -2046,8 +2424,12 @@ def api_regenerate_rp_message(chat_id):
             "timestamp": datetime.now().strftime("%H:%M")
         })
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    save_db()
-    return jsonify({"success": True, "chat": chat, "credits": user["credits"]})
+    _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "action": "rp_regen", "input_tokens": in_tok, "output_tokens": out_tok,
+        "raw_usd_cost": raw_usd
+    })
+    return jsonify({"success": True, "chat": chat, "credits": new_bal})
 
 
 @app.route("/api/rp/chats/<chat_id>/swipe", methods=["POST"])
@@ -2104,8 +2486,8 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="AETHER", auto_media=False):
-    platform_name = (DB["settings"].get("site_title") or "AETHER").split("//")[0].strip() or "AETHER"
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="NEXUS AI", auto_media=False, chat=None):
+    platform_name = (DB["settings"].get("site_title") or "NEXUS AI").split("//")[0].strip() or "NEXUS AI"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
     identity_rule = (
@@ -2116,21 +2498,39 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     )
     base = ((custom_system or "").strip() or f"You are {full_identity}, a helpful, intelligent, uncensored, and direct AI assistant.") + "\n\n" + identity_rule
 
+    if chat is not None:
+        base += attachment_store.build_session_files_directory_prompt(chat)
+
     if auto_media:
+        max_imgs = pricing_engine.get_pricing_config(DB).get("max_images_per_turn", 4)
         base += (
-            "\n\n[AUTONOMOUS MEDIA & PDF GENERATION ENABLED]\n"
-            "You can autonomously generate real Images, Videos, and downloadable PDF documents whenever the user asks for them or when they meaningfully enhance your response.\n"
-            "Use these exact tags anywhere in your response (each tag will be executed automatically and turned into a downloadable/viewable file for the user):\n"
-            "1. Image: [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
-            "   (aspect_ratio options: 1:1, 16:9, 9:16, 4:3)\n"
-            "2. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion and camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
-            "   (duration options: 5s, 10s)\n"
-            "3. PDF Document (use [[GENERATE_PDF: Document Title]] ... [[/GENERATE_PDF]] for clean multi-line content):\n"
+            "\n\n[AUTONOMOUS MEDIA, IMG2IMG & RICH PDF GENERATION ENABLED]\n"
+            "You can autonomously generate Images, edit existing images (Img2Img), generate Videos, and compile richly styled UTF-8 PDF documents.\n"
+            "STRICT DEFAULT SINGULAR IMAGE RULE: Unless the user EXPLICITLY asks for multiple images/variations (e.g. '3 logos', '4 scenes') "
+            "or you are creating a multi-section illustrated PDF, ALWAYS generate exactly 1 image per request. "
+            f"Never exceed {max_imgs} images in a single turn.\n"
+            "Available tool tags (executed automatically and rendered directly in chat):\n"
+            "1. Single Image (default): [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
+            f"   Multi-Image (ONLY when user explicitly asks for multiple, max {max_imgs}): "
+            "[GENERATE_IMAGE: {\"prompts\": [\"scene 1...\", \"scene 2...\"], \"aspect_ratio\": \"16:9\"}]\n"
+            "2. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
+            "   [EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]\n"
+            "3. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
+            "4. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
+            "   Inside a PDF block, you may embed user-uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]` "
+            f"AND generate multiple original AI illustrations (up to {max_imgs}) with `[[PDF_IMAGE: {{\"prompt\": \"...\", \"aspect_ratio\": \"16:9\", \"caption\": \"...\"}}]]`:\n"
             "   [[GENERATE_PDF: Document Title]]\n"
-            "   # Heading\n"
-            "   Full structured text, bullet points, and details...\n"
+            "   # Executive Summary\n"
+            "   [[PDF_IMAGE: {\"prompt\": \"modern editorial cover illustration\", \"aspect_ratio\": \"16:9\", \"caption\": \"Figure 1: Overview\"}]]\n"
+            "   > Key takeaway highlight box.\n"
+            "   | Metric | Value |\n"
+            "   | --- | --- |\n"
+            "   | Score | 98% |\n"
+            "   [[EMBED_FILE: file_xxxxxxxx | User Reference Photo]]\n"
             "   [[/GENERATE_PDF]]\n"
-            "Keep your surrounding explanation concise and let the generated file speak for itself."
+            "5. Re-read Earlier Session File (if full contents or vision inspection of a file in Session Files Directory is needed):\n"
+            "   [READ_FILE: file_xxxxxxxx]\n"
+            "Keep your surrounding text concise and clear."
         )
 
     if not code_mode:
@@ -2323,26 +2723,50 @@ def api_assistant_run_code():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def prepare_assistant_turn_payload(user, chat, content, attachments, image_detail="auto"):
+def save_generic_attachment_file(raw_bytes, filename, mime):
+    media_id = "med_" + uuid.uuid4().hex[:8]
+    ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
+    if not ext or len(ext) > 8 or not ext.isalnum():
+        ext = "pdf" if "pdf" in (mime or "").lower() else "bin"
+    stored_name = f"nexus_{media_id}.{ext}"
+    filepath = os.path.join(MEDIA_DIR, stored_name)
+    with open(filepath, "wb") as f:
+        f.write(raw_bytes)
+    save_media_blob_to_pg(stored_name, mime or "application/octet-stream", raw_bytes)
+    size_kb = round(len(raw_bytes) / 1024.0, 2)
+    return media_id, f"/static/media/{stored_name}", size_kb
+
+
+def prepare_assistant_turn_payload(user, chat, content, attachments, image_detail="auto", referenced_file_ids=None):
     """
-    Stores clean metadata in chat["messages"] and builds OpenAI/Venice multimodal messages for the LLM.
-    Supports multiple images (image_url) and multiple documents/code files (file_data / extracted text).
+    Module 3: Stores every uploaded file persistently in chat['session_files'] with a unique file_id,
+    extracted text cache, and storage path. Also loads any on-demand referenced files from prior turns.
     """
     saved_attachments = []
     multimodal_parts = []
-    text_body = content or "Ekli dosyaları/görselleri analiz et."
+    text_body = content or "Analyze the attached files/images."
     multimodal_parts.append({"type": "text", "text": text_body})
+    newly_uploaded_ids = set()
 
     if isinstance(attachments, list):
         for att in attachments[:10]:
             if not isinstance(att, dict):
                 continue
-            fname = str(att.get("name") or "dosya").strip()[:120]
+            fname = str(att.get("name") or "file").strip()[:120]
             mime = str(att.get("mime") or "").strip().lower()
             data_url = str(att.get("data_url") or "").strip()
             kind = str(att.get("kind") or ("image" if mime.startswith("image/") or data_url.startswith("data:image/") else "file"))
             if not data_url:
                 continue
+
+            raw_bytes = b""
+            if data_url.startswith("data:") and "," in data_url:
+                try:
+                    raw_bytes = base64.b64decode(data_url.split(",", 1)[1])
+                except Exception:
+                    raw_bytes = b""
+            else:
+                raw_bytes = data_url.encode("utf-8", errors="ignore")
 
             if kind == "image" or mime.startswith("image/") or data_url.startswith("data:image/"):
                 detail_val = image_detail if image_detail in ("auto", "high", "low") else "auto"
@@ -2351,6 +2775,7 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                     "image_url": {"url": data_url, "detail": detail_val}
                 })
                 media_url = ""
+                m_id = ""
                 try:
                     m_id, pub_url, sz = save_media_file_helper(data_url, "image")
                     DB.setdefault("media", {})[m_id] = {
@@ -2358,7 +2783,7 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                         "user": user["username"],
                         "type": "image",
                         "mode": "assistant_upload",
-                        "prompt": f"Asistan Analiz: {fname}",
+                        "prompt": f"Assistant Upload: {fname}",
                         "model": "upload",
                         "aspect_ratio": "auto",
                         "file_path": pub_url,
@@ -2368,23 +2793,72 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                     media_url = pub_url
                 except Exception:
                     pass
-                saved_attachments.append({"name": fname, "kind": "image", "mime": mime or "image/png", "media_url": media_url})
-            else:
-                # Document/code file -> send via Venice File Inputs (type: "file", file_data)
-                if not data_url.startswith("data:"):
-                    b64 = base64.b64encode(data_url.encode("utf-8", errors="ignore")).decode("utf-8")
-                    data_url = f"data:{mime or 'text/plain'};base64,{b64}"
-                multimodal_parts.append({
-                    "type": "file",
-                    "file": {"file_data": data_url, "filename": fname}
+                sf_rec = attachment_store.register_session_file(
+                    chat, name=fname, mime=mime or "image/png", kind="image",
+                    media_url=media_url, raw_bytes=raw_bytes, media_id=m_id
+                )
+                newly_uploaded_ids.add(sf_rec["file_id"])
+                saved_attachments.append({
+                    "file_id": sf_rec["file_id"], "name": fname, "kind": "image",
+                    "mime": mime or "image/png", "media_url": media_url
                 })
-                saved_attachments.append({"name": fname, "kind": "file", "mime": mime or "application/octet-stream", "media_url": ""})
+            else:
+                if not data_url.startswith("data:"):
+                    b64 = base64.b64encode(raw_bytes).decode("utf-8")
+                    data_url = f"data:{mime or 'text/plain'};base64,{b64}"
+                media_url = ""
+                m_id = ""
+                if raw_bytes:
+                    try:
+                        m_id, media_url, sz = save_generic_attachment_file(raw_bytes, fname, mime)
+                    except Exception:
+                        pass
+                extracted = attachment_store.extract_text_from_bytes(raw_bytes, fname, mime)
+                doc_kind = "pdf" if (fname.lower().endswith(".pdf") or "pdf" in mime) else "file"
+                sf_rec = attachment_store.register_session_file(
+                    chat, name=fname, mime=mime or "application/octet-stream", kind=doc_kind,
+                    media_url=media_url, raw_bytes=raw_bytes, extracted_text=extracted, media_id=m_id
+                )
+                newly_uploaded_ids.add(sf_rec["file_id"])
+                if extracted:
+                    multimodal_parts.append({
+                        "type": "text",
+                        "text": f"[UPLOADED FILE {sf_rec['file_id']} — {fname}]\n{extracted[:28000]}\n[/UPLOADED FILE]"
+                    })
+                else:
+                    multimodal_parts.append({
+                        "type": "file",
+                        "file": {"file_data": data_url, "filename": fname}
+                    })
+                saved_attachments.append({
+                    "file_id": sf_rec["file_id"], "name": fname, "kind": doc_kind,
+                    "mime": mime or "application/octet-stream", "media_url": media_url
+                })
 
-    msg_record = {"role": "user", "content": content or "(Ekli Dosya/Görsel)"}
+    # Module 3: On-demand re-analysis of earlier session files (explicit picker OR smart back-reference)
+    ref_ids = attachment_store.detect_referenced_file_ids(chat, content, explicit_ids=referenced_file_ids)
+    session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+    loaded_refs = []
+    for fid in ref_ids:
+        if fid in newly_uploaded_ids:
+            continue
+        frec = session_by_id.get(fid)
+        if not frec:
+            continue
+        part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
+        if part:
+            if frec.get("kind") == "image":
+                multimodal_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {fid} — {frec.get('name')}]"})
+            multimodal_parts.append(part)
+            loaded_refs.append(fid)
+
+    msg_record = {"role": "user", "content": content or "(Attached File/Image)"}
     if saved_attachments:
         msg_record["attachments"] = saved_attachments
+    if loaded_refs:
+        msg_record["referenced_file_ids"] = loaded_refs
     chat["messages"].append(msg_record)
-    return multimodal_parts if saved_attachments else text_body
+    return multimodal_parts if (saved_attachments or loaded_refs) else text_body
 
 
 def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_content=None):
@@ -2513,139 +2987,59 @@ def build_assistant_venice_params(web_search=False):
     }
 
 
-def _pdf_safe_text(s):
-    tr_map = str.maketrans({
-        "ğ": "g", "Ğ": "G", "ş": "s", "Ş": "S", "ı": "i", "İ": "I",
-        "ü": "u", "Ü": "U", "ö": "o", "Ö": "O", "ç": "c", "Ç": "C",
-        "—": "-", "–": "-", "“": '"', "”": '"', "‘": "'", "’": "'", "•": "-"
-    })
-    s = str(s or "").translate(tr_map)
-    s = s.encode("latin-1", "replace").decode("latin-1")
-    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+def _read_media_bytes_by_url(media_url):
+    if not media_url:
+        return None
+    if str(media_url).startswith("data:") and "," in str(media_url):
+        try:
+            return base64.b64decode(str(media_url).split(",", 1)[1])
+        except Exception:
+            return None
+    base = os.path.basename(clean_media_path(media_url))
+    if not base:
+        return None
+    fpath = os.path.join(MEDIA_DIR, base)
+    if os.path.exists(fpath):
+        try:
+            with open(fpath, "rb") as f:
+                return f.read()
+        except Exception:
+            pass
+    _, pg_bytes = get_media_blob_from_pg(base)
+    return pg_bytes
 
 
-def generate_pdf_bytes(title, content):
-    import textwrap
-    clean_title = (title or "AETHER Document").strip()
-    raw_lines = str(content or "").replace("\r\n", "\n").split("\n")
-
-    styled_lines = []
-    for raw in raw_lines:
-        stripped = raw.strip()
-        if not stripped:
-            styled_lines.append(("blank", ""))
-            continue
-        if stripped.startswith("### "):
-            for w in textwrap.wrap(stripped[4:].strip(), width=76):
-                styled_lines.append(("h3", w))
-        elif stripped.startswith("## "):
-            for w in textwrap.wrap(stripped[3:].strip(), width=70):
-                styled_lines.append(("h2", w))
-        elif stripped.startswith("# "):
-            for w in textwrap.wrap(stripped[2:].strip(), width=64):
-                styled_lines.append(("h1", w))
-        elif stripped.startswith(("- ", "* ")):
-            wrapped = textwrap.wrap(stripped[2:].strip(), width=82)
-            for idx, w in enumerate(wrapped):
-                styled_lines.append(("body", ("- " + w) if idx == 0 else ("  " + w)))
-        else:
-            for w in textwrap.wrap(stripped, width=86):
-                styled_lines.append(("body", w))
-
-    pages_ops = []
-    y = 775
-    cur_ops = []
-    # Title banner on page 1
-    cur_ops.append(f"BT /F2 17 Tf 50 {y} Td ({_pdf_safe_text(clean_title[:72])}) Tj ET")
-    y -= 10
-    cur_ops.append(f"0.75 0.78 0.82 RG 1 w 50 {y} m 545 {y} l S")
-    y -= 24
-
-    for kind, txt in styled_lines:
-        if kind == "blank":
-            y -= 8
-        elif kind == "h1":
-            y -= 6
-            if y < 60:
-                pages_ops.append(cur_ops)
-                cur_ops = []
-                y = 785
-            cur_ops.append(f"BT /F2 14 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
-            y -= 20
-        elif kind == "h2":
-            y -= 4
-            if y < 60:
-                pages_ops.append(cur_ops)
-                cur_ops = []
-                y = 785
-            cur_ops.append(f"BT /F2 12.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
-            y -= 18
-        elif kind == "h3":
-            if y < 60:
-                pages_ops.append(cur_ops)
-                cur_ops = []
-                y = 785
-            cur_ops.append(f"BT /F2 11.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
-            y -= 16
-        else:
-            if y < 60:
-                pages_ops.append(cur_ops)
-                cur_ops = []
-                y = 785
-            cur_ops.append(f"BT /F1 10.5 Tf 50 {y} Td ({_pdf_safe_text(txt)}) Tj ET")
-            y -= 15
-
-    if cur_ops or not pages_ops:
-        pages_ops.append(cur_ops)
-
-    total_pages = len(pages_ops)
-    objects = []
-    # 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold
-    page_obj_nums = []
-    next_id = 5
-    page_entries = []
-    for p_idx, ops in enumerate(pages_ops, 1):
-        ops.append(f"0.45 0.48 0.52 rg BT /F1 9 Tf 50 32 Td (AETHER  |  Page {p_idx} / {total_pages}) Tj ET 0 0 0 rg")
-        stream_data = "\n".join(ops).encode("latin-1", "replace")
-        page_id = next_id
-        content_id = next_id + 1
-        next_id += 2
-        page_obj_nums.append(page_id)
-        page_entries.append((page_id, content_id, stream_data))
-
-    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_nums)
-    objects.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
-    objects.append((2, f"<< /Type /Pages /Kids [{kids_str}] /Count {total_pages} >>".encode("latin-1")))
-    objects.append((3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
-    objects.append((4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"))
-    for page_id, content_id, stream_data in page_entries:
-        objects.append((
-            page_id,
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>".encode("latin-1")
-        ))
-        objects.append((
-            content_id,
-            f"<< /Length {len(stream_data)} >>\nstream\n".encode("latin-1") + stream_data + b"\nendstream"
-        ))
-
-    buf = BytesIO()
-    buf.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-    offsets = {}
-    for obj_id, body in objects:
-        offsets[obj_id] = buf.tell()
-        buf.write(f"{obj_id} 0 obj\n".encode("latin-1"))
-        buf.write(body)
-        buf.write(b"\nendobj\n")
-    xref_pos = buf.tell()
-    buf.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1"))
-    for obj_id, _ in objects:
-        buf.write(f"{offsets[obj_id]:010d} 00000 n \n".encode("latin-1"))
-    buf.write(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1"))
-    return buf.getvalue()
+def _pick_image_model(prefer_edit=False, model_id=None):
+    if model_id:
+        m = next((x for x in DB["models"] if x["id"] == model_id and x["type"] == "image"), None)
+        if m:
+            return m
+    active_imgs = [x for x in DB["models"] if x["type"] == "image" and x.get("active", True)]
+    if not active_imgs:
+        return None
+    if prefer_edit:
+        for kw in ("edit", "qwen", "firered", "turbo", "kontext"):
+            for m in active_imgs:
+                hay = f"{m.get('api_model_id', '')} {m.get('name', '')}".lower()
+                if kw in hay:
+                    return m
+    return active_imgs[0]
 
 
-def save_generated_pdf_helper(user, title, content):
-    pdf_bytes = generate_pdf_bytes(title, content)
+def _client_chat_snapshot(chat):
+    snap = dict(chat)
+    snap["session_files"] = attachment_store.sanitize_session_files_for_client(chat)
+    return snap
+
+
+def save_generated_pdf_helper(user, chat, title, content, image_map=None):
+    brand_name = (DB["settings"].get("site_title") or "NEXUS AI").split("//")[0].strip() or "NEXUS AI"
+    pdf_bytes = pdf_engine.build_rich_pdf_bytes(
+        title=title or f"{brand_name} Document",
+        markdown_content=content,
+        image_map=image_map or {},
+        brand_name=brand_name
+    )
     media_id = "med_" + uuid.uuid4().hex[:8]
     filename = f"nexus_{media_id}.pdf"
     filepath = os.path.join(MEDIA_DIR, filename)
@@ -2660,18 +3054,26 @@ def save_generated_pdf_helper(user, title, content):
         "type": "pdf",
         "mode": "assistant_pdf",
         "prompt": title or "Document",
-        "model": "AETHER PDF",
+        "model": f"{brand_name} PDF",
         "aspect_ratio": "A4",
         "file_path": public_url,
         "size_kb": size_kb,
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }
     DB.setdefault("media", {})[media_id] = media_item
+    sf = None
+    if isinstance(chat, dict):
+        sf = attachment_store.register_session_file(
+            chat, name=f"{(title or 'Document')[:50]}.pdf", mime="application/pdf",
+            kind="pdf", media_url=public_url, raw_bytes=pdf_bytes,
+            extracted_text=content[:60000], media_id=media_id
+        )
     return {
         "id": media_id,
+        "file_id": sf["file_id"] if sf else "",
         "type": "pdf",
         "url": public_url,
-        "title": title or "AETHER Document",
+        "title": title or f"{brand_name} Document",
         "size_kb": size_kb
     }
 
@@ -2688,18 +3090,150 @@ def _parse_tag_payload(raw):
     return {"prompt": raw}
 
 
-def process_assistant_auto_media(user, reply):
+def _resolve_session_image_url(chat, file_id="", source_url=""):
+    if source_url:
+        return source_url
+    files = (chat.get("session_files") or []) if isinstance(chat, dict) else []
+    if file_id:
+        for f in files:
+            if f.get("file_id") == file_id and f.get("media_url"):
+                return f["media_url"]
+    # Fallback to most recent image in session_files
+    for f in reversed(files):
+        if f.get("kind") == "image" and f.get("media_url"):
+            return f["media_url"]
+    return ""
+
+
+def process_assistant_auto_media(user, chat, reply):
+    """
+    Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
+    parallel multi-image generation (default singular, capped at max_images_per_turn),
+    in-chat Img2Img edits, and video generation. Charges credits atomically ONLY for succeeded outputs.
+    """
     generated_files = []
     clean_reply = reply
+    cfg = pricing_engine.get_pricing_config(DB)
+    max_imgs = cfg.get("max_images_per_turn", 4)
+    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"} if api_key else {}
 
-    # 1. Multi-line PDF blocks: [[GENERATE_PDF: Title]] ... [[/GENERATE_PDF]]
+    def _run_one_image(model_obj, prompt_txt, aspect_ratio="1:1", source_media=None, strength=0.65):
+        endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
+        data_url, api_err = smart_generate_image(
+            endpoint, headers, model_obj["api_model_id"],
+            prompt_txt, "", aspect_ratio,
+            source_media=source_media, strength=strength
+        )
+        if api_err or not data_url:
+            return None, api_err or "Image generation failed"
+        media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
+        raw_bytes = _read_media_bytes_by_url(public_url)
+        return {
+            "media_id": media_id, "public_url": public_url, "size_kb": size_kb,
+            "prompt": prompt_txt, "aspect_ratio": aspect_ratio, "raw_bytes": raw_bytes
+        }, None
+
+    # 1. Visually Rich PDF blocks: [[GENERATE_PDF: Title]] ... [[/GENERATE_PDF]]
     pdf_block_pat = re.compile(r'\[\[GENERATE_PDF(?::\s*([^\]]*))?\]\]([\s\S]*?)\[\[/GENERATE_PDF\]\]', re.IGNORECASE)
     for m in list(pdf_block_pat.finditer(clean_reply)):
-        title = (m.group(1) or "AETHER Document").strip()
+        title = (m.group(1) or "NEXUS AI Document").strip()
         body = (m.group(2) or "").strip()
-        yield ("status", f"Generating PDF: {title}...")
+        image_map = {}
+
+        # 1a. Resolve [[EMBED_FILE: file_id | caption]] from chat session_files
+        embed_pat = re.compile(r'\[\[EMBED_FILE:\s*([^|\]]+)(?:\|([^\]]*))?\]\]', re.IGNORECASE)
+        embed_idx = 0
+        for em in list(embed_pat.finditer(body)):
+            fid = em.group(1).strip()
+            cap = (em.group(2) or "").strip()
+            src_url = _resolve_session_image_url(chat, file_id=fid)
+            img_bytes = _read_media_bytes_by_url(src_url)
+            if img_bytes:
+                tok_key = f"embed_{embed_idx}"
+                embed_idx += 1
+                image_map[tok_key] = img_bytes
+                body = body.replace(em.group(0), f"\n[[IMG_TOKEN:{tok_key}|{cap}]]\n", 1)
+            else:
+                body = body.replace(em.group(0), "", 1)
+
+        # 1b. Collect & generate multiple [[PDF_IMAGE: {...}]] in parallel
+        pdf_img_pat = re.compile(r'\[\[PDF_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]\]', re.IGNORECASE)
+        pdf_img_matches = list(pdf_img_pat.finditer(body))[:max_imgs]
+        if pdf_img_matches:
+            img_model = _pick_image_model(prefer_edit=False)
+            if img_model and api_key:
+                total_pdf_imgs = len(pdf_img_matches)
+                est_total_credits, _ = pricing_engine.calculate_media_charge(img_model, total_pdf_imgs, DB, is_edit=False)
+                ok_pf, err_pf = preflight_check_credit(user, img_model, min_credits=est_total_credits)
+                if ok_pf:
+                    yield ("status", f"Generating PDF images 0/{total_pdf_imgs}...")
+                    jobs = []
+                    for j_idx, pm in enumerate(pdf_img_matches):
+                        pl = _parse_tag_payload(pm.group(1))
+                        jobs.append((j_idx, pm.group(0), str(pl.get("prompt") or "").strip(), str(pl.get("aspect_ratio") or "16:9"), str(pl.get("caption") or "").strip()))
+
+                    results_by_idx = {}
+                    succeeded = 0
+                    with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+                        fut_map = {
+                            pool.submit(_run_one_image, img_model, j_prompt, j_ar): (j_idx, j_raw, j_cap)
+                            for (j_idx, j_raw, j_prompt, j_ar, j_cap) in jobs if j_prompt
+                        }
+                        done_cnt = 0
+                        for fut in as_completed(fut_map):
+                            done_cnt += 1
+                            j_idx, j_raw, j_cap = fut_map[fut]
+                            yield ("status", f"Generating PDF images {done_cnt}/{total_pdf_imgs}...")
+                            try:
+                                res_obj, res_err = fut.result()
+                                if res_obj and res_obj.get("raw_bytes"):
+                                    results_by_idx[j_idx] = (j_raw, j_cap, res_obj)
+                                    succeeded += 1
+                                else:
+                                    results_by_idx[j_idx] = (j_raw, j_cap, None)
+                            except Exception:
+                                results_by_idx[j_idx] = (j_raw, j_cap, None)
+
+                    for j_idx in sorted(results_by_idx.keys()):
+                        j_raw, j_cap, res_obj = results_by_idx[j_idx]
+                        if res_obj:
+                            tok_key = f"ai_{j_idx}"
+                            image_map[tok_key] = res_obj["raw_bytes"]
+                            DB.setdefault("media", {})[res_obj["media_id"]] = {
+                                "id": res_obj["media_id"], "user": user["username"], "type": "image",
+                                "mode": "pdf_illustration", "prompt": res_obj["prompt"], "model": img_model["name"],
+                                "aspect_ratio": res_obj["aspect_ratio"], "file_path": res_obj["public_url"],
+                                "size_kb": res_obj["size_kb"], "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                            }
+                            if isinstance(chat, dict):
+                                attachment_store.register_session_file(
+                                    chat, name=f"pdf_img_{j_idx+1}.png", mime="image/png", kind="image",
+                                    media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+                                )
+                            body = body.replace(j_raw, f"\n[[IMG_TOKEN:{tok_key}|{j_cap}]]\n", 1)
+                        else:
+                            body = body.replace(j_raw, "", 1)
+
+                    if succeeded > 0:
+                        actual_cr, raw_u = pricing_engine.calculate_media_charge(img_model, succeeded, DB, is_edit=False)
+                        atomic_charge_credits(user["username"], actual_cr, log_entry={
+                            "model": img_model["name"], "api_model_id": img_model["api_model_id"],
+                            "action": "pdf_multi_image", "media_count": succeeded, "raw_usd_cost": raw_u
+                        })
+                else:
+                    for pm in pdf_img_matches:
+                        body = body.replace(pm.group(0), "", 1)
+            else:
+                for pm in pdf_img_matches:
+                    body = body.replace(pm.group(0), "", 1)
+
+        # Strip any excess PDF_IMAGE tags beyond max_imgs
+        body = pdf_img_pat.sub("", body)
+
+        yield ("status", f"Compiling PDF: {title}...")
         try:
-            item = save_generated_pdf_helper(user, title, body)
+            item = save_generated_pdf_helper(user, chat, title, body, image_map=image_map)
             generated_files.append(item)
             clean_reply = clean_reply.replace(m.group(0), "", 1)
         except Exception as e:
@@ -2709,58 +3243,150 @@ def process_assistant_auto_media(user, reply):
     pdf_inline_pat = re.compile(r'\[GENERATE_PDF:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
     for m in list(pdf_inline_pat.finditer(clean_reply)):
         payload = _parse_tag_payload(m.group(1))
-        title = str(payload.get("title") or "AETHER Document").strip()
+        title = str(payload.get("title") or "NEXUS AI Document").strip()
         body = str(payload.get("content") or payload.get("prompt") or "").strip()
-        yield ("status", f"Generating PDF: {title}...")
+        yield ("status", f"Compiling PDF: {title}...")
         try:
-            item = save_generated_pdf_helper(user, title, body)
+            item = save_generated_pdf_helper(user, chat, title, body)
             generated_files.append(item)
             clean_reply = clean_reply.replace(m.group(0), "", 1)
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[PDF generation failed: {e}]\n", 1)
 
-    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"} if api_key else {}
-
-    # 3. Image generation tags: [GENERATE_IMAGE: {...}]
-    img_pat = re.compile(r'\[GENERATE_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
-    for m in list(img_pat.finditer(clean_reply)):
+    # 3. In-chat Img2Img tags: [EDIT_IMAGE: {"file_id": "...", "prompt": "...", "strength": 0.65}]
+    edit_pat = re.compile(r'\[EDIT_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    for m in list(edit_pat.finditer(clean_reply)):
         payload = _parse_tag_payload(m.group(1))
         prompt = str(payload.get("prompt") or "").strip()
+        fid = str(payload.get("file_id") or "").strip()
+        src_url = _resolve_session_image_url(chat, file_id=fid, source_url=str(payload.get("source_url") or "").strip())
+        strength = float(payload.get("strength") or 0.65)
         aspect_ratio = str(payload.get("aspect_ratio") or "1:1").strip()
-        if not prompt:
-            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        if not prompt or not src_url:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Img2Img skipped: source image or prompt missing]\n", 1)
             continue
-        yield ("status", "Generating image...")
-        model_obj = next((x for x in DB["models"] if x["type"] == "image" and x.get("active", True)), None)
-        if not model_obj or not api_key:
-            clean_reply = clean_reply.replace(m.group(0), "\n[Image model or API key unavailable]\n", 1)
+        edit_model = _pick_image_model(prefer_edit=True)
+        if not edit_model or not api_key:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Image edit model or API key unavailable]\n", 1)
             continue
-        ok, err, _ = check_and_deduct_credit(user, model_obj)
-        if not ok:
-            clean_reply = clean_reply.replace(m.group(0), f"\n[Image skipped: {err}]\n", 1)
+        est_cr, raw_u = pricing_engine.calculate_media_charge(edit_model, 1, DB, is_edit=True)
+        ok_pf, err_pf = preflight_check_credit(user, edit_model, min_credits=est_cr)
+        if not ok_pf:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Img2Img skipped: {err_pf}]\n", 1)
             continue
+        yield ("status", "Editing image (Img2Img)...")
         try:
-            endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
-            data_url, api_err = smart_generate_image(endpoint, headers, model_obj["api_model_id"], prompt, "", aspect_ratio)
-            if api_err or not data_url:
-                refund_credit(user, model_obj)
-                clean_reply = clean_reply.replace(m.group(0), f"\n[Image generation failed: {api_err}]\n", 1)
+            res_obj, res_err = _run_one_image(edit_model, prompt, aspect_ratio=aspect_ratio, source_media=src_url, strength=strength)
+            if res_err or not res_obj:
+                clean_reply = clean_reply.replace(m.group(0), f"\n[Img2Img failed: {res_err}]\n", 1)
                 continue
-            media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
-            DB.setdefault("media", {})[media_id] = {
-                "id": media_id, "user": user["username"], "type": "image", "mode": "assistant_auto",
-                "prompt": prompt, "model": model_obj["name"], "aspect_ratio": aspect_ratio,
-                "file_path": public_url, "size_kb": size_kb,
+            DB.setdefault("media", {})[res_obj["media_id"]] = {
+                "id": res_obj["media_id"], "user": user["username"], "type": "image", "mode": "assistant_img2img",
+                "prompt": prompt, "model": edit_model["name"], "aspect_ratio": aspect_ratio,
+                "file_path": res_obj["public_url"], "size_kb": res_obj["size_kb"],
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             }
-            generated_files.append({"id": media_id, "type": "image", "url": public_url, "title": prompt[:70], "size_kb": size_kb})
+            sf = attachment_store.register_session_file(
+                chat, name=f"edited_{res_obj['media_id']}.png", mime="image/png", kind="image",
+                media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+            )
+            atomic_charge_credits(user["username"], est_cr, log_entry={
+                "model": edit_model["name"], "api_model_id": edit_model["api_model_id"],
+                "action": "assistant_img2img", "media_count": 1, "raw_usd_cost": raw_u
+            })
+            generated_files.append({
+                "id": res_obj["media_id"], "file_id": sf["file_id"], "type": "image",
+                "mode": "img2img", "url": res_obj["public_url"], "title": f"Edited: {prompt[:65]}", "size_kb": res_obj["size_kb"]
+            })
             clean_reply = clean_reply.replace(m.group(0), "", 1)
         except Exception as e:
-            refund_credit(user, model_obj)
-            clean_reply = clean_reply.replace(m.group(0), f"\n[Image generation error: {e}]\n", 1)
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Img2Img error: {e}]\n", 1)
 
-    # 4. Video generation tags: [GENERATE_VIDEO: {...}]
+    # 4. Parallel Multi-Image / Singular Image generation tags: [GENERATE_IMAGE: {...}]
+    img_pat = re.compile(r'\[GENERATE_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    img_matches = list(img_pat.finditer(clean_reply))
+    image_tasks = []
+    for m in img_matches:
+        payload = _parse_tag_payload(m.group(1))
+        aspect_ratio = str(payload.get("aspect_ratio") or "1:1").strip()
+        prompts_list = payload.get("prompts")
+        if isinstance(prompts_list, list) and prompts_list:
+            for p_item in prompts_list:
+                pt = str(p_item or "").strip()
+                if pt and len(image_tasks) < max_imgs:
+                    image_tasks.append((pt, aspect_ratio))
+        else:
+            pt = str(payload.get("prompt") or "").strip()
+            try:
+                cnt = max(1, min(max_imgs, int(payload.get("count") or 1)))
+            except Exception:
+                cnt = 1
+            if pt:
+                for _ in range(cnt):
+                    if len(image_tasks) < max_imgs:
+                        image_tasks.append((pt, aspect_ratio))
+        clean_reply = clean_reply.replace(m.group(0), "", 1)
+
+    if image_tasks:
+        img_model = _pick_image_model(prefer_edit=False)
+        if not img_model or not api_key:
+            clean_reply += "\n[Image model or API key unavailable]"
+        else:
+            total_tasks = len(image_tasks)
+            est_credits, _ = pricing_engine.calculate_media_charge(img_model, total_tasks, DB, is_edit=False)
+            ok_pf, err_pf = preflight_check_credit(user, img_model, min_credits=est_credits)
+            if not ok_pf:
+                clean_reply += f"\n[Image skipped: {err_pf}]"
+            else:
+                yield ("status", "Generating image..." if total_tasks == 1 else f"Generating images 0/{total_tasks}...")
+                succeeded_objs = []
+                with ThreadPoolExecutor(max_workers=min(4, total_tasks)) as pool:
+                    fut_map = {
+                        pool.submit(_run_one_image, img_model, pt, ar): idx
+                        for idx, (pt, ar) in enumerate(image_tasks)
+                    }
+                    done_cnt = 0
+                    ordered = {}
+                    for fut in as_completed(fut_map):
+                        done_cnt += 1
+                        idx = fut_map[fut]
+                        if total_tasks > 1:
+                            yield ("status", f"Generating images {done_cnt}/{total_tasks}...")
+                        try:
+                            res_obj, _ = fut.result()
+                            if res_obj:
+                                ordered[idx] = res_obj
+                        except Exception:
+                            pass
+                    for idx in sorted(ordered.keys()):
+                        succeeded_objs.append(ordered[idx])
+
+                if succeeded_objs:
+                    for s_idx, res_obj in enumerate(succeeded_objs):
+                        DB.setdefault("media", {})[res_obj["media_id"]] = {
+                            "id": res_obj["media_id"], "user": user["username"], "type": "image",
+                            "mode": "assistant_auto", "prompt": res_obj["prompt"], "model": img_model["name"],
+                            "aspect_ratio": res_obj["aspect_ratio"], "file_path": res_obj["public_url"],
+                            "size_kb": res_obj["size_kb"], "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        }
+                        sf = attachment_store.register_session_file(
+                            chat, name=f"generated_{res_obj['media_id']}.png", mime="image/png", kind="image",
+                            media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+                        )
+                        generated_files.append({
+                            "id": res_obj["media_id"], "file_id": sf["file_id"], "type": "image",
+                            "url": res_obj["public_url"], "title": res_obj["prompt"][:70], "size_kb": res_obj["size_kb"]
+                        })
+                    actual_cr, raw_u = pricing_engine.calculate_media_charge(img_model, len(succeeded_objs), DB, is_edit=False)
+                    atomic_charge_credits(user["username"], actual_cr, log_entry={
+                        "model": img_model["name"], "api_model_id": img_model["api_model_id"],
+                        "action": "assistant_multi_image" if len(succeeded_objs) > 1 else "assistant_image",
+                        "media_count": len(succeeded_objs), "raw_usd_cost": raw_u
+                    })
+                else:
+                    clean_reply += "\n[Image generation failed. No credits charged.]"
+
+    # 5. Video generation tags: [GENERATE_VIDEO: {...}]
     vid_pat = re.compile(r'\[GENERATE_VIDEO:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
     for m in list(vid_pat.finditer(clean_reply)):
         payload = _parse_tag_payload(m.group(1))
@@ -2769,33 +3395,36 @@ def process_assistant_auto_media(user, reply):
         if not prompt:
             clean_reply = clean_reply.replace(m.group(0), "", 1)
             continue
-        yield ("status", "Generating video...")
-        model_obj = next((x for x in DB["models"] if x["type"] == "video" and x.get("active", True)), None)
-        if not model_obj or not api_key:
+        vid_model = next((x for x in DB["models"] if x["type"] == "video" and x.get("active", True)), None)
+        if not vid_model or not api_key:
             clean_reply = clean_reply.replace(m.group(0), "\n[Video model or API key unavailable]\n", 1)
             continue
-        ok, err, _ = check_and_deduct_credit(user, model_obj)
-        if not ok:
-            clean_reply = clean_reply.replace(m.group(0), f"\n[Video skipped: {err}]\n", 1)
+        est_cr, raw_u = pricing_engine.calculate_media_charge(vid_model, 1, DB, is_edit=False)
+        ok_pf, err_pf = preflight_check_credit(user, vid_model, min_credits=est_cr)
+        if not ok_pf:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Video skipped: {err_pf}]\n", 1)
             continue
+        yield ("status", "Generating video...")
         try:
-            endpoint = model_obj.get("endpoint_override") or DB["settings"].get("video_endpoint", "https://api.venice.ai/api/v1/video/queue")
-            data_url, api_err = smart_generate_video(endpoint, headers, model_obj["api_model_id"], prompt, "", aspect_ratio)
+            endpoint = vid_model.get("endpoint_override") or DB["settings"].get("video_endpoint", "https://api.venice.ai/api/v1/video/queue")
+            data_url, api_err = smart_generate_video(endpoint, headers, vid_model["api_model_id"], prompt, "", aspect_ratio)
             if api_err or not data_url:
-                refund_credit(user, model_obj)
                 clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation failed: {api_err}]\n", 1)
                 continue
             media_id, public_url, size_kb = save_media_file_helper(data_url, "video")
             DB.setdefault("media", {})[media_id] = {
                 "id": media_id, "user": user["username"], "type": "video", "mode": "assistant_auto",
-                "prompt": prompt, "model": model_obj["name"], "aspect_ratio": aspect_ratio,
+                "prompt": prompt, "model": vid_model["name"], "aspect_ratio": aspect_ratio,
                 "file_path": public_url, "size_kb": size_kb,
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             }
+            atomic_charge_credits(user["username"], est_cr, log_entry={
+                "model": vid_model["name"], "api_model_id": vid_model["api_model_id"],
+                "action": "assistant_video", "media_count": 1, "raw_usd_cost": raw_u
+            })
             generated_files.append({"id": media_id, "type": "video", "url": public_url, "title": prompt[:70], "size_kb": size_kb})
             clean_reply = clean_reply.replace(m.group(0), "", 1)
         except Exception as e:
-            refund_credit(user, model_obj)
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {e}]\n", 1)
 
     yield ("result", (clean_reply.strip(), generated_files))
@@ -2809,6 +3438,7 @@ def api_assistant_send_stream():
     chat_id = data.get("chat_id")
     content = (data.get("content") or "").strip()
     attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
+    referenced_file_ids = data.get("referenced_file_ids") if isinstance(data.get("referenced_file_ids"), list) else []
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
@@ -2822,33 +3452,33 @@ def api_assistant_send_stream():
     if max_tokens is None and code_mode:
         max_tokens = 4096
 
-    if not content and not attachments:
-        return jsonify({"error": "Mesaj veya dosya eklemelisiniz."}), 400
+    if not content and not attachments and not referenced_file_ids:
+        return jsonify({"error": "Please enter a message or attach a file."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
+        return jsonify({"error": "Access denied to this chat."}), 403
 
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
-        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
+        title_src = content or (attachments[0].get("name", "File Analysis") if attachments else "New Chat")
         chat = {
             "id": chat_id,
             "user": user["username"],
             "title": str(title_src)[:32],
             "messages": [],
+            "session_files": [],
             "workspace_files": workspace_files or {},
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }
@@ -2856,14 +3486,19 @@ def api_assistant_send_stream():
     elif workspace_files is not None:
         chat["workspace_files"] = workspace_files
 
-    api_user_content = prepare_assistant_turn_payload(user, chat, content, attachments, image_detail=image_detail)
+    api_user_content = prepare_assistant_turn_payload(
+        user, chat, content, attachments,
+        image_detail=image_detail,
+        referenced_file_ids=referenced_file_ids
+    )
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
-        auto_media=auto_media
+        auto_media=auto_media,
+        chat=chat
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -2872,6 +3507,9 @@ def api_assistant_send_stream():
 
     def generate():
         full_reply = []
+        usage_out = {}
+        total_in = 0
+        total_out = 0
         try:
             for delta in call_llm_api_stream(
                 prompt_msgs,
@@ -2879,28 +3517,84 @@ def api_assistant_send_stream():
                 model_obj.get("endpoint_override", ""),
                 temperature=temperature,
                 max_tokens=max_tokens,
-                venice_params_override=venice_override
+                venice_params_override=venice_override,
+                usage_out=usage_out
             ):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            reply = strip_thinking_tags("".join(full_reply))
+            reply = strip_thinking_tags("".join(full_reply)).strip()
+            total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+            # Module 3: On-demand [READ_FILE: file_id] tool pass if model explicitly requested a stored file
+            read_matches = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
+            if read_matches:
+                session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+                tool_parts = [{"type": "text", "text": "Here are the session file(s) you requested. Now answer the user's request completely without emitting READ_FILE again:"}]
+                loaded_any = False
+                for rfid in read_matches[:3]:
+                    frec = session_by_id.get(rfid.strip())
+                    if frec:
+                        part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
+                        if part:
+                            tool_parts.append(part)
+                            loaded_any = True
+                if loaded_any:
+                    yield f"data: {json.dumps({'status': 'Reading session file...'}, ensure_ascii=False)}\n\n"
+                    pass2_msgs = list(prompt_msgs) + [
+                        {"role": "assistant", "content": reply},
+                        {"role": "user", "content": tool_parts}
+                    ]
+                    usage_out2 = {}
+                    reply2_parts = []
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                    for delta2 in call_llm_api_stream(
+                        pass2_msgs,
+                        model_obj["api_model_id"],
+                        model_obj.get("endpoint_override", ""),
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        venice_params_override=venice_override,
+                        usage_out=usage_out2
+                    ):
+                        reply2_parts.append(delta2)
+                        yield f"data: {json.dumps({'delta': delta2}, ensure_ascii=False)}\n\n"
+                    reply = strip_thinking_tags("".join(reply2_parts)).strip()
+                    total_in += int(usage_out2.get("prompt_tokens") or pricing_engine.estimate_tokens(pass2_msgs))
+                    total_out += int(usage_out2.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+            if not reply:
+                chat["messages"].pop()
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                return
+
+            # Charge text tokens atomically
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, total_in, total_out, DB)
+            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "action": "assistant_chat", "input_tokens": total_in, "output_tokens": total_out,
+                "raw_usd_cost": raw_usd
+            })
+
             generated_files = []
-            if auto_media and ("GENERATE_IMAGE" in reply or "GENERATE_VIDEO" in reply or "GENERATE_PDF" in reply):
-                for kind, payload in process_assistant_auto_media(user, reply):
+            if auto_media and any(tag in reply for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+                for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
                         reply, generated_files = payload
+                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
+
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            chat["messages"].pop()
-            refund_credit(user, model_obj)
+            if chat.get("messages"):
+                chat["messages"].pop()
             yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -2914,6 +3608,7 @@ def api_assistant_send():
     chat_id = data.get("chat_id")
     content = (data.get("content") or "").strip()
     attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
+    referenced_file_ids = data.get("referenced_file_ids") if isinstance(data.get("referenced_file_ids"), list) else []
     model_id = data.get("model_id")
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
@@ -2927,32 +3622,32 @@ def api_assistant_send():
         max_tokens = 4096
 
     if not content and not attachments:
-        return jsonify({"error": "Mesaj veya dosya eklemelisiniz."}), 400
+        return jsonify({"error": "Please enter a message or attach a file."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
+        return jsonify({"error": "Access denied to this chat."}), 403
 
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
-        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
+        title_src = content or (attachments[0].get("name", "File Analysis") if attachments else "New Chat")
         chat = {
             "id": chat_id,
             "user": user["username"],
             "title": str(title_src)[:32],
             "messages": [],
+            "session_files": [],
             "workspace_files": workspace_files or {},
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }
@@ -2960,13 +3655,17 @@ def api_assistant_send():
     elif workspace_files is not None:
         chat["workspace_files"] = workspace_files
 
-    api_user_content = prepare_assistant_turn_payload(user, chat, content, attachments, image_detail=image_detail)
+    api_user_content = prepare_assistant_turn_payload(
+        user, chat, content, attachments,
+        image_detail=image_detail, referenced_file_ids=referenced_file_ids
+    )
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "Assistant")
+        model_name=model_obj.get("name", "Assistant"),
+        chat=chat
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -2974,7 +3673,7 @@ def api_assistant_send():
     venice_override = build_assistant_venice_params(web_search=web_search)
 
     try:
-        reply = call_llm_api(
+        reply, usage = call_llm_api_with_usage(
             prompt_msgs,
             model_obj["api_model_id"],
             model_obj.get("endpoint_override", ""),
@@ -2982,15 +3681,116 @@ def api_assistant_send():
             max_tokens=max_tokens,
             venice_params_override=venice_override
         )
+        if not (reply or "").strip():
+            chat["messages"].pop()
+            return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
         chat["messages"].pop()
-        refund_credit(user, model_obj)
         return jsonify({"error": str(e)}), 500
 
+    in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+    out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
     chat["messages"].append({"role": "assistant", "content": reply})
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    save_db()
-    return jsonify({"success": True, "chat": chat, "credits": user["credits"]})
+    _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "action": "assistant_chat", "input_tokens": in_tok, "output_tokens": out_tok,
+        "raw_usd_cost": raw_usd
+    })
+    return jsonify({"success": True, "chat": _client_chat_snapshot(chat), "credits": new_bal})
+
+
+@app.route("/api/assistant/img2img", methods=["POST"])
+@login_required
+def api_assistant_img2img():
+    """Module 5: Quick 1-click Img2Img edit directly inside AI Assistant chat."""
+    user = get_current_user()
+    data = request.json or {}
+    chat_id = data.get("chat_id")
+    file_id = (data.get("file_id") or "").strip()
+    source_url = (data.get("source_url") or "").strip()
+    prompt = (data.get("prompt") or "").strip()
+    strength = float(data.get("strength") or 0.65)
+    aspect_ratio = (data.get("aspect_ratio") or "1:1").strip()
+    model_id = data.get("model_id")
+
+    if not prompt:
+        return jsonify({"error": "Edit prompt cannot be empty."}), 400
+    chat = DB["assistant_chats"].get(chat_id) if chat_id else None
+    if chat and chat["user"] != user["username"] and user.get("role") != "admin":
+        return jsonify({"error": "Access denied to this chat."}), 403
+    if not chat:
+        chat_id = "ast_" + uuid.uuid4().hex[:8]
+        chat = {
+            "id": chat_id, "user": user["username"], "title": f"Edit: {prompt[:26]}",
+            "messages": [], "session_files": [], "workspace_files": {},
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        }
+        DB["assistant_chats"][chat_id] = chat
+
+    resolved_src = _resolve_session_image_url(chat, file_id=file_id, source_url=source_url)
+    if not resolved_src:
+        return jsonify({"error": "Source image not found in this chat."}), 400
+
+    edit_model = _pick_image_model(prefer_edit=True, model_id=model_id)
+    if not edit_model:
+        return jsonify({"error": "No active image edit model found."}), 400
+
+    est_cr, raw_u = pricing_engine.calculate_media_charge(edit_model, 1, DB, is_edit=True)
+    ok_pf, err_pf = preflight_check_credit(user, edit_model, min_credits=est_cr)
+    if not ok_pf:
+        return jsonify({"error": err_pf}), 403
+
+    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    if not api_key:
+        return jsonify({"error": "Venice API key is not configured."}), 400
+
+    endpoint = edit_model.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        data_url, api_err = smart_generate_image(
+            endpoint, headers, edit_model["api_model_id"], prompt, "", aspect_ratio,
+            source_media=resolved_src, strength=strength
+        )
+        if api_err or not data_url:
+            return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
+        media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+    raw_bytes = _read_media_bytes_by_url(public_url)
+    media_item = {
+        "id": media_id, "user": user["username"], "type": "image", "mode": "assistant_img2img",
+        "prompt": prompt, "model": edit_model["name"], "aspect_ratio": aspect_ratio,
+        "file_path": public_url, "size_kb": size_kb,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    }
+    DB.setdefault("media", {})[media_id] = media_item
+    sf = attachment_store.register_session_file(
+        chat, name=f"edited_{media_id}.png", mime="image/png", kind="image",
+        media_url=public_url, raw_bytes=raw_bytes, media_id=media_id
+    )
+    chat["messages"].append({"role": "user", "content": f"[Img2Img Edit] {prompt}"})
+    chat["messages"].append({
+        "role": "assistant",
+        "content": f"Image edited with **{edit_model['name']}**.",
+        "generated_files": [{
+            "id": media_id, "file_id": sf["file_id"], "type": "image", "mode": "img2img",
+            "url": public_url, "title": prompt[:70], "size_kb": size_kb
+        }]
+    })
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _, _, new_bal = atomic_charge_credits(user["username"], est_cr, log_entry={
+        "model": edit_model["name"], "api_model_id": edit_model["api_model_id"],
+        "action": "assistant_img2img", "media_count": 1, "raw_usd_cost": raw_u
+    })
+    return jsonify({
+        "success": True,
+        "chat": _client_chat_snapshot(chat),
+        "media": media_item | {"preview_url": public_url},
+        "credits": new_bal
+    })
 
 
 @app.route("/api/assistant/chats/<chat_id>/message/<int:msg_idx>", methods=["PUT", "DELETE"])
@@ -2999,27 +3799,27 @@ def api_assistant_edit_or_delete_message(chat_id, msg_idx):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     msgs = chat.get("messages", [])
     if msg_idx < 0 or msg_idx >= len(msgs):
-        return jsonify({"error": "Mesaj bulunamadı."}), 404
+        return jsonify({"error": "Message not found."}), 404
 
     if request.method == "DELETE":
         msgs.pop(msg_idx)
         chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         save_db()
-        return jsonify({"success": True, "chat": chat})
+        return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
 
     data = request.json or {}
     new_content = (data.get("content") or "").strip()
     if not new_content:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+        return jsonify({"error": "Message cannot be empty."}), 400
     msgs[msg_idx]["content"] = new_content
     if bool(data.get("trim_after", False)):
         chat["messages"] = msgs[:msg_idx + 1]
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
-    return jsonify({"success": True, "chat": chat})
+    return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
 
 
 @app.route("/api/assistant/chats/<chat_id>/regenerate/stream", methods=["POST"])
@@ -3028,9 +3828,9 @@ def api_assistant_regenerate_stream(chat_id):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     if not chat.get("messages"):
-        return jsonify({"error": "Yeniden üretilecek mesaj yok."}), 400
+        return jsonify({"error": "No messages to regenerate."}), 400
 
     data = request.json or {}
     model_id = data.get("model_id")
@@ -3050,17 +3850,16 @@ def api_assistant_regenerate_stream(chat_id):
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
 
     if chat["messages"][-1].get("role") == "assistant":
         chat["messages"].pop()
     if not chat["messages"]:
-        refund_credit(user, model_obj)
-        return jsonify({"error": "Yeniden üretilecek kullanıcı istemi bulunamadı."}), 400
+        return jsonify({"error": "No user prompt to regenerate."}), 400
 
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
@@ -3068,7 +3867,8 @@ def api_assistant_regenerate_stream(chat_id):
         active_file=active_file,
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
-        auto_media=auto_media
+        auto_media=auto_media,
+        chat=chat
     )
     if web_search:
         last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
@@ -3078,6 +3878,7 @@ def api_assistant_regenerate_stream(chat_id):
 
     def generate():
         full_reply = []
+        usage_out = {}
         try:
             for delta in call_llm_api_stream(
                 prompt_msgs,
@@ -3085,27 +3886,41 @@ def api_assistant_regenerate_stream(chat_id):
                 model_obj.get("endpoint_override", ""),
                 temperature=temperature,
                 max_tokens=max_tokens,
-                venice_params_override=venice_override
+                venice_params_override=venice_override,
+                usage_out=usage_out
             ):
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            reply = strip_thinking_tags("".join(full_reply))
+            reply = strip_thinking_tags("".join(full_reply)).strip()
+            if not reply:
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                return
+            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "action": "assistant_regen", "input_tokens": in_tok, "output_tokens": out_tok,
+                "raw_usd_cost": raw_usd
+            })
+
             generated_files = []
-            if auto_media and ("GENERATE_IMAGE" in reply or "GENERATE_VIDEO" in reply or "GENERATE_PDF" in reply):
-                for kind, payload in process_assistant_auto_media(user, reply):
+            if auto_media and any(tag in reply for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+                for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
                         reply, generated_files = payload
+                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
+
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': user['credits']}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            refund_credit(user, model_obj)
             yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -3124,19 +3939,28 @@ def api_delete_assistant_chat(chat_id):
 
 
 def process_ai_commands_for_chat(content, room_list, user, room_type="dm", target_user=None):
-    if not (content.startswith("@txt ") or content.startswith("@img ") or content.startswith("@vid ")):
+    is_txt = content.startswith("@txt ")
+    is_img = content.startswith("@img ")
+    is_vid = content.startswith("@vid ")
+    is_edit = content.startswith("@img2img ") or content.startswith("@edit ")
+    if not (is_txt or is_img or is_vid or is_edit):
         return False
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
-    prompt = content[5:].strip()
+    if content.startswith("@img2img "):
+        prompt = content[9:].strip()
+    elif content.startswith("@edit "):
+        prompt = content[6:].strip()
+    else:
+        prompt = content[5:].strip()
     if not prompt:
         return False
 
-    if content.startswith("@txt "):
+    if is_txt:
         model_obj = next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
-        ok, _, _ = check_and_deduct_credit(user, model_obj) if model_obj else (False, None, 0)
+        ok, _ = preflight_check_credit(user, model_obj, min_credits=1) if model_obj else (False, None)
         if ok and model_obj:
-            ctx = [{"role": "system", "content": "Sen sohbetteki bir AI asistansın. Odadaki kişiler [İsim]: mesaj şeklinde konuşur."}]
+            ctx = [{"role": "system", "content": "You are NEXUS AI in a chat room. Participants speak as [Name]: message."}]
             for m in room_list[-15:]:
                 if m.get("type") == "text" or "content" in m:
                     u_name = m.get("user") or m.get("sender")
@@ -3144,10 +3968,15 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                 elif m.get("type") == "ai_text":
                     ctx.append({"role": "assistant", "content": m["content"]})
             try:
-                reply = call_llm_api(ctx, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
+                reply, usage = call_llm_api_with_usage(ctx, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
+                if not (reply or "").strip():
+                    return True
+                in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(ctx))
+                out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+                charge_cr, raw_u = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
                 msg_obj = {
                     "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                    "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
+                    "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                     "type": "ai_text",
                     "content": reply,
                     "timestamp": datetime.now().strftime("%H:%M")
@@ -3155,15 +3984,64 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                 if room_type == "dm":
                     msg_obj["receiver"] = target_user
                 room_list.append(msg_obj)
-                save_db()
+                atomic_charge_credits(user["username"], charge_cr, log_entry={
+                    "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                    "action": "dm_ai_chat", "input_tokens": in_tok, "output_tokens": out_tok, "raw_usd_cost": raw_u
+                })
             except Exception:
-                refund_credit(user, model_obj)
+                pass
         return True
 
-    elif content.startswith("@img "):
-        model_obj = next((m for m in DB["models"] if m["type"] == "image" and m.get("active", True)), None)
-        ok, _, _ = check_and_deduct_credit(user, model_obj) if model_obj else (False, None, 0)
-        if ok and model_obj:
+    elif is_edit:
+        # Find latest image in room_list to edit via Img2Img
+        src_url = ""
+        for m in reversed(room_list):
+            u = m.get("media_url") or m.get("file_path") or ""
+            if u and not str(u).lower().endswith(".mp4"):
+                src_url = u
+                break
+        model_obj = _pick_image_model(prefer_edit=True)
+        if not src_url or not model_obj or not api_key:
+            return True
+        est_cr, raw_u = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=True)
+        ok, _ = preflight_check_credit(user, model_obj, min_credits=est_cr)
+        if ok:
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
+            try:
+                data_url, _ = smart_generate_image(endpoint, headers, model_obj["api_model_id"], prompt, "", "1:1", source_media=src_url, strength=0.65)
+                if data_url:
+                    m_id, public_url, size = save_media_file_helper(data_url, "image")
+                    DB.setdefault("media", {})[m_id] = {
+                        "id": m_id, "user": user["username"], "type": "image", "mode": "dm_img2img",
+                        "prompt": prompt, "model": model_obj["name"], "aspect_ratio": "1:1",
+                        "file_path": public_url, "size_kb": size, "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    }
+                    msg_obj = {
+                        "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
+                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "type": "image", "content": f"[Img2Img] {prompt}", "file_path": public_url,
+                        "media_url": public_url, "media_id": m_id,
+                        "timestamp": datetime.now().strftime("%H:%M")
+                    }
+                    if room_type == "dm":
+                        msg_obj["receiver"] = target_user
+                    room_list.append(msg_obj)
+                    atomic_charge_credits(user["username"], est_cr, log_entry={
+                        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                        "action": "dm_img2img", "media_count": 1, "raw_usd_cost": raw_u
+                    })
+            except Exception:
+                pass
+        return True
+
+    elif is_img:
+        model_obj = _pick_image_model(prefer_edit=False)
+        if not model_obj or not api_key:
+            return True
+        est_cr, raw_u = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=False)
+        ok, _ = preflight_check_credit(user, model_obj, min_credits=est_cr)
+        if ok:
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
             try:
@@ -3177,25 +4055,29 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                         "type": "image", "content": prompt, "file_path": public_url,
-                        "media_url": public_url,
+                        "media_url": public_url, "media_id": m_id,
                         "timestamp": datetime.now().strftime("%H:%M")
                     }
                     if room_type == "dm":
                         msg_obj["receiver"] = target_user
                     room_list.append(msg_obj)
-                    save_db()
-                else:
-                    refund_credit(user, model_obj)
+                    atomic_charge_credits(user["username"], est_cr, log_entry={
+                        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                        "action": "dm_image", "media_count": 1, "raw_usd_cost": raw_u
+                    })
             except Exception:
-                refund_credit(user, model_obj)
+                pass
         return True
 
-    elif content.startswith("@vid "):
+    elif is_vid:
         model_obj = next((m for m in DB["models"] if m["type"] == "video" and m.get("active", True)), None)
-        ok, _, _ = check_and_deduct_credit(user, model_obj) if model_obj else (False, None, 0)
-        if ok and model_obj:
+        if not model_obj or not api_key:
+            return True
+        est_cr, raw_u = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=False)
+        ok, _ = preflight_check_credit(user, model_obj, min_credits=est_cr)
+        if ok:
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             endpoint = model_obj.get("endpoint_override") or DB["settings"].get("video_endpoint", "https://api.venice.ai/api/v1/video/queue")
             try:
@@ -3209,40 +4091,127 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
                         "type": "video", "content": prompt, "file_path": public_url,
-                        "media_url": public_url,
+                        "media_url": public_url, "media_id": m_id,
                         "timestamp": datetime.now().strftime("%H:%M")
                     }
                     if room_type == "dm":
                         msg_obj["receiver"] = target_user
                     room_list.append(msg_obj)
-                    save_db()
-                else:
-                    refund_credit(user, model_obj)
+                    atomic_charge_credits(user["username"], est_cr, log_entry={
+                        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                        "action": "dm_video", "media_count": 1, "raw_usd_cost": raw_u
+                    })
             except Exception:
-                refund_credit(user, model_obj)
+                pass
         return True
 
     return False
 
 
+@app.route("/api/dm/img2img", methods=["POST"])
+@login_required
+def api_dm_img2img():
+    """Module 5: Direct Img2Img image editing inside Messages (1:1 DM and Group Chats)."""
+    user = get_current_user()
+    data = request.json or {}
+    target_user = (data.get("target_user") or "").strip()
+    group_id = (data.get("group_id") or "").strip()
+    source_url = (data.get("source_url") or "").strip()
+    prompt = (data.get("prompt") or "").strip()
+    strength = float(data.get("strength") or 0.65)
+    model_id = data.get("model_id")
+
+    if not prompt or not source_url:
+        return jsonify({"error": "Source image and edit prompt are required."}), 400
+
+    room_list = None
+    room_type = "dm"
+    if group_id:
+        grp = DB.setdefault("dm_groups", {}).get(group_id)
+        if not grp or (user["username"] not in grp.get("members", []) and user.get("role") != "admin"):
+            return jsonify({"error": "Group not found or access denied."}), 403
+        room_list = grp.setdefault("messages", [])
+        room_type = "dm_group"
+    elif target_user:
+        if target_user not in DB["users"]:
+            return jsonify({"error": "User not found."}), 404
+        rkey = get_dm_room_key(user["username"], target_user)
+        room_list = DB.setdefault("dms", {}).setdefault(rkey, [])
+        room_type = "dm"
+    else:
+        return jsonify({"error": "Select a conversation first."}), 400
+
+    edit_model = _pick_image_model(prefer_edit=True, model_id=model_id)
+    if not edit_model:
+        return jsonify({"error": "No active image edit model found."}), 400
+    est_cr, raw_u = pricing_engine.calculate_media_charge(edit_model, 1, DB, is_edit=True)
+    ok_pf, err_pf = preflight_check_credit(user, edit_model, min_credits=est_cr)
+    if not ok_pf:
+        return jsonify({"error": err_pf}), 403
+
+    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    if not api_key:
+        return jsonify({"error": "Venice API key is not configured."}), 400
+
+    endpoint = edit_model.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        data_url, api_err = smart_generate_image(
+            endpoint, headers, edit_model["api_model_id"], prompt, "", "1:1",
+            source_media=source_url, strength=strength
+        )
+        if api_err or not data_url:
+            return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
+        m_id, public_url, size_kb = save_media_file_helper(data_url, "image")
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+    DB.setdefault("media", {})[m_id] = {
+        "id": m_id, "user": user["username"], "type": "image", "mode": "dm_img2img",
+        "prompt": prompt, "model": edit_model["name"], "aspect_ratio": "1:1",
+        "file_path": public_url, "size_kb": size_kb,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    }
+    msg_obj = {
+        "id": "dm_" + uuid.uuid4().hex[:8],
+        "sender": "NEXUS AI",
+        "type": "image",
+        "content": f"[Img2Img by @{user['username']}] {prompt}",
+        "media_url": public_url,
+        "file_path": public_url,
+        "media_id": m_id,
+        "timestamp": datetime.now().strftime("%H:%M")
+    }
+    if room_type == "dm":
+        msg_obj["receiver"] = target_user
+    else:
+        msg_obj["group_id"] = group_id
+    room_list.append(msg_obj)
+    _, _, new_bal = atomic_charge_credits(user["username"], est_cr, log_entry={
+        "model": edit_model["name"], "api_model_id": edit_model["api_model_id"],
+        "action": "dm_img2img", "media_count": 1, "raw_usd_cost": raw_u
+    })
+    return jsonify({"success": True, "message": msg_obj, "credits": new_bal})
+
+
 @app.route("/api/global/sync", methods=["GET"])
 @login_required
 def api_global_sync():
-    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
+    return jsonify({"error": "Global chat is disabled."}), 403
 
 
 @app.route("/api/global/send", methods=["POST"])
 @login_required
 def api_global_send():
-    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
+    return jsonify({"error": "Global chat is disabled."}), 403
 
 
 @app.route("/api/global/message/<msg_id>", methods=["DELETE"])
 @login_required
 def api_global_delete_message(msg_id):
-    return jsonify({"error": "Ortak sohbet kapatılmıştır."}), 403
+    return jsonify({"error": "Global chat is disabled."}), 403
 
 
 def get_dm_room_key(u1, u2):
@@ -3263,6 +4232,9 @@ def api_dm_list():
             continue
         rkey = get_dm_room_key(uname, u_key)
         room_msgs = DB["dms"].get(rkey, [])
+        # Module 6: Respect directory privacy toggle
+        if not u_obj.get("show_in_directory", True) and not is_admin and not room_msgs:
+            continue
         last_msg = room_msgs[-1] if room_msgs else None
         users_info.append({
             "username": u_key,
@@ -3283,7 +4255,7 @@ def api_dm_list():
         last_msg = gmsgs[-1] if gmsgs else None
         groups_info.append({
             "id": gid,
-            "name": grp.get("name", "Grup"),
+            "name": grp.get("name", "Group"),
             "creator": grp.get("creator", ""),
             "members": members,
             "last_message": (f"{last_msg.get('sender', '')}: {last_msg.get('content', '')}")[:40] if last_msg else "",
@@ -3549,7 +4521,11 @@ def api_generate_media():
         base_bypass_fee = int(DB["settings"].get("bypass_422_base_credit", 85))
         extra_bypass_cost = base_bypass_fee + int(bypass_model_obj.get("cost", 15))
 
-    ok, err, _ = check_and_deduct_credit(user, model_obj, extra_cost=extra_bypass_cost)
+    is_edit_mode = bool(source_media) and (media_type == "image")
+    est_credits, raw_usd = pricing_engine.calculate_media_charge(
+        model_obj, 1, DB, is_edit=is_edit_mode, extra_credits=extra_bypass_cost
+    )
+    ok, err = preflight_check_credit(user, model_obj, min_credits=est_credits)
     if not ok:
         return jsonify({"error": err}), 403
 
@@ -3561,8 +4537,7 @@ def api_generate_media():
 
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
-        refund_credit(user, model_obj, extra_cost=extra_bypass_cost)
-        return jsonify({"error": "Venice API Anahtarı bulunamadı!"}), 400
+        return jsonify({"error": "Venice API key is not configured."}), 400
 
     endpoint = model_obj.get("endpoint_override") or (
         DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
@@ -3600,17 +4575,14 @@ def api_generate_media():
             )
 
         if api_err or not data_url:
-            refund_credit(user, model_obj, extra_cost=extra_bypass_cost)
-            return jsonify({"error": api_err or "Medya üretilemedi, krediniz iade edildi."}), 400
+            return jsonify({"error": api_err or "Media generation failed. No credits charged."}), 400
     except Exception as e:
-        refund_credit(user, model_obj, extra_cost=extra_bypass_cost)
-        return jsonify({"error": f"API Bağlantı Hatası: {str(e)}"}), 500
+        return jsonify({"error": f"API Connection Error: {str(e)}"}), 500
 
     try:
         media_id, public_url, size_kb = save_media_file_helper(data_url, media_type)
     except Exception as e:
-        refund_credit(user, model_obj, extra_cost=extra_bypass_cost)
-        return jsonify({"error": f"Dosya kayıt hatası: {str(e)}"}), 500
+        return jsonify({"error": f"File save error: {str(e)}"}), 500
 
     media_item = {
         "id": media_id,
@@ -3626,12 +4598,15 @@ def api_generate_media():
     }
 
     DB.setdefault("media", {})[media_id] = media_item
-    save_db()
+    _, _, new_bal = atomic_charge_credits(user["username"], est_credits, log_entry={
+        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "action": mode, "media_count": 1, "raw_usd_cost": raw_usd
+    })
 
     return jsonify({
         "success": True,
         "media": media_item | {"preview_url": public_url},
-        "credits": user["credits"]
+        "credits": new_bal
     })
 
 
@@ -3670,11 +4645,17 @@ def can_user_access_media(user, filename):
     for achat in DB.get("assistant_chats", {}).values():
         if achat.get("user") != uname:
             continue
+        for sf in (achat.get("session_files") or []):
+            if isinstance(sf, dict) and _extract_media_basename(sf.get("media_url")) == safe_name:
+                return True
         for msg in achat.get("messages", []):
             if _extract_media_basename(msg.get("media_url")) == safe_name:
                 return True
             for att in (msg.get("attachments") or []):
-                if isinstance(att, dict) and _extract_media_basename(att.get("file_path") or att.get("url")) == safe_name:
+                if isinstance(att, dict) and _extract_media_basename(att.get("media_url") or att.get("file_path") or att.get("url")) == safe_name:
+                    return True
+            for gf in (msg.get("generated_files") or []):
+                if isinstance(gf, dict) and _extract_media_basename(gf.get("url")) == safe_name:
                     return True
 
     for rkey, msgs in DB.get("dms", {}).items():
@@ -3761,15 +4742,76 @@ def api_admin_state():
         ram_items.append({"id": aid, "category": "assistant_chat", "size_kb": sz, "label": f"Ast: {a.get('title')} ({a.get('user')})"})
     for mid, m in DB.get("media", {}).items():
         fp = clean_media_path(m.get("file_path", ""))
-        ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Medya: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
+        ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Media: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
+
+    # Sanitize users so password_hash / recovery_key_hash are never sent to admin UI
+    safe_users = {
+        uname: security_utils.sanitize_user_for_client(u, include_admin_fields=True)
+        for uname, u in DB.get("users", {}).items()
+    }
+    enriched_models = [pricing_engine.enrich_model_with_pricing(m, DB) for m in DB.get("models", [])]
+    safe_db = dict(DB)
+    safe_db["users"] = safe_users
+    safe_db["models"] = enriched_models
 
     return jsonify({
         "ram_usage_mb": get_ram_usage_mb(),
         "ram_limit_mb": 512,
-        "db": DB,
+        "db": safe_db,
+        "pricing_config": pricing_engine.get_pricing_config(DB),
+        "usage_logs": list(reversed(DB.get("usage_logs", [])[-200:])),
         "ram_items": ram_items,
         "venice_balance": get_venice_api_balance()
     })
+
+
+@app.route("/api/admin/pricing/sync", methods=["POST"])
+@admin_required
+def api_admin_pricing_sync():
+    data = request.json or {}
+    add_missing = bool(data.get("add_missing", False))
+    with db_lock:
+        result = pricing_engine.sync_venice_pricing(DB, add_missing=add_missing)
+        if result.get("success"):
+            save_db_unlocked()
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+@app.route("/api/admin/pricing/config", methods=["POST"])
+@admin_required
+def api_admin_pricing_config():
+    data = request.json or {}
+    with db_lock:
+        if "credit_per_usd" in data:
+            val = max(1, int(float(data["credit_per_usd"])))
+            DB["settings"]["credit_per_usd"] = str(val)
+        if "profit_margin" in data:
+            val = max(0.1, round(float(data["profit_margin"]), 4))
+            DB["settings"]["profit_margin"] = str(val)
+        if "pricing_auto_sync_hours" in data:
+            val = max(0, int(float(data["pricing_auto_sync_hours"])))
+            DB["settings"]["pricing_auto_sync_hours"] = str(val)
+        if "max_images_per_turn" in data:
+            val = max(1, min(8, int(float(data["max_images_per_turn"]))))
+            DB["settings"]["max_images_per_turn"] = str(val)
+        pricing_engine.refresh_all_model_costs(DB)
+        save_db_unlocked()
+    return jsonify({
+        "success": True,
+        "pricing_config": pricing_engine.get_pricing_config(DB),
+        "models": [pricing_engine.enrich_model_with_pricing(m, DB) for m in DB["models"]]
+    })
+
+
+@app.route("/api/admin/usage-logs", methods=["GET"])
+@admin_required
+def api_admin_usage_logs():
+    user_filter = (request.args.get("username") or "").strip().lower()
+    logs = list(reversed(DB.get("usage_logs", [])))
+    if user_filter:
+        logs = [l for l in logs if user_filter in str(l.get("username", "")).lower()]
+    return jsonify({"success": True, "logs": logs[:300]})
 
 
 @app.route("/api/admin/access-keys", methods=["GET", "POST"])
@@ -3788,7 +4830,7 @@ def api_admin_access_keys():
     manual_key = (data.get("key") or "").strip()
     if manual_key:
         if manual_key in DB["access_keys"]:
-            return jsonify({"error": "Bu anahtar zaten mevcut."}), 400
+            return jsonify({"error": "This access key already exists."}), 400
         new_key = manual_key
     else:
         new_key = "nx_" + secrets.token_urlsafe(24)
@@ -3829,6 +4871,7 @@ def api_admin_update_settings():
     for k, v in (request.json or {}).get("settings", {}).items():
         if str(k).strip():
             DB["settings"][str(k).strip()] = str(v)
+    pricing_engine.refresh_all_model_costs(DB)
     save_db()
     return jsonify({"success": True, "settings": DB["settings"]})
 
@@ -3848,26 +4891,39 @@ def api_admin_save_user():
     data = request.json or {}
     username = (data.get("username") or "").strip()
     if not username:
-        return jsonify({"error": "Kullanıcı adı gerekli."}), 400
+        return jsonify({"error": "Username is required."}), 400
 
     existing = DB["users"].get(username, {})
-    allowed = data.get("allowed_models", ["*"])
+    allowed = data.get("allowed_models", existing.get("allowed_models", ["*"]))
     if isinstance(allowed, str):
         allowed = [x.strip() for x in allowed.split(",") if x.strip()] or ["*"]
 
-    DB["users"][username] = {
+    new_plain_pw = (data.get("password") or "").strip()
+    if new_plain_pw:
+        pw_hash = security_utils.hash_secret(new_plain_pw)
+    elif existing.get("password_hash"):
+        pw_hash = existing["password_hash"]
+    else:
+        pw_hash = security_utils.hash_secret("456456456" if username == "Admin" else "1234")
+
+    rec = {
         "username": username,
-        "password": (data.get("password") or existing.get("password") or "456456456") if username == "Admin" else (data.get("password") or existing.get("password") or "1234"),
+        "password_hash": pw_hash,
         "role": "admin" if username == "Admin" else data.get("role", existing.get("role", "user")),
-        "credits": int(data.get("credits", existing.get("credits", 100))),
+        "credits": int(data.get("credits", existing.get("credits", 10000))),
         "char_limit": int(data.get("char_limit", existing.get("char_limit", 3))),
         "train_limit": int(data.get("train_limit", existing.get("train_limit", 1))),
         "allowed_models": allowed,
         "banned": False if username == "Admin" else bool(data.get("banned", existing.get("banned", False))),
         "persona_name": existing.get("persona_name", username),
-        "persona_desc": existing.get("persona_desc", "Maceracı"),
+        "persona_desc": existing.get("persona_desc", "Adventurer"),
+        "show_in_directory": existing.get("show_in_directory", True),
+        "preferences": existing.get("preferences", {}),
         "created_at": existing.get("created_at", datetime.now().strftime("%Y-%m-%d %H:%M"))
     }
+    if existing.get("recovery_key_hash"):
+        rec["recovery_key_hash"] = existing["recovery_key_hash"]
+    DB["users"][username] = rec
     save_db()
     return jsonify({"success": True})
 
@@ -3876,11 +4932,20 @@ def api_admin_save_user():
 @admin_required
 def api_admin_delete_user(username):
     if username == "Admin":
-        return jsonify({"error": "Kurucu hesap silinemez!"}), 400
+        return jsonify({"error": "Founder account cannot be deleted."}), 400
     if username in DB["users"]:
         del DB["users"][username]
         save_db()
     return jsonify({"success": True})
+
+
+def _opt_float(val):
+    if val is None or str(val).strip() == "":
+        return None
+    try:
+        return round(float(val), 6)
+    except Exception:
+        return None
 
 
 @app.route("/api/admin/models", methods=["POST"])
@@ -3888,15 +4953,33 @@ def api_admin_delete_user(username):
 def api_admin_save_model():
     data = request.json or {}
     mid = data.get("id") or ("mdl_" + uuid.uuid4().hex[:6])
-    model_obj = {
+    existing = next((m for m in DB["models"] if m["id"] == mid), {})
+
+    model_obj = dict(existing)
+    model_obj.update({
         "id": mid,
-        "name": (data.get("name") or "Yeni Model").strip(),
-        "api_model_id": (data.get("api_model_id") or "venice-uncensored").strip(),
-        "type": data.get("type", "chat"),
-        "cost": int(data.get("cost", 1)),
-        "endpoint_override": (data.get("endpoint_override") or "").strip(),
-        "active": bool(data.get("active", True))
-    }
+        "name": (data.get("name") or existing.get("name") or "New Model").strip(),
+        "api_model_id": (data.get("api_model_id") or existing.get("api_model_id") or "venice-uncensored").strip(),
+        "type": data.get("type", existing.get("type", "chat")),
+        "cost": max(1, int(data.get("cost", existing.get("cost", 1)) or 1)),
+        "endpoint_override": (data.get("endpoint_override") if "endpoint_override" in data else existing.get("endpoint_override", "")).strip(),
+        "active": bool(data.get("active", existing.get("active", True))),
+        "manual_override": bool(data.get("manual_override", existing.get("manual_override", False)))
+    })
+    if "input_usd_per_1m" in data:
+        model_obj["input_usd_per_1m"] = _opt_float(data.get("input_usd_per_1m"))
+    if "output_usd_per_1m" in data:
+        model_obj["output_usd_per_1m"] = _opt_float(data.get("output_usd_per_1m"))
+    if "unit_usd" in data:
+        model_obj["unit_usd"] = _opt_float(data.get("unit_usd"))
+    if "edit_usd" in data:
+        model_obj["edit_usd"] = _opt_float(data.get("edit_usd"))
+
+    info = pricing_engine.compute_model_display_credits(model_obj, DB)
+    model_obj["cost"] = info["cost"]
+    if "edit_cost" in info:
+        model_obj["edit_cost"] = info["edit_cost"]
+
     replaced = False
     for i, m in enumerate(DB["models"]):
         if m["id"] == mid:
@@ -3906,7 +4989,22 @@ def api_admin_save_model():
     if not replaced:
         DB["models"].append(model_obj)
     save_db()
-    return jsonify({"success": True})
+    return jsonify({"success": True, "model": pricing_engine.enrich_model_with_pricing(model_obj, DB)})
+
+
+@app.route("/api/admin/models/<mid>/toggle", methods=["POST"])
+@admin_required
+def api_admin_toggle_model(mid):
+    data = request.json or {}
+    field = data.get("field")
+    if field not in ("active", "manual_override"):
+        return jsonify({"error": "Invalid toggle field."}), 400
+    for m in DB["models"]:
+        if m["id"] == mid:
+            m[field] = bool(data.get("value", not m.get(field, False)))
+            save_db()
+            return jsonify({"success": True, "model": pricing_engine.enrich_model_with_pricing(m, DB)})
+    return jsonify({"error": "Model not found."}), 404
 
 
 @app.route("/api/admin/models/<mid>", methods=["DELETE"])
@@ -3947,7 +5045,10 @@ def api_admin_ram_delete():
 @app.route("/api/admin/db/export", methods=["GET"])
 @admin_required
 def api_admin_export_db():
-    json_bytes = json.dumps(DB, ensure_ascii=False, indent=2).encode("utf-8")
+    # Ensure zero plain-text passwords or recovery keys exist in backup export
+    export_copy = json.loads(json.dumps(DB, ensure_ascii=False))
+    security_utils.migrate_users_security(export_copy)
+    json_bytes = json.dumps(export_copy, ensure_ascii=False, indent=2).encode("utf-8")
     return send_file(
         BytesIO(json_bytes),
         mimetype="application/json",

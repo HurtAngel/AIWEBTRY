@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
-    <title>AETHER // Admin Panel</title>
+    <title>NEXUS AI // Admin Panel</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,9 +45,7 @@
             font-feature-settings: "cv02", "cv03", "cv04", "cv11";
             margin: 0;
         }
-        body {
-            overflow-x: clip;
-        }
+        body { overflow-x: clip; }
         h1, h2, h3, h4 {
             font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
             letter-spacing: -0.015em;
@@ -78,9 +76,7 @@
             border: 1px solid var(--border-subtle);
             transition: background-color 0.18s var(--ease-smooth), border-color 0.18s var(--ease-smooth);
         }
-        .card-surface:hover {
-            border-color: rgba(255, 255, 255, 0.13);
-        }
+        .card-surface:hover { border-color: rgba(255, 255, 255, 0.13); }
 
         .btn-primary {
             background-color: #eceef1;
@@ -90,6 +86,7 @@
         }
         .btn-primary:hover { background-color: #ffffff; }
         .btn-primary:active { transform: scale(0.97); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
         .btn-surface {
             background-color: var(--bg-elevated);
@@ -125,14 +122,48 @@
             transition: background-color 0.16s var(--ease-smooth), color 0.16s var(--ease-smooth), transform 0.14s var(--ease-smooth);
             cursor: pointer;
         }
-        .icon-btn:hover {
-            background-color: rgba(255, 255, 255, 0.08);
+        .icon-btn:hover { background-color: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+        .icon-btn:active { transform: scale(0.92); }
+        .icon-btn-danger:hover { background-color: rgba(242, 139, 130, 0.14); color: var(--danger); }
+
+        .admin-tab {
+            padding: 7px 14px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--text-secondary);
+            background: transparent;
+            border: 1px solid transparent;
+            transition: all 0.16s var(--ease-smooth);
+            white-space: nowrap;
+        }
+        .admin-tab:hover { color: var(--text-primary); background-color: rgba(255,255,255,0.05); }
+        .admin-tab.active {
+            background-color: var(--bg-elevated);
+            border-color: var(--border-subtle);
             color: var(--text-primary);
         }
-        .icon-btn:active { transform: scale(0.92); }
-        .icon-btn-danger:hover {
-            background-color: rgba(242, 139, 130, 0.14);
-            color: var(--danger);
+
+        .toggle-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            font-size: 11px;
+            font-weight: 500;
+            border: 1px solid var(--border-subtle);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .toggle-pill.on {
+            background-color: rgba(168, 199, 250, 0.14);
+            border-color: rgba(168, 199, 250, 0.35);
+            color: var(--accent);
+        }
+        .toggle-pill.off {
+            background-color: rgba(255, 255, 255, 0.04);
+            color: var(--text-muted);
         }
 
         ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -143,15 +174,15 @@
 </head>
 <body class="min-h-screen flex flex-col selection:bg-[#a8c7fa]/30 selection:text-white">
 
-    <!-- ÜST BAR -->
-    <header class="panel-surface h-16 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-30 border-x-0 border-t-0">
+    <!-- HEADER -->
+    <header class="panel-surface min-h-[64px] px-4 lg:px-6 py-2 flex items-center justify-between gap-3 sticky top-0 z-30 border-x-0 border-t-0">
         <div class="flex items-center gap-3 min-w-0">
             <a href="/" class="icon-btn w-9 h-9 shrink-0" title="Back to App" aria-label="Back to App">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="5" y1="12" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
             </a>
             <div class="min-w-0">
-                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">AETHER // Admin Panel</h1>
-                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">System Settings, Models, Users, Keys & Backups</p>
+                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">NEXUS AI // Admin Panel</h1>
+                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">Pricing &amp; AI Sync, Usage Logs, Users, Keys &amp; Backups</p>
             </div>
         </div>
 
@@ -170,148 +201,282 @@
         </div>
     </header>
 
+    <!-- SUB-NAV TABS -->
+    <div class="border-b border-white/[0.07] bg-[#131417] px-4 lg:px-6 py-2 sticky top-16 z-20 overflow-x-auto">
+        <div class="max-w-7xl mx-auto flex items-center gap-1.5">
+            <button onclick="switchAdminSection('pricing')" id="admTab_pricing" class="admin-tab active">Pricing &amp; AI Sync</button>
+            <button onclick="switchAdminSection('logs')" id="admTab_logs" class="admin-tab">Usage Logs</button>
+            <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Users &amp; Access Keys</button>
+            <button onclick="switchAdminSection('system')" id="admTab_system" class="admin-tab">System, RAM &amp; Backups</button>
+        </div>
+    </div>
+
     <main class="max-w-7xl w-full mx-auto p-4 lg:p-6 space-y-5">
 
-        <!-- 1. BÖLÜM: SİSTEM JSON YEDEĞİ, MEDYA JSON YEDEĞİ & RAM YÖNETİCİSİ -->
-        <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div class="panel-surface rounded-3xl p-5 space-y-4">
-                <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">System &amp; Text JSON Backup</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-1">Export or restore users, characters, chats, models, and system settings.</p>
-                </div>
-                <div class="grid grid-cols-2 gap-2">
-                    <a href="/api/admin/db/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-primary font-semibold text-xs">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                        <span>Export</span>
-                    </a>
-                    <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs cursor-pointer">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-                        <span>Import</span>
-                        <input type="file" accept=".json" onchange="uploadDbJson(this)" class="hidden">
-                    </label>
+        <!-- SECTION 1: PRICING & AI SYNC (MODULE 1) -->
+        <div id="admSec_pricing" class="space-y-5">
+            <!-- Global Conversion, Profit Margin & Sync Controls -->
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Venice AI Pricing &amp; Margin Engine</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Sync live USD rates from Venice AI, configure credit conversion &amp; profit margin, and manage manual overrides.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label class="flex items-center gap-1.5 text-xs text-[#9aa0a6] px-2 cursor-pointer">
+                            <input id="syncAddMissing" type="checkbox" class="rounded accent-[#a8c7fa]">
+                            <span>Import new models (inactive)</span>
+                        </label>
+                        <button id="btnVeniceSync" onclick="syncVenicePricingNow()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs flex items-center gap-2">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                            <span>Sync Prices from Venice Now</span>
+                        </button>
+                    </div>
                 </div>
 
-                <div class="border-t border-white/[0.08] pt-4 space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-[#141518] border border-white/[0.06] p-4 rounded-2xl">
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Base Rate (Credits per $1 USD)</label>
+                        <input id="cfgCreditPerUsd" type="number" min="1" step="1000" value="100000" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Profit Margin Multiplier</label>
+                        <input id="cfgProfitMargin" type="number" min="0.1" step="0.05" value="1.25" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Periodic Auto-Sync</label>
+                        <select id="cfgAutoSyncHours" class="w-full rounded-xl px-3 py-2 text-xs">
+                            <option value="0">Off (Manual Only)</option>
+                            <option value="6">Every 6 Hours</option>
+                            <option value="12">Every 12 Hours</option>
+                            <option value="24">Every 24 Hours</option>
+                        </select>
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Max Images / Turn</label>
+                        <input id="cfgMaxImages" type="number" min="1" max="8" value="4" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="flex flex-col justify-end">
+                        <button onclick="savePricingConfig()" class="w-full py-2 px-4 rounded-xl btn-surface font-semibold text-xs">Apply Pricing Config</button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] px-1">
+                    <span id="pricingSyncStatus">Last Sync: Never</span>
+                    <span id="pricingFormulaPreview" class="font-mono text-[#eceef1]">$1.00 = 100,000 cr · Margin 1.25x</span>
+                </div>
+            </section>
+
+            <!-- Model Add/Edit & Pricing Table -->
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex items-center justify-between">
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">AI Model Pool &amp; Live Credit Costs</h2>
+                    <button onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs">Clear Form</button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
+                    <input id="mName" type="text" placeholder="Display Name" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="mApiId" type="text" placeholder="Venice API Model ID" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <select id="mType" class="rounded-xl px-3 py-2 text-xs">
+                        <option value="chat">Chat / RP Model</option>
+                        <option value="image">Image Model</option>
+                        <option value="video">Video Model</option>
+                    </select>
+                    <input id="mEndpoint" type="text" placeholder="Custom Endpoint (Optional)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="mInUsd" type="number" step="0.0001" placeholder="Input USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mOutUsd" type="number" step="0.0001" placeholder="Output USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mUnitUsd" type="number" step="0.0001" placeholder="Unit USD (Image/Video)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mEditUsd" type="number" step="0.0001" placeholder="Img2Img Edit USD" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mCost" type="number" placeholder="Fallback Credits" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
+                        <input id="mManualOverride" type="checkbox" class="accent-[#a8c7fa]">
+                        <span>Manual Override Lock</span>
+                    </label>
+                    <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
+                        <input id="mActive" type="checkbox" checked class="accent-[#a8c7fa]">
+                        <span>Active</span>
+                    </label>
+                    <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Add / Update Model</button>
+                </div>
+
+                <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
+                            <tr>
+                                <th class="py-2.5 px-3 font-medium">Model ID</th>
+                                <th class="py-2.5 px-3 font-medium">Display Name</th>
+                                <th class="py-2.5 px-3 font-medium">Type</th>
+                                <th class="py-2.5 px-3 font-medium">Raw USD Cost</th>
+                                <th class="py-2.5 px-3 font-medium">User Credit Cost</th>
+                                <th class="py-2.5 px-3 font-medium">Override</th>
+                                <th class="py-2.5 px-3 font-medium">Status</th>
+                                <th class="py-2.5 px-3 font-medium text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modelsTableBody" class="divide-y divide-white/[0.05]"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- SECTION 2: USAGE LOGS (MODULE 1) -->
+        <div id="admSec_logs" class="hidden space-y-5">
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                        <h3 class="font-semibold text-sm text-[#eceef1]">Media JSON Backup</h3>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Export or restore generated images and videos as a separate JSON bundle.</p>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Token &amp; Media Usage Logs</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Per-user audit log of real token counts, media units, credits charged, and raw USD provider cost.</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input id="usageLogFilter" type="text" placeholder="Filter by username..." oninput="renderUsageLogs()" class="rounded-xl px-3 py-2 text-xs w-48">
+                        <button onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium">Refresh</button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
+                            <tr>
+                                <th class="py-2.5 px-3 font-medium">Date</th>
+                                <th class="py-2.5 px-3 font-medium">User</th>
+                                <th class="py-2.5 px-3 font-medium">Model</th>
+                                <th class="py-2.5 px-3 font-medium">Usage</th>
+                                <th class="py-2.5 px-3 font-medium">Credits</th>
+                                <th class="py-2.5 px-3 font-medium">Raw USD</th>
+                            </tr>
+                        </thead>
+                        <tbody id="usageLogsBody" class="divide-y divide-white/[0.05]"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- SECTION 3: USERS & ACCESS KEYS (MODULE 2 + EXISTING) -->
+        <div id="admSec_users" class="hidden space-y-5">
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Users, Roles, Credits &amp; Security</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">All passwords and recovery keys are one-way bcrypt hashed. Leave password blank when editing to keep existing hash.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
+                    <input id="uName" type="text" placeholder="Username" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uPass" type="password" placeholder="New Password (opt.)" class="rounded-xl px-3 py-2 text-xs">
+                    <select id="uRole" class="rounded-xl px-3 py-2 text-xs">
+                        <option value="user">Standard</option>
+                        <option value="vip">VIP</option>
+                        <option value="admin">Admin</option>
+                    </select>
+                    <input id="uCredits" type="number" placeholder="Credits" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uCharLimit" type="number" placeholder="Character Limit" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uTrainLimit" type="number" placeholder="Train Limit" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uModels" type="text" placeholder="Allowed Models (*)" class="rounded-xl px-3 py-2 text-xs">
+                </div>
+                <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Create / Update User</button>
+
+                <div id="usersList" class="space-y-2"></div>
+            </section>
+
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Access Keys &amp; Authorized Devices</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Generate random or manual one-time access keys and manage authorized devices.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <input id="manualAccessKeyInput" type="text" placeholder="Manual key (optional)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
+                        <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Add Manual</button>
+                        <button onclick="generateAccessKey(false)" class="px-4 py-2 rounded-2xl btn-primary font-semibold text-xs shrink-0 flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                            <span>Generate Random</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div class="space-y-2">
+                        <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Generated One-Time Keys</h3>
+                        <div id="accessKeysList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+                    </div>
+                    <div class="space-y-2">
+                        <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Authorized Devices</h3>
+                        <div id="authorizedDevicesList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- SECTION 4: SYSTEM, RAM & BACKUPS -->
+        <div id="admSec_system" class="hidden space-y-5">
+            <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div class="panel-surface rounded-3xl p-5 space-y-4">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">System &amp; Text JSON Backup</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-1">Export or restore users (hashed passwords only), characters, chats, models, and settings.</p>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
-                        <a href="/api/admin/media/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs">
-                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                        <a href="/api/admin/db/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-primary font-semibold text-xs">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                             <span>Export</span>
                         </a>
                         <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs cursor-pointer">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
                             <span>Import</span>
-                            <input type="file" accept=".json" onchange="uploadMediaJson(this)" class="hidden">
+                            <input type="file" accept=".json" onchange="uploadDbJson(this)" class="hidden">
                         </label>
                     </div>
-                </div>
-            </div>
 
-            <div class="lg:col-span-2 panel-surface rounded-3xl p-5 space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Live RAM &amp; Media Manager</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Inspect and delete chat records or generated media individually.</p>
+                    <div class="border-t border-white/[0.08] pt-4 space-y-3">
+                        <div>
+                            <h3 class="font-semibold text-sm text-[#eceef1]">Media JSON Backup</h3>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Export or restore generated images, videos, and PDFs as a separate bundle.</p>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <a href="/api/admin/media/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                                <span>Export</span>
+                            </a>
+                            <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs cursor-pointer">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                                <span>Import</span>
+                                <input type="file" accept=".json" onchange="uploadMediaJson(this)" class="hidden">
+                            </label>
+                        </div>
                     </div>
-                    <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5">
-                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                        <span>Delete All Media</span>
-                    </button>
                 </div>
-                <div id="ramItemsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
-            </div>
-        </section>
 
-        <!-- 2. BÖLÜM: GİRİŞ ANAHTARLARI & TANINAN CİHAZLAR -->
-        <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Access Keys &amp; Authorized Devices</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Generate random or manual one-time access keys and manage authorized devices.</p>
+                <div class="lg:col-span-2 panel-surface rounded-3xl p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="font-semibold text-[15px] text-[#eceef1]">Live RAM &amp; Media Manager</h2>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Inspect and delete chat records or generated media individually.</p>
+                        </div>
+                        <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                            <span>Delete All Media</span>
+                        </button>
+                    </div>
+                    <div id="ramItemsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 shrink-0">
-                    <input id="manualAccessKeyInput" type="text" placeholder="Manual key (optional)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
-                    <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Add Manual</button>
-                    <button onclick="generateAccessKey(false)" class="px-4 py-2 rounded-2xl btn-primary font-semibold text-xs shrink-0 flex items-center gap-1.5">
-                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                        <span>Generate Random</span>
-                    </button>
+            </section>
+
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Dynamic System Settings</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Edit API keys (venice_api_key), memory limits, UI labels, and system prompts in real time.</p>
+                    </div>
+                    <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Save All Settings</button>
                 </div>
-            </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div class="space-y-2">
-                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Generated One-Time Keys</h3>
-                    <div id="accessKeysList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+                <div class="flex flex-col sm:flex-row gap-2 bg-[#141518] border border-white/[0.06] p-3 rounded-2xl">
+                    <input id="newSettingKey" type="text" placeholder="New setting key..." class="sm:w-1/3 rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="newSettingVal" type="text" placeholder="Value" class="flex-1 rounded-xl px-3 py-2 text-xs">
+                    <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Add</button>
                 </div>
-                <div class="space-y-2">
-                    <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Authorized Devices</h3>
-                    <div id="authorizedDevicesList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
-                </div>
-            </div>
-        </section>
 
-        <!-- 3. BÖLÜM: MODEL HAVUZU VE KREDİ MALİYETLERİ -->
-        <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <h2 class="font-semibold text-[15px] text-[#eceef1]">AI Model Pool &amp; Credit Costs</h2>
-            <div class="grid grid-cols-1 md:grid-cols-6 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                <input id="mName" type="text" placeholder="Display Name" class="rounded-xl px-3 py-2 text-xs">
-                <input id="mApiId" type="text" placeholder="API Model ID" class="rounded-xl px-3 py-2 text-xs">
-                <select id="mType" class="rounded-xl px-3 py-2 text-xs">
-                    <option value="chat">Chat / RP Model</option>
-                    <option value="image">Image Model</option>
-                    <option value="video">Video Model</option>
-                </select>
-                <input id="mCost" type="number" placeholder="Credit Cost" class="rounded-xl px-3 py-2 text-xs">
-                <input id="mEndpoint" type="text" placeholder="Custom Endpoint (Optional)" class="rounded-xl px-3 py-2 text-xs">
-                <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Add / Update</button>
-            </div>
-
-            <div id="modelsTable" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3"></div>
-        </section>
-
-        <!-- 4. BÖLÜM: KULLANICI YÖNETİMİ, KREDİ VE ÖZEL KOTALAR -->
-        <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <h2 class="font-semibold text-[15px] text-[#eceef1]">Users, Roles, Credits &amp; Model Limits</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                <input id="uName" type="text" placeholder="Username" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uPass" type="text" placeholder="Password" class="rounded-xl px-3 py-2 text-xs">
-                <select id="uRole" class="rounded-xl px-3 py-2 text-xs">
-                    <option value="user">Standard</option>
-                    <option value="vip">VIP</option>
-                    <option value="admin">Admin</option>
-                </select>
-                <input id="uCredits" type="number" placeholder="Credits" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uCharLimit" type="number" placeholder="Character Limit" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uTrainLimit" type="number" placeholder="Train Limit" class="rounded-xl px-3 py-2 text-xs">
-                <input id="uModels" type="text" placeholder="Allowed Models (*)" class="rounded-xl px-3 py-2 text-xs">
-            </div>
-            <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Create / Update User</button>
-
-            <div id="usersList" class="space-y-2"></div>
-        </section>
-
-        <!-- 5. BÖLÜM: DİNAMİK DEĞİŞKENLER -->
-        <section class="panel-surface rounded-3xl p-5 space-y-4">
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Dynamic System Settings</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Edit API keys, memory limits, UI labels, and system prompts in real time.</p>
-                </div>
-                <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Save All Settings</button>
-            </div>
-
-            <div class="flex flex-col sm:flex-row gap-2 bg-[#141518] border border-white/[0.06] p-3 rounded-2xl">
-                <input id="newSettingKey" type="text" placeholder="New setting key..." class="sm:w-1/3 rounded-xl px-3 py-2 text-xs font-mono">
-                <input id="newSettingVal" type="text" placeholder="Value" class="flex-1 rounded-xl px-3 py-2 text-xs">
-                <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Add</button>
-            </div>
-
-            <div id="settingsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-        </section>
+                <div id="settingsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+            </section>
+        </div>
 
     </main>
 
@@ -337,10 +502,19 @@
             pencil: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
             trash: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
             copy: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
-            check: `<svg class="w-[15px] h-[15px] text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+            check: `<svg class="w-[15px] h-[15px] text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+            lock: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+            unlock: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`
         };
 
         let ADMIN_DATA = null;
+
+        function switchAdminSection(sec) {
+            ["pricing", "logs", "users", "system"].forEach(s => {
+                document.getElementById("admSec_" + s)?.classList.toggle("hidden", s !== sec);
+                document.getElementById("admTab_" + s)?.classList.toggle("active", s === sec);
+            });
+        }
 
         function escapeHtml(str) {
             if (str === null || str === undefined) return "";
@@ -367,11 +541,286 @@
                     : "$--";
             }
 
-            renderRamItems();
+            renderPricingConfig();
             renderModels();
+            renderUsageLogs();
             renderUsers();
-            renderSettings();
             renderAccessKeysAndDevices();
+            renderRamItems();
+            renderSettings();
+        }
+
+        function renderPricingConfig() {
+            const cfg = (ADMIN_DATA && ADMIN_DATA.pricing_config) || {};
+            const rate = cfg.credit_per_usd || 100000;
+            const margin = cfg.profit_margin || 1.25;
+            const autoHrs = cfg.pricing_auto_sync_hours || 0;
+            const maxImgs = cfg.max_images_per_turn || 4;
+            document.getElementById("cfgCreditPerUsd").value = rate;
+            document.getElementById("cfgProfitMargin").value = margin;
+            document.getElementById("cfgAutoSyncHours").value = String(autoHrs);
+            document.getElementById("cfgMaxImages").value = maxImgs;
+            document.getElementById("pricingSyncStatus").innerText = cfg.pricing_last_sync
+                ? `Last Sync: ${cfg.pricing_last_sync}`
+                : "Last Sync: Never";
+            document.getElementById("pricingFormulaPreview").innerText =
+                `$1.00 = ${Number(rate).toLocaleString()} cr · Margin ${Number(margin).toFixed(2)}x`;
+        }
+
+        async function savePricingConfig() {
+            const res = await fetch("/api/admin/pricing/config", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    credit_per_usd: Number(document.getElementById("cfgCreditPerUsd").value || 100000),
+                    profit_margin: Number(document.getElementById("cfgProfitMargin").value || 1.25),
+                    pricing_auto_sync_hours: Number(document.getElementById("cfgAutoSyncHours").value || 0),
+                    max_images_per_turn: Number(document.getElementById("cfgMaxImages").value || 4)
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) return alert(data.error || "Failed to save pricing config.");
+            await loadAdmin();
+        }
+
+        async function syncVenicePricingNow() {
+            const btn = document.getElementById("btnVeniceSync");
+            const addMissing = document.getElementById("syncAddMissing")?.checked ?? false;
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch("/api/admin/pricing/sync", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ add_missing: addMissing })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    return alert(data.error || "Venice pricing sync failed.");
+                }
+                alert(`Venice AI Sync Complete!\nFetched: ${data.fetched_total} models\nUpdated: ${data.updated}\nManual Locked (Skipped): ${data.skipped_locked}\nImported New: ${data.added}`);
+                await loadAdmin();
+            } catch (e) {
+                alert("Sync connection error: " + e.message);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        function renderModels() {
+            const tbody = document.getElementById("modelsTableBody");
+            const models = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
+            if (!models.length) {
+                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-[#6c727a]">No models configured. Add a model or click "Sync Prices from Venice Now".</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = models.map(m => {
+                const isChat = m.type === "chat";
+                let rawUsdStr = "--";
+                if (isChat) {
+                    const inU = m.input_usd_per_1m !== null && m.input_usd_per_1m !== undefined ? `$${Number(m.input_usd_per_1m).toFixed(3)}` : "--";
+                    const outU = m.output_usd_per_1m !== null && m.output_usd_per_1m !== undefined ? `$${Number(m.output_usd_per_1m).toFixed(3)}` : "--";
+                    rawUsdStr = `<span class="font-mono text-[#eceef1]">${inU} / ${outU}</span><span class="block text-[10px] text-[#6c727a]">per 1M in/out</span>`;
+                } else {
+                    const uU = m.unit_usd !== null && m.unit_usd !== undefined ? `$${Number(m.unit_usd).toFixed(4)}` : "--";
+                    const eU = m.edit_usd !== null && m.edit_usd !== undefined ? ` / edit $${Number(m.edit_usd).toFixed(4)}` : "";
+                    rawUsdStr = `<span class="font-mono text-[#eceef1]">${uU}</span><span class="block text-[10px] text-[#6c727a]">per unit${eU}</span>`;
+                }
+
+                let creditStr = "";
+                if (isChat) {
+                    const inC = m.credits_per_1k_input || m.cost || 1;
+                    const outC = m.credits_per_1k_output || m.cost || 1;
+                    creditStr = `<span class="font-semibold text-[#eceef1] tabular-nums">${Number(m.cost || 1).toLocaleString()} cr</span><span class="block text-[10px] text-[#9aa0a6] tabular-nums">In ${inC} / Out ${outC} per 1K</span>`;
+                } else {
+                    const edC = m.edit_cost && m.edit_cost !== m.cost ? ` · Edit ${m.edit_cost}` : "";
+                    creditStr = `<span class="font-semibold text-[#eceef1] tabular-nums">${Number(m.cost || 1).toLocaleString()} cr</span><span class="block text-[10px] text-[#9aa0a6]">per unit${edC}</span>`;
+                }
+
+                const tagsHtml = (m.tags || []).map(t => `<span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#a8c7fa]">${escapeHtml(t)}</span>`).join(" ");
+                const lockOn = !!m.manual_override;
+                const activeOn = m.active !== false;
+
+                return `
+                <tr class="hover:bg-white/[0.02]">
+                    <td class="py-2.5 px-3">
+                        <div class="font-mono text-[11px] text-[#eceef1]">${escapeHtml(m.api_model_id)}</div>
+                        ${tagsHtml ? `<div class="flex flex-wrap gap-1 mt-1">${tagsHtml}</div>` : ""}
+                    </td>
+                    <td class="py-2.5 px-3 font-medium text-[#eceef1]">${escapeHtml(m.name)}</td>
+                    <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] uppercase text-[10px] text-[#9aa0a6]">${escapeHtml(m.type)}</span></td>
+                    <td class="py-2.5 px-3">${rawUsdStr}</td>
+                    <td class="py-2.5 px-3">${creditStr}</td>
+                    <td class="py-2.5 px-3">
+                        <button onclick="toggleModelField('${escapeHtml(m.id)}', 'manual_override', ${!lockOn})" class="toggle-pill ${lockOn ? 'on' : 'off'}" title="Lock manual USD price against Venice sync">
+                            ${lockOn ? ICON.lock : ICON.unlock}
+                            <span>${lockOn ? 'Locked' : 'Auto'}</span>
+                        </button>
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <button onclick="toggleModelField('${escapeHtml(m.id)}', 'active', ${!activeOn})" class="toggle-pill ${activeOn ? 'on' : 'off'}">
+                            <span>${activeOn ? 'Active' : 'Passive'}</span>
+                        </button>
+                    </td>
+                    <td class="py-2.5 px-3 text-right">
+                        <div class="inline-flex items-center gap-1">
+                            <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Edit Model" aria-label="Edit">${ICON.pencil}</button>
+                            <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Model" aria-label="Delete">${ICON.trash}</button>
+                        </div>
+                    </td>
+                </tr>`;
+            }).join("");
+        }
+
+        function resetModelForm() {
+            const nameEl = document.getElementById("mName");
+            nameEl.dataset.editId = "";
+            nameEl.value = "";
+            document.getElementById("mApiId").value = "";
+            document.getElementById("mType").value = "chat";
+            document.getElementById("mEndpoint").value = "";
+            document.getElementById("mInUsd").value = "";
+            document.getElementById("mOutUsd").value = "";
+            document.getElementById("mUnitUsd").value = "";
+            document.getElementById("mEditUsd").value = "";
+            document.getElementById("mCost").value = "";
+            document.getElementById("mManualOverride").checked = false;
+            document.getElementById("mActive").checked = true;
+        }
+
+        function fillModelForm(id) {
+            const m = (ADMIN_DATA.db.models || []).find(x => x.id === id);
+            if (!m) return;
+            document.getElementById("mName").value = m.name || "";
+            document.getElementById("mApiId").value = m.api_model_id || "";
+            document.getElementById("mType").value = m.type || "chat";
+            document.getElementById("mCost").value = m.cost || 1;
+            document.getElementById("mEndpoint").value = m.endpoint_override || "";
+            document.getElementById("mInUsd").value = m.input_usd_per_1m ?? "";
+            document.getElementById("mOutUsd").value = m.output_usd_per_1m ?? "";
+            document.getElementById("mUnitUsd").value = m.unit_usd ?? "";
+            document.getElementById("mEditUsd").value = m.edit_usd ?? "";
+            document.getElementById("mManualOverride").checked = !!m.manual_override;
+            document.getElementById("mActive").checked = m.active !== false;
+            document.getElementById("mName").dataset.editId = m.id;
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
+        async function saveModel() {
+            const nameEl = document.getElementById("mName");
+            await fetch("/api/admin/models", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    id: nameEl.dataset.editId || undefined,
+                    name: nameEl.value,
+                    api_model_id: document.getElementById("mApiId").value,
+                    type: document.getElementById("mType").value,
+                    cost: document.getElementById("mCost").value || 1,
+                    endpoint_override: document.getElementById("mEndpoint").value,
+                    input_usd_per_1m: document.getElementById("mInUsd").value,
+                    output_usd_per_1m: document.getElementById("mOutUsd").value,
+                    unit_usd: document.getElementById("mUnitUsd").value,
+                    edit_usd: document.getElementById("mEditUsd").value,
+                    manual_override: document.getElementById("mManualOverride").checked,
+                    active: document.getElementById("mActive").checked
+                })
+            });
+            resetModelForm();
+            await loadAdmin();
+        }
+
+        async function toggleModelField(id, field, value) {
+            await fetch(`/api/admin/models/${encodeURIComponent(id)}/toggle`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ field, value })
+            });
+            await loadAdmin();
+        }
+
+        async function deleteModel(id) {
+            await fetch(`/api/admin/models/${encodeURIComponent(id)}`, { method: "DELETE" });
+            await loadAdmin();
+        }
+
+        function renderUsageLogs() {
+            const tbody = document.getElementById("usageLogsBody");
+            const filter = (document.getElementById("usageLogFilter")?.value || "").trim().toLowerCase();
+            let logs = (ADMIN_DATA && ADMIN_DATA.usage_logs) || [];
+            if (filter) logs = logs.filter(l => String(l.username || "").toLowerCase().includes(filter));
+            if (!logs.length) {
+                tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-[#6c727a]">No usage logs recorded yet.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = logs.map(l => {
+                const usageTxt = l.media_count > 0
+                    ? `${l.media_count} media (${escapeHtml(l.action || 'media')})`
+                    : `${Number(l.input_tokens || 0).toLocaleString()} in / ${Number(l.output_tokens || 0).toLocaleString()} out`;
+                return `
+                <tr class="hover:bg-white/[0.02]">
+                    <td class="py-2.5 px-3 font-mono text-[11px] text-[#9aa0a6]">${escapeHtml(l.timestamp)}</td>
+                    <td class="py-2.5 px-3 font-medium text-[#eceef1]">@${escapeHtml(l.username)}</td>
+                    <td class="py-2.5 px-3 text-[#eceef1]">${escapeHtml(l.model || l.api_model_id)}</td>
+                    <td class="py-2.5 px-3 text-[#9aa0a6] tabular-nums">${usageTxt}</td>
+                    <td class="py-2.5 px-3 font-semibold text-[#eceef1] tabular-nums">${Number(l.credits_charged || 0).toLocaleString()} cr</td>
+                    <td class="py-2.5 px-3 font-mono text-[11px] text-[#a8c7fa] tabular-nums">$${Number(l.raw_usd_cost || 0).toFixed(6)}</td>
+                </tr>`;
+            }).join("");
+        }
+
+        function renderUsers() {
+            const box = document.getElementById("usersList");
+            box.innerHTML = Object.values(ADMIN_DATA.db.users).map(u => `
+                <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl card-surface text-xs">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-emerald-400 font-mono text-[10px]">${escapeHtml(u.password_status || 'bcrypt')}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] text-[10px]">Recovery: ${u.has_recovery_key ? 'Set' : 'Pending'}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] text-[11px] tabular-nums">${u.role === 'admin' ? 'Unlimited' : Number(u.credits || 0).toLocaleString() + ' Credits'}</span>
+                        <span class="text-[#9aa0a6] text-[11px]">Chars: ${escapeHtml(u.char_limit)} · Train: ${escapeHtml(u.train_limit)} · Directory: ${u.show_in_directory === false ? 'Hidden' : 'Visible'}</span>
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Edit User" aria-label="Edit">${ICON.pencil}</button>
+                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete User" aria-label="Delete">${ICON.trash}</button>` : ''}
+                    </div>
+                </div>
+            `).join("");
+        }
+
+        function fillUserForm(uname) {
+            const u = ADMIN_DATA.db.users[uname];
+            if (!u) return;
+            document.getElementById("uName").value = u.username;
+            document.getElementById("uPass").value = "";
+            document.getElementById("uRole").value = u.role;
+            document.getElementById("uCredits").value = u.credits;
+            document.getElementById("uCharLimit").value = u.char_limit;
+            document.getElementById("uTrainLimit").value = u.train_limit;
+            document.getElementById("uModels").value = (u.allowed_models || ["*"]).join(",");
+        }
+
+        async function saveUser() {
+            await fetch("/api/admin/users", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    username: document.getElementById("uName").value,
+                    password: document.getElementById("uPass").value,
+                    role: document.getElementById("uRole").value,
+                    credits: document.getElementById("uCredits").value || 10000,
+                    char_limit: document.getElementById("uCharLimit").value || 3,
+                    train_limit: document.getElementById("uTrainLimit").value || 1,
+                    allowed_models: document.getElementById("uModels").value || "*"
+                })
+            });
+            document.getElementById("uPass").value = "";
+            await loadAdmin();
+        }
+
+        async function deleteUser(uname) {
+            await fetch(`/api/admin/users/${encodeURIComponent(uname)}`, { method: "DELETE" });
+            await loadAdmin();
         }
 
         function renderAccessKeysAndDevices() {
@@ -455,7 +904,9 @@
                 const thumb = item.preview_url
                     ? (item.media_type === "video"
                         ? `<span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#a8c7fa] text-[10px] font-medium">MP4</span>`
-                        : `<img src="${escapeHtml(item.preview_url)}" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-white/10">`)
+                        : (item.media_type === "pdf"
+                            ? `<span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#a8c7fa] text-[10px] font-medium">PDF</span>`
+                            : `<img src="${escapeHtml(item.preview_url)}" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-white/10">`))
                     : "";
                 return `
                 <div class="flex items-center justify-between px-3.5 py-2 rounded-2xl card-surface text-xs">
@@ -473,115 +924,9 @@
             await fetch("/api/admin/ram/delete", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({category, id})
+                body: JSON.stringify({ category, id })
             });
-            loadAdmin();
-        }
-
-        function renderModels() {
-            const box = document.getElementById("modelsTable");
-            box.innerHTML = ADMIN_DATA.db.models.map(m => `
-                <div class="p-3.5 rounded-2xl card-surface space-y-2 text-xs">
-                    <div class="flex items-center justify-between gap-2">
-                        <span class="font-semibold text-[#eceef1] truncate">${escapeHtml(m.name)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] font-medium text-[10px] shrink-0 tabular-nums">${escapeHtml(m.cost)} Credits</span>
-                    </div>
-                    <p class="text-[11px] text-[#9aa0a6] font-mono truncate">${escapeHtml(m.api_model_id)} (${escapeHtml(m.type)})</p>
-                    <div class="flex justify-end gap-1 pt-1">
-                        <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Edit Model" aria-label="Edit">${ICON.pencil}</button>
-                        <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Model" aria-label="Delete">${ICON.trash}</button>
-                    </div>
-                </div>
-            `).join("");
-        }
-
-        function fillModelForm(id) {
-            const m = ADMIN_DATA.db.models.find(x => x.id === id);
-            if (!m) return;
-            document.getElementById("mName").value = m.name;
-            document.getElementById("mApiId").value = m.api_model_id;
-            document.getElementById("mType").value = m.type;
-            document.getElementById("mCost").value = m.cost;
-            document.getElementById("mEndpoint").value = m.endpoint_override || "";
-            document.getElementById("mName").dataset.editId = m.id;
-        }
-
-        async function saveModel() {
-            const nameEl = document.getElementById("mName");
-            await fetch("/api/admin/models", {
-                method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({
-                    id: nameEl.dataset.editId || undefined,
-                    name: nameEl.value,
-                    api_model_id: document.getElementById("mApiId").value,
-                    type: document.getElementById("mType").value,
-                    cost: document.getElementById("mCost").value || 1,
-                    endpoint_override: document.getElementById("mEndpoint").value,
-                    active: true
-                })
-            });
-            nameEl.dataset.editId = "";
-            nameEl.value = "";
-            loadAdmin();
-        }
-
-        async function deleteModel(id) {
-            await fetch(`/api/admin/models/${id}`, {method: "DELETE"});
-            loadAdmin();
-        }
-
-        function renderUsers() {
-            const box = document.getElementById("usersList");
-            box.innerHTML = Object.values(ADMIN_DATA.db.users).map(u => `
-                <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl card-surface text-xs">
-                    <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] font-mono text-[11px]">${escapeHtml(u.password)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] text-[11px] tabular-nums">${escapeHtml(u.credits)} Credits</span>
-                        <span class="text-[#9aa0a6] text-[11px]">Characters: ${escapeHtml(u.char_limit)} · Train: ${escapeHtml(u.train_limit)} · Models: ${escapeHtml((u.allowed_models || ['*']).join(','))}</span>
-                    </div>
-                    <div class="flex items-center gap-1">
-                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Edit User" aria-label="Edit">${ICON.pencil}</button>
-                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete User" aria-label="Delete">${ICON.trash}</button>` : ''}
-                    </div>
-                </div>
-            `).join("");
-        }
-
-        function fillUserForm(uname) {
-            const u = ADMIN_DATA.db.users[uname];
-            if (!u) return;
-            document.getElementById("uName").value = u.username;
-            document.getElementById("uPass").value = u.password;
-            document.getElementById("uRole").value = u.role;
-            document.getElementById("uCredits").value = u.credits;
-            document.getElementById("uCharLimit").value = u.char_limit;
-            document.getElementById("uTrainLimit").value = u.train_limit;
-            document.getElementById("uModels").value = (u.allowed_models || ["*"]).join(",");
-        }
-
-        async function saveUser() {
-            await fetch("/api/admin/users", {
-                method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({
-                    username: document.getElementById("uName").value,
-                    password: document.getElementById("uPass").value,
-                    role: document.getElementById("uRole").value,
-                    credits: document.getElementById("uCredits").value || 100,
-                    char_limit: document.getElementById("uCharLimit").value || 3,
-                    train_limit: document.getElementById("uTrainLimit").value || 1,
-                    allowed_models: document.getElementById("uModels").value || "*"
-                })
-            });
-            loadAdmin();
-        }
-
-        async function deleteUser(uname) {
-            await fetch(`/api/admin/users/${encodeURIComponent(uname)}`, {method: "DELETE"});
-            loadAdmin();
+            await loadAdmin();
         }
 
         function renderSettings() {
@@ -600,16 +945,14 @@
         async function saveAllSettings() {
             const inputs = document.querySelectorAll("[data-setting-key]");
             const settings = {};
-            inputs.forEach(el => {
-                settings[el.dataset.settingKey] = el.value;
-            });
+            inputs.forEach(el => { settings[el.dataset.settingKey] = el.value; });
             await fetch("/api/admin/settings", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({settings})
+                body: JSON.stringify({ settings })
             });
             alert("All settings saved to database!");
-            loadAdmin();
+            await loadAdmin();
         }
 
         async function addNewSetting() {
@@ -619,16 +962,16 @@
             await fetch("/api/admin/settings", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({settings: {[k]: v}})
+                body: JSON.stringify({ settings: { [k]: v } })
             });
             document.getElementById("newSettingKey").value = "";
             document.getElementById("newSettingVal").value = "";
-            loadAdmin();
+            await loadAdmin();
         }
 
         async function deleteSetting(k) {
-            await fetch(`/api/admin/settings/${encodeURIComponent(k)}`, {method: "DELETE"});
-            loadAdmin();
+            await fetch(`/api/admin/settings/${encodeURIComponent(k)}`, { method: "DELETE" });
+            await loadAdmin();
         }
 
         async function uploadDbJson(input) {
@@ -636,12 +979,12 @@
             if (!file) return;
             const formData = new FormData();
             formData.append("file", file);
-            const res = await fetch("/api/admin/db/import", {method: "POST", body: formData});
+            const res = await fetch("/api/admin/db/import", { method: "POST", body: formData });
             const data = await res.json();
             input.value = "";
             if (data.error) return alert(data.error);
             alert("System JSON database imported successfully!");
-            loadAdmin();
+            await loadAdmin();
         }
 
         async function uploadMediaJson(input) {
@@ -649,12 +992,12 @@
             if (!file) return;
             const formData = new FormData();
             formData.append("file", file);
-            const res = await fetch("/api/admin/media/import", {method: "POST", body: formData});
+            const res = await fetch("/api/admin/media/import", { method: "POST", body: formData });
             const data = await res.json();
             input.value = "";
             if (data.error) return alert(data.error);
             alert(`Media JSON backup imported! (${data.restored_count} media files restored)`);
-            loadAdmin();
+            await loadAdmin();
         }
 
         loadAdmin();

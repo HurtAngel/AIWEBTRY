@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
-    <title>AETHER // RP & Studio</title>
-    <meta property="og:title" content="AETHER // RP & Studio">
+    <title>NEXUS AI // RP & Studio</title>
+    <meta property="og:title" content="NEXUS AI // RP & Studio">
     <meta property="og:description" content="Next-Gen Roleplay & Creative Studio">
     <meta property="og:image" content="/static/og-image.jpg">
     <meta name="twitter:card" content="summary_large_image">
@@ -423,13 +423,13 @@
 </head>
 <body class="flex flex-col lg:flex-row selection:bg-[#a8c7fa]/30 selection:text-white">
 
-    <!-- GİRİŞ / KAYIT EKRANI -->
+    <!-- SIGN IN / REGISTER / RECOVERY SCREEN -->
     <div id="authScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0f1012]/95 p-4 hidden">
         <div class="panel-surface border w-full max-w-sm rounded-3xl p-8 shadow-2xl">
             <div class="text-center mb-7">
-                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">A</div>
-                <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">AETHER</h1>
-                <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Roleplay & Creative Studio</p>
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">N</div>
+                <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">NEXUS AI</h1>
+                <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Roleplay &amp; Creative Studio</p>
             </div>
             <div id="authKeyGateWrap" class="hidden space-y-3.5">
                 <div class="space-y-1.5">
@@ -437,27 +437,42 @@
                     <input id="authAccessKey" type="password" placeholder="Enter access key" onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-2xl font-mono text-xs">
                 </div>
                 <p id="authKeyError" class="text-xs text-[#f28b82] hidden text-center"></p>
-                <button onclick="verifyAccessKeyGate()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Doğrula ve Aç</button>
+                <button onclick="verifyAccessKeyGate()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Verify &amp; Unlock</button>
             </div>
             <div id="authCredentialsWrap" class="space-y-3">
-                <input id="authUser" type="text" placeholder="Username" class="w-full px-4 py-3 rounded-2xl">
-                <input id="authPass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
+                <div class="space-y-1.5">
+                    <input id="authUser" type="text" placeholder="Username" autocomplete="username" class="w-full px-4 py-3 rounded-2xl">
+                    <p class="text-[11px] text-[#9aa0a6] px-1 leading-snug">For your privacy, choose an anonymous username — do not use your email address.</p>
+                </div>
+                <input id="authPass" type="password" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
                 <p id="authError" class="text-xs text-[#f28b82] hidden text-center"></p>
-                <div class="grid grid-cols-2 gap-2.5 pt-2">
+                <div class="grid grid-cols-2 gap-2.5 pt-1">
                     <button onclick="submitAuth('login')" class="py-3 rounded-2xl btn-primary font-semibold text-sm">Sign In</button>
                     <button onclick="submitAuth('register')" class="py-3 rounded-2xl btn-surface font-medium text-sm">Sign Up</button>
                 </div>
+                <button type="button" onclick="toggleAuthResetMode(true)" class="w-full text-center text-xs text-[#9aa0a6] hover:text-[#a8c7fa] pt-1.5 transition">Forgot password? Reset with Recovery Key</button>
+            </div>
+            <div id="authResetWrap" class="hidden space-y-3">
+                <div class="text-xs text-[#9aa0a6] leading-relaxed bg-[#131417] border border-white/[0.06] rounded-2xl p-3">
+                    Enter your username and 16-character Recovery Key to set a new password. A fresh Recovery Key will be generated automatically.
+                </div>
+                <input id="resetUser" type="text" placeholder="Username" class="w-full px-4 py-3 rounded-2xl">
+                <input id="resetRecoveryKey" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" class="w-full px-4 py-3 rounded-2xl font-mono uppercase tracking-wider text-xs">
+                <input id="resetNewPass" type="password" placeholder="New password" onkeydown="if(event.key==='Enter') submitPasswordReset()" class="w-full px-4 py-3 rounded-2xl">
+                <p id="resetError" class="text-xs text-[#f28b82] hidden text-center"></p>
+                <button onclick="submitPasswordReset()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Reset Password</button>
+                <button type="button" onclick="toggleAuthResetMode(false)" class="w-full text-center text-xs text-[#9aa0a6] hover:text-white pt-1 transition">Back to Sign In</button>
             </div>
         </div>
     </div>
 
-    <!-- MASAÜSTÜ SOL MENÜ -->
+    <!-- DESKTOP SIDEBAR -->
     <aside id="desktopSidebar" class="hidden lg:flex flex-col w-[240px] panel-surface border-r shrink-0 justify-between p-4 z-30 relative">
         <div class="space-y-5">
             <div class="flex items-center gap-3 px-2 pt-1">
-                <div class="w-8 h-8 rounded-xl bg-[#202226] border border-white/10 flex items-center justify-center font-bold text-sm text-white font-display">A</div>
+                <div class="w-8 h-8 rounded-xl bg-[#202226] border border-white/10 flex items-center justify-center font-bold text-sm text-white font-display">N</div>
                 <div class="min-w-0">
-                    <h1 id="navSiteTitle" class="font-semibold text-sm tracking-tight truncate text-[#eceef1]">AETHER</h1>
+                    <h1 id="navSiteTitle" class="font-semibold text-sm tracking-tight truncate text-[#eceef1]">NEXUS AI</h1>
                     <p id="navWelcome" class="text-[11px] text-[#9aa0a6] truncate">Studio Active</p>
                 </div>
             </div>
@@ -469,7 +484,7 @@
                 </button>
                 <button onclick="switchTab('assistant')" id="tabBtn_assistant" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                    <span>AI Asistan</span>
+                    <span>AI Assistant</span>
                 </button>
                 <button onclick="switchTab('dm')" id="tabBtn_dm" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -492,10 +507,10 @@
         </div>
 
         <div class="space-y-2.5 pt-3 border-t border-white/[0.07]">
-            <div id="userCreditsBox" class="px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center justify-between">
-                <span id="userCreditsLabel" class="text-[#9aa0a6]">Kredi</span>
+            <button type="button" onclick="openCreditPopover()" id="userCreditsBox" class="w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition" title="View Credit Pricing &amp; Recent Usage">
+                <span id="userCreditsLabel" class="text-[#9aa0a6]">Credits</span>
                 <span id="userCredits" class="font-semibold tabular-nums">0</span>
-            </div>
+            </button>
             <div class="flex items-center gap-1">
                 <button onclick="openPersonaModal()" class="flex-1 flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-white/[0.06] text-[#eceef1] text-xs font-medium truncate text-left transition" title="Identity / Persona">
                     <svg class="w-4 h-4 shrink-0 text-[#9aa0a6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -511,7 +526,7 @@
         </div>
     </aside>
 
-    <!-- MOBİL ÜST BAR (YUKARI SÜRÜKLEYEREK KAPATILIR) -->
+    <!-- MOBILE TOP BAR -->
     <header id="mobileTopHeader" class="lg:hidden px-3 flex items-center justify-between">
         <div class="flex items-center gap-1.5 min-w-0">
             <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="icon-btn w-9 h-9" title="Menu / List" aria-label="Menu">
@@ -521,9 +536,9 @@
         </div>
 
         <div class="flex items-center gap-1 shrink-0">
-            <div id="userCreditsMobileBox" class="px-2.5 h-7 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums">
+            <button type="button" onclick="openCreditPopover()" id="userCreditsMobileBox" class="px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition" title="Credits &amp; Usage">
                 <span id="userCreditsMobile">0</span>
-            </div>
+            </button>
             <button onclick="switchTab('studio')" class="icon-btn w-8 h-8" title="Characters & LoRA" aria-label="Karakter Stüdyo">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
             </button>
@@ -601,7 +616,7 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                        <select id="rpModelSelect" class="rounded-full px-3 py-1.5 text-xs max-w-[125px] sm:max-w-[180px]"></select>
+                        <select id="rpModelSelect" onchange="saveUserPreferences()" class="rounded-full px-3 py-1.5 text-xs max-w-[125px] sm:max-w-[180px]"></select>
                         <button onclick="toggleSceneDrawer()" class="icon-btn w-8 h-8" title="Generate Scene Image" aria-label="Scene Image">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
                         </button>
@@ -654,7 +669,7 @@
             </div>
         </section>
 
-        <!-- 2. SEKME: AI ASİSTAN & KOD STÜDYOSU -->
+        <!-- TAB 2: AI ASSISTANT & CODE WORKSPACE -->
         <section id="tab_assistant" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
             <aside id="astSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[260px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-4 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
@@ -672,39 +687,39 @@
             </aside>
 
             <div class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[#0f1012]">
-                <!-- SOHBET KOLONU -->
-                <div class="flex-1 min-h-0 flex flex-col overflow-hidden min-w-0">
+                <!-- CHAT COLUMN -->
+                <div class="flex-1 min-h-0 flex flex-col overflow-hidden min-w-0 relative">
                     <div class="min-h-[52px] px-3 lg:px-5 py-1.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[#0f1012]/95 z-10">
                         <div class="flex items-center gap-2">
-                            <select id="astModelSelect" class="rounded-full px-3 py-1.5 text-xs max-w-[165px] sm:max-w-[220px]"></select>
+                            <select id="astModelSelect" onchange="saveUserPreferences()" class="rounded-full px-3 py-1.5 text-xs max-w-[165px] sm:max-w-[235px]"></select>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <label class="pill-toggle" title="Kod Modu">
-                                <input id="astCodeMode" type="checkbox" onchange="onAstCodeModeToggle()">
+                            <label class="pill-toggle" title="Code Mode">
+                                <input id="astCodeMode" type="checkbox" onchange="onAstCodeModeToggle(); saveUserPreferences();">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                                <span class="hidden sm:inline">Kod</span>
+                                <span class="hidden sm:inline">Code</span>
                             </label>
-                            <label class="pill-toggle" title="Web Arama (Yandex)">
-                                <input id="astWebSearch" type="checkbox">
+                            <label class="pill-toggle" title="Web Search">
+                                <input id="astWebSearch" type="checkbox" onchange="saveUserPreferences()">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" x2="22" y1="12" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                                 <span class="hidden sm:inline">Web</span>
                             </label>
-                            <button onclick="toggleAstParams()" class="icon-btn w-8 h-8" title="Model Parametreleri" aria-label="Parametreler">
+                            <button onclick="toggleAstParams()" class="icon-btn w-8 h-8" title="Model Parameters" aria-label="Parameters">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="1" x2="7" y1="14" y2="14"/><line x1="9" x2="15" y1="8" y2="8"/><line x1="17" x2="23" y1="16" y2="16"/></svg>
                             </button>
-                            <button onclick="toggleAstWorkspace()" id="astWorkspaceToggleBtn" class="icon-btn w-8 h-8" title="Kod Alanı & Virtual Machine" aria-label="Kod Alanı">
+                            <button onclick="toggleAstWorkspace()" id="astWorkspaceToggleBtn" class="icon-btn w-8 h-8" title="Code Workspace &amp; Virtual Machine" aria-label="Workspace">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
                             </button>
                         </div>
                     </div>
 
-                    <!-- PARAMETRELER ÇEKMECESİ -->
+                    <!-- PARAMETERS DRAWER -->
                     <div id="astParamsDrawer" class="hidden panel-surface border-b p-3.5 text-xs space-y-3 shrink-0 z-10">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="font-semibold text-[#eceef1]">Model Parameters</span>
                             <div class="flex flex-wrap items-center gap-2">
                                 <label class="pill-toggle" title="Allow Assistant to autonomously generate Images, Videos, and PDFs">
-                                    <input id="astAutoMedia" type="checkbox" checked>
+                                    <input id="astAutoMedia" type="checkbox" checked onchange="saveUserPreferences()">
                                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
                                     <span>Auto Media &amp; PDF</span>
                                 </label>
@@ -717,11 +732,11 @@
                                     <span>Temperature</span>
                                     <span id="astTempVal" class="text-[#eceef1] font-medium tabular-nums">0.70</span>
                                 </div>
-                                <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.70" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
+                                <input id="astTemp" type="range" min="0" max="1.4" step="0.05" value="0.70" oninput="document.getElementById('astTempVal').innerText=parseFloat(this.value).toFixed(2)" onchange="saveUserPreferences()" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
                             </div>
                             <div class="space-y-1">
                                 <label class="text-[11px] text-[#9aa0a6] block">Max Tokens</label>
-                                <select id="astMaxTokens" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
+                                <select id="astMaxTokens" onchange="saveUserPreferences()" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
                                     <option value="1024">1024 Tokens</option>
                                     <option value="2048">2048 Tokens</option>
                                     <option value="4096" selected>4096 Tokens</option>
@@ -730,7 +745,7 @@
                             </div>
                             <div class="space-y-1">
                                 <label class="text-[11px] text-[#9aa0a6] block">Vision Detail</label>
-                                <select id="astImageDetail" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
+                                <select id="astImageDetail" onchange="saveUserPreferences()" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
                                     <option value="auto" selected>Auto</option>
                                     <option value="high">High Detail</option>
                                     <option value="low">Fast / Low</option>
@@ -745,14 +760,28 @@
 
                     <div id="astMessagesBox" class="flex-1 min-h-0 overflow-y-auto scroll-smooth-box px-3 lg:px-6 py-5 space-y-6"></div>
 
+                    <div id="astRefFilesStrip" class="hidden px-4 py-1.5 bg-[#141518] border-t border-white/[0.07] flex flex-wrap items-center gap-1.5 shrink-0"></div>
                     <div id="astAttachStrip" class="hidden px-4 py-2 bg-[#141518] border-t border-white/[0.07] flex flex-wrap items-center gap-2 shrink-0"></div>
 
-                    <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012]">
+                    <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012] relative">
+                        <div id="astSessionFilesMenu" class="hidden max-w-[780px] mx-auto mb-2 panel-surface border rounded-2xl p-2.5 shadow-2xl space-y-1.5">
+                            <div class="flex items-center justify-between px-1 pb-1 border-b border-white/[0.07]">
+                                <span class="text-[11px] font-semibold text-[#eceef1]">Chat Files (Tag to Re-Analyze)</span>
+                                <button type="button" onclick="toggleAstSessionFilesMenu(false)" class="icon-btn w-6 h-6" title="Close">
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                                </button>
+                            </div>
+                            <div id="astSessionFilesList" class="max-h-44 overflow-y-auto space-y-1"></div>
+                        </div>
                         <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
                             <label class="icon-btn w-9 h-9 shrink-0 mb-0.5" title="Attach File or Image" aria-label="Attach File">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                                 <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
                             </label>
+                            <button type="button" id="astSessionFilesBtn" onclick="toggleAstSessionFilesMenu()" class="hidden icon-btn w-9 h-9 shrink-0 mb-0.5 relative" title="Chat Files (Reference previous uploads)" aria-label="Chat Files">
+                                <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                                <span id="astSessionFilesCount" class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#a8c7fa] text-[#0f1012] text-[10px] font-bold flex items-center justify-center">0</span>
+                            </button>
                             <textarea id="astInput" rows="1" placeholder="Ask anything..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
                             <button onclick="sendAssistantMessage()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Send" aria-label="Send">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
@@ -892,6 +921,7 @@
                     <div class="max-w-[780px] mx-auto flex gap-1.5 overflow-x-auto scrollbar-hide">
                         <button onclick="insertCommand('@txt ', 'dm')" class="px-2.5 py-1 rounded-full bg-[#1b1c20] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] font-mono transition shrink-0">@txt</button>
                         <button onclick="insertCommand('@img ', 'dm')" class="px-2.5 py-1 rounded-full bg-[#1b1c20] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] font-mono transition shrink-0">@img</button>
+                        <button onclick="insertCommand('@img2img ', 'dm')" class="px-2.5 py-1 rounded-full bg-[#1b1c20] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] font-mono transition shrink-0">@img2img</button>
                         <button onclick="insertCommand('@vid ', 'dm')" class="px-2.5 py-1 rounded-full bg-[#1b1c20] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] font-mono transition shrink-0">@vid</button>
                     </div>
                     <div class="max-w-[780px] mx-auto composer-shell flex items-center gap-1.5 px-2.5 py-1.5">
@@ -1186,13 +1216,13 @@
         </div>
     </div>
 
-    <!-- PERSONA (KİMLİK) MODALI -->
+    <!-- PERSONA & PRIVACY MODAL -->
     <div id="personaModal" class="fixed inset-0 z-50 bg-black/75 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-sm w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
                 <div>
-                    <h3 class="font-semibold text-base text-[#eceef1]">Persona (RP Identity)</h3>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Characters will know you by this identity.</p>
+                    <h3 class="font-semibold text-base text-[#eceef1]">Persona &amp; Privacy</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Identity used by RP characters &amp; directory visibility.</p>
                 </div>
                 <button onclick="closePersonaModal()" class="icon-btn w-8 h-8" title="Close">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
@@ -1201,6 +1231,13 @@
             <div class="space-y-3">
                 <input id="pNameInput" type="text" placeholder="Your RP name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
                 <textarea id="pDescInput" rows="3" placeholder="Describe your character..." class="w-full rounded-2xl p-3.5 text-sm resize-none"></textarea>
+                <label class="flex items-start justify-between gap-3 p-3 rounded-2xl bg-[#131417] border border-white/[0.06] cursor-pointer">
+                    <div class="space-y-0.5">
+                        <div class="text-xs font-medium text-[#eceef1]">Appear in Directory (People &amp; Groups)</div>
+                        <div class="text-[11px] text-[#9aa0a6] leading-snug">Turn off to stay hidden from user search and the Messages contact list.</div>
+                    </div>
+                    <input id="pShowInDirectory" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-[#a8c7fa] shrink-0">
+                </label>
             </div>
             <div class="flex justify-end gap-2 pt-1">
                 <button onclick="closePersonaModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
@@ -1209,12 +1246,12 @@
         </div>
     </div>
 
-    <!-- DM GRUP KURMA MODALI -->
+    <!-- DM GROUP MODAL -->
     <div id="dmGroupModal" class="fixed inset-0 z-50 bg-black/75 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-sm w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
                 <div>
-                    <h3 class="font-semibold text-base text-[#eceef1]">New Chat Grubu</h3>
+                    <h3 class="font-semibold text-base text-[#eceef1]">New Chat Group</h3>
                     <p class="text-xs text-[#9aa0a6] mt-0.5">Select members to start a group chat.</p>
                 </div>
                 <button onclick="closeCreateGroupModal()" class="icon-btn w-8 h-8" title="Close">
@@ -1235,7 +1272,7 @@
         </div>
     </div>
 
-    <!-- MESAJ / PROMPT DÜZENLEME MODALI -->
+    <!-- MESSAGE / PROMPT EDIT MODAL -->
     <div id="msgEditModal" class="fixed inset-0 z-[70] bg-black/75 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-lg w-full rounded-3xl p-6 space-y-4 shadow-2xl">
             <div class="pb-2 border-b border-white/[0.08] flex items-center justify-between">
@@ -1253,7 +1290,7 @@
         </div>
     </div>
 
-    <!-- BASILI TUTMA / BAĞLAM MENÜSÜ -->
+    <!-- CONTEXT MENU -->
     <div id="msgContextMenu" onclick="if(event.target===this) closeMsgContextMenu()" class="fixed inset-0 z-[80] bg-black/65 hidden items-center justify-center p-4">
         <div class="panel-surface border max-w-xs w-full rounded-3xl p-3 space-y-1 shadow-2xl">
             <div id="msgContextTitle" class="text-xs font-medium text-[#9aa0a6] px-3 py-2 border-b border-white/[0.07]">Message Actions</div>
@@ -1276,6 +1313,105 @@
         </div>
     </div>
 
+    <!-- MODULE 2: ONE-TIME RECOVERY KEY MODAL -->
+    <div id="recoveryKeyModal" class="fixed inset-0 z-[95] bg-black/80 hidden items-center justify-center p-4">
+        <div class="panel-surface border max-w-md w-full rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-start justify-between gap-3 pb-2 border-b border-white/[0.08]">
+                <div>
+                    <h3 id="recoveryKeyModalTitle" class="font-semibold text-base text-[#eceef1]">Account Recovery Key</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Email-less anonymous account protection.</p>
+                </div>
+                <button id="recoveryKeyCloseBtn" onclick="closeRecoveryKeyModal()" class="icon-btn w-8 h-8" title="Close">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+            <div id="recoveryKeyGenerateView" class="hidden space-y-3.5">
+                <p class="text-xs text-[#c4c7c5] leading-relaxed">
+                    Your account does not have a Recovery Key yet. Because NEXUS AI does not collect emails, generating a one-time Recovery Key is the only way to reset a forgotten password.
+                </p>
+                <button onclick="generateMissingRecoveryKey()" id="btnGenRecoveryKey" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Generate Recovery Key</button>
+            </div>
+            <div id="recoveryKeyDisplayView" class="hidden space-y-3.5">
+                <div class="p-3 rounded-2xl bg-[#131417] border border-amber-400/25 text-xs text-amber-200 leading-relaxed">
+                    This code is shown <strong>only once</strong>. Store it safely — if you forget your password, you can only recover your account with this key.
+                </div>
+                <div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-[#0f1012] border border-white/15">
+                    <code id="recoveryKeyValue" class="font-mono text-base font-semibold tracking-widest text-[#a8c7fa] select-all">XXXX-XXXX-XXXX-XXXX</code>
+                    <button type="button" onclick="copyRecoveryKey(this)" class="px-3 py-1.5 rounded-xl btn-surface text-xs font-medium shrink-0">Copy</button>
+                </div>
+                <button type="button" onclick="closeRecoveryKeyModal()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">I Have Saved My Recovery Key</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODULE 6: CREDIT INFO & RECENT TRANSACTIONS POPOVER -->
+    <div id="creditPopoverModal" onclick="if(event.target===this) closeCreditPopover()" class="fixed inset-0 z-[85] bg-black/65 hidden items-center justify-center p-4">
+        <div class="panel-surface border max-w-md w-full rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <div>
+                    <h3 class="font-semibold text-sm text-[#eceef1]">Credits &amp; Model Pricing</h3>
+                    <p id="creditPopSub" class="text-[11px] text-[#9aa0a6]">Live token &amp; media usage</p>
+                </div>
+                <button onclick="closeCreditPopover()" class="icon-btn w-8 h-8" title="Close">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+                <div class="p-3 rounded-2xl bg-[#131417] border border-white/[0.07]">
+                    <div class="text-[11px] text-[#9aa0a6]">Balance</div>
+                    <div id="creditPopBalance" class="text-base font-semibold text-[#eceef1] tabular-nums mt-0.5">--</div>
+                </div>
+                <div class="p-3 rounded-2xl bg-[#131417] border border-white/[0.07]">
+                    <div class="text-[11px] text-[#9aa0a6]">Active Model Cost</div>
+                    <div id="creditPopActiveCost" class="text-xs font-semibold text-[#a8c7fa] mt-1 leading-snug">--</div>
+                </div>
+            </div>
+            <div class="space-y-1.5">
+                <div class="text-[11px] font-medium text-[#9aa0a6] px-0.5">Last 5 Transactions</div>
+                <div id="creditPopTxList" class="space-y-1.5 max-h-56 overflow-y-auto">
+                    <div class="text-xs text-[#6c727a] p-2">Loading...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODULE 5: IN-CHAT IMG2IMG EDIT MODAL (ASSISTANT & MESSAGES) -->
+    <div id="img2imgModal" onclick="if(event.target===this) closeImg2ImgModal()" class="fixed inset-0 z-[88] bg-black/75 hidden items-center justify-center p-4">
+        <div class="panel-surface border max-w-md w-full rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <div>
+                    <h3 class="font-semibold text-base text-[#eceef1]">Edit Image (Img2Img)</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Transform this image directly inside the chat.</p>
+                </div>
+                <button onclick="closeImg2ImgModal()" class="icon-btn w-8 h-8" title="Close">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="flex items-center gap-3 p-2.5 rounded-2xl bg-[#131417] border border-white/[0.06]">
+                <img id="i2iPreviewThumb" src="" class="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0">
+                <div class="flex-1 min-w-0 space-y-1">
+                    <label class="text-[11px] text-[#9aa0a6] block">Image Model</label>
+                    <select id="i2iModelSelect" class="w-full rounded-xl px-2.5 py-1.5 text-xs"></select>
+                </div>
+            </div>
+            <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[#9aa0a6] block">Edit Instruction</label>
+                <textarea id="i2iPrompt" rows="3" placeholder="e.g. Change lighting to sunset, add neon reflections..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+            </div>
+            <div class="space-y-1">
+                <div class="flex justify-between text-[11px] text-[#9aa0a6]">
+                    <span>Edit Strength</span>
+                    <span id="i2iStrengthVal" class="text-[#eceef1] tabular-nums">0.65</span>
+                </div>
+                <input id="i2iStrength" type="range" min="0.20" max="0.90" step="0.05" value="0.65" oninput="document.getElementById('i2iStrengthVal').innerText=parseFloat(this.value).toFixed(2)" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button onclick="closeImg2ImgModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
+                <button id="i2iSubmitBtn" onclick="submitImg2ImgModal()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Apply Edit</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         /* Clean Monochrome SVG Icon Library (Zero Emojis) */
         const ICON = {
@@ -1284,6 +1420,7 @@
             copy: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
             check: `<svg class="w-[15px] h-[15px] text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
             refresh: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
+            wand: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4-1 1 5 5 1-1a2.83 2.83 0 0 0-4-4Z"/><path d="m13 6-8.5 8.5a2.12 2.12 0 0 0 3 3L16 9"/><path d="M9 3v2"/><path d="M5 7H3"/></svg>`,
             send: `<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`,
             spinner: `<svg class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
             save: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>`,
@@ -1334,10 +1471,11 @@
             user: null, users_directory: [], dm_groups: [], settings: {}, models: [], characters: [], trained_models: [],
             chats: [], assistant_chats: [], media: [],
             activeRpChat: null, activeAstChat: null, activeDmUser: null, activeDmGroup: null,
-            dmAttachmentBase64: "", astAttachments: [], avatarBase64: "", charRefBase64: "",
+            dmAttachmentBase64: "", astAttachments: [], astReferencedFileIds: [], avatarBase64: "", charRefBase64: "",
             imgSourceMedia: "", vidSourceMedia: "", activeTab: "rp",
             editingCharId: null, multiEditImages: [],
-            topChromeHidden: false, bottomChromeHidden: false
+            topChromeHidden: false, bottomChromeHidden: false,
+            _recoveryKeyPrompted: false, _prefsTimer: null
         };
         let dmPollInterval = null;
 
@@ -1603,8 +1741,8 @@
                     document.getElementById("vmCpuInput").value = STATE.settings.vm_cpu_limit;
                 }
 
-                document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "AETHER";
-                document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "AETHER";
+                document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
+                document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
                 document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
                 document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
                 document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
@@ -1614,8 +1752,10 @@
                 STATE.venice_balance = data.venice_balance !== undefined ? data.venice_balance : null;
                 const keyGate = document.getElementById("authKeyGateWrap");
                 const credWrap = document.getElementById("authCredentialsWrap");
+                const resetWrap = document.getElementById("authResetWrap");
                 if (keyGate) keyGate.classList.toggle("hidden", STATE.device_authorized);
                 if (credWrap) credWrap.classList.toggle("hidden", !STATE.device_authorized);
+                if (resetWrap) resetWrap.classList.add("hidden");
 
                 if (!data.authenticated) {
                     document.getElementById("authScreen").classList.remove("hidden");
@@ -1634,6 +1774,7 @@
 
                 renderHeader();
                 renderModels();
+                applyUserPreferences();
                 renderRpSidebar();
                 renderAssistantSidebar();
                 renderStudio();
@@ -1645,8 +1786,13 @@
 
                 if (!STATE.activeAstChat && STATE.assistant_chats.length > 0) selectAstChat(STATE.assistant_chats[0].id);
                 else renderAssistantMessages();
+
+                if (STATE.user && STATE.user.needs_recovery_key && !STATE._recoveryKeyPrompted) {
+                    STATE._recoveryKeyPrompted = true;
+                    openMissingRecoveryKeyModal();
+                }
             } catch (err) {
-                console.error("Başlangıç verisi yüklenirken hata oluştu:", err);
+                console.error("Failed to load initial state:", err);
             }
         }
 
@@ -1659,18 +1805,19 @@
             if (isAdmin) {
                 const balText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
                     ? `$${Number(STATE.venice_balance).toFixed(2)}`
-                    : "$--";
+                    : "Unlimited";
                 document.getElementById("userCredits").innerText = balText;
                 document.getElementById("userCreditsMobile").innerText = balText;
-                if (deskLbl) deskLbl.innerText = "Venice";
-                if (deskBox) deskBox.className = "px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.1] text-white text-xs font-medium flex items-center justify-between";
-                if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] border border-white/[0.12] text-white text-[11px] font-semibold flex items-center tabular-nums";
+                if (deskLbl) deskLbl.innerText = "Admin · Venice";
+                if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.12] hover:border-white/25 text-white text-xs font-medium flex items-center justify-between cursor-pointer transition";
+                if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.14] text-white text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
             } else {
-                document.getElementById("userCredits").innerText = STATE.user.credits;
-                document.getElementById("userCreditsMobile").innerText = STATE.user.credits;
+                const crFmt = Number(STATE.user.credits || 0).toLocaleString();
+                document.getElementById("userCredits").innerText = crFmt;
+                document.getElementById("userCreditsMobile").innerText = crFmt;
                 if (deskLbl) deskLbl.innerText = "Credits";
-                if (deskBox) deskBox.className = "px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center justify-between";
-                if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums";
+                if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition";
+                if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
             }
             document.getElementById("userNameBadge").innerText = STATE.user.persona_name || STATE.user.username;
             document.getElementById("adminPanelBtn").classList.toggle("hidden", !isAdmin);
@@ -1682,27 +1829,110 @@
             const imgModels = STATE.models.filter(m => m.type === "image" && m.active);
             const vidModels = STATE.models.filter(m => m.type === "video" && m.active);
 
-            const fill = (elId, list) => {
+            const fillChat = (elId, list) => {
                 const el = document.getElementById(elId);
-                if (el) el.innerHTML = list.map(m => `<option value="${m.id}">${escapeHtml(m.name)} (-${m.cost} Credits)</option>`).join("");
+                if (!el) return;
+                const prev = el.value;
+                el.innerHTML = list.map(m => {
+                    const est = m.est_credits_per_1k || m.cost || 1;
+                    return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (~${est} cr/1K)</option>`;
+                }).join("");
+                if (prev && list.some(m => m.id === prev)) el.value = prev;
             };
-            fill("rpModelSelect", chatModels);
-            fill("astModelSelect", chatModels);
-            fill("imgModelSelect", imgModels);
-            fill("vidModelSelect", vidModels);
+            const fillMedia = (elId, list, useEditCost = false) => {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                const prev = el.value;
+                el.innerHTML = list.map(m => {
+                    const c = useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
+                    return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${c} cr)</option>`;
+                }).join("");
+                if (prev && list.some(m => m.id === prev)) el.value = prev;
+            };
+
+            fillChat("rpModelSelect", chatModels);
+            fillChat("astModelSelect", chatModels);
+            fillMedia("imgModelSelect", imgModels, false);
+            fillMedia("i2iModelSelect", imgModels, true);
+            fillMedia("vidModelSelect", vidModels, false);
 
             const imgTrn = STATE.trained_models.filter(t => t.type === "image_lora");
             const vidTrn = STATE.trained_models.filter(t => t.type === "video_lora");
             const memTrn = STATE.trained_models.filter(t => t.type === "memory_pack");
 
             const imgTrnEl = document.getElementById("imgTrainedSelect");
-            if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+            if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
             const vidTrnEl = document.getElementById("vidTrainedSelect");
-            if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+            if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
             const cTrnEl = document.getElementById("cTrainedModel");
-            if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- Hafıza Paketi Yok --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+            if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- No Memory Pack --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+        }
+
+        function readLocalPreferences() {
+            try {
+                const raw = localStorage.getItem("nexus_user_prefs");
+                return raw ? JSON.parse(raw) : {};
+            } catch (e) { return {}; }
+        }
+
+        function applyUserPreferences() {
+            const localPrefs = readLocalPreferences();
+            const serverPrefs = (STATE.user && STATE.user.preferences) ? STATE.user.preferences : {};
+            const prefs = Object.assign({}, localPrefs, serverPrefs);
+
+            const selectIfAvailable = (elId, val) => {
+                if (!val) return;
+                const el = document.getElementById(elId);
+                if (!el) return;
+                const exists = Array.from(el.options).some(o => o.value === val);
+                if (exists) el.value = val;
+            };
+
+            selectIfAvailable("rpModelSelect", prefs.rp_model_id);
+            selectIfAvailable("astModelSelect", prefs.ast_model_id);
+            selectIfAvailable("astMaxTokens", prefs.ast_max_tokens ? String(prefs.ast_max_tokens) : "");
+            selectIfAvailable("astImageDetail", prefs.ast_image_detail);
+
+            if (prefs.ast_temp !== undefined && prefs.ast_temp !== null && document.getElementById("astTemp")) {
+                document.getElementById("astTemp").value = prefs.ast_temp;
+                const tv = document.getElementById("astTempVal");
+                if (tv) tv.innerText = parseFloat(prefs.ast_temp).toFixed(2);
+            }
+            if (typeof prefs.ast_code_mode === "boolean" && document.getElementById("astCodeMode")) {
+                document.getElementById("astCodeMode").checked = prefs.ast_code_mode;
+            }
+            if (typeof prefs.ast_web_search === "boolean" && document.getElementById("astWebSearch")) {
+                document.getElementById("astWebSearch").checked = prefs.ast_web_search;
+            }
+            if (typeof prefs.ast_auto_media === "boolean" && document.getElementById("astAutoMedia")) {
+                document.getElementById("astAutoMedia").checked = prefs.ast_auto_media;
+            }
+        }
+
+        function saveUserPreferences() {
+            const prefs = {
+                rp_model_id: document.getElementById("rpModelSelect")?.value || "",
+                ast_model_id: document.getElementById("astModelSelect")?.value || "",
+                ast_temp: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
+                ast_max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
+                ast_image_detail: document.getElementById("astImageDetail")?.value || "auto",
+                ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
+                ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),
+                ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked)
+            };
+            try { localStorage.setItem("nexus_user_prefs", JSON.stringify(prefs)); } catch (e) {}
+            if (STATE.user) STATE.user.preferences = prefs;
+            if (STATE._prefsTimer) clearTimeout(STATE._prefsTimer);
+            STATE._prefsTimer = setTimeout(() => {
+                if (!STATE.user) return;
+                fetch("/api/user/preferences", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(prefs)
+                }).catch(() => {});
+            }, 300);
         }
 
         function insertCommand(cmd, target = "dm") {
@@ -2872,7 +3102,10 @@
         }
         function selectAstChat(chatId) {
             STATE.activeAstChat = STATE.assistant_chats.find(c => c.id === chatId) || null;
+            STATE.astReferencedFileIds = [];
+            toggleAstSessionFilesMenu(false);
             syncWorkspaceFromActiveChat();
+            renderAstSessionFilesUI();
             renderAssistantSidebar();
             renderAssistantMessages();
         }
@@ -2880,6 +3113,9 @@
             STATE.activeAstChat = null;
             STATE.astWorkspace = {};
             STATE.astActiveFile = "";
+            STATE.astReferencedFileIds = [];
+            toggleAstSessionFilesMenu(false);
+            renderAstSessionFilesUI();
             renderWorkspaceUI();
             renderAssistantSidebar();
             renderAssistantMessages();
@@ -2888,9 +3124,84 @@
             await fetch(`/api/assistant/chats/${chatId}`, {method: "DELETE"});
             STATE.assistant_chats = STATE.assistant_chats.filter(c => c.id !== chatId);
             if (STATE.activeAstChat && STATE.activeAstChat.id === chatId) STATE.activeAstChat = STATE.assistant_chats[0] || null;
+            STATE.astReferencedFileIds = [];
             syncWorkspaceFromActiveChat();
+            renderAstSessionFilesUI();
             renderAssistantSidebar(); renderAssistantMessages();
         }
+
+        /* Module 3: Persistent Session File Picker & Tagging */
+        function toggleAstSessionFilesMenu(forceState = null) {
+            const menu = document.getElementById("astSessionFilesMenu");
+            if (!menu) return;
+            const open = forceState !== null ? forceState : menu.classList.contains("hidden");
+            menu.classList.toggle("hidden", !open);
+            if (open) renderAstSessionFilesUI();
+        }
+
+        function toggleRefSessionFile(fileId) {
+            const idx = STATE.astReferencedFileIds.indexOf(fileId);
+            if (idx > -1) STATE.astReferencedFileIds.splice(idx, 1);
+            else STATE.astReferencedFileIds.push(fileId);
+            renderAstSessionFilesUI();
+        }
+
+        function renderAstSessionFilesUI() {
+            const btn = document.getElementById("astSessionFilesBtn");
+            const countEl = document.getElementById("astSessionFilesCount");
+            const listEl = document.getElementById("astSessionFilesList");
+            const strip = document.getElementById("astRefFilesStrip");
+            const files = (STATE.activeAstChat && Array.isArray(STATE.activeAstChat.session_files)) ? STATE.activeAstChat.session_files : [];
+
+            if (btn) btn.classList.toggle("hidden", files.length === 0);
+            if (countEl) countEl.innerText = String(files.length);
+
+            if (listEl) {
+                if (!files.length) {
+                    listEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">No files in this chat yet.</div>`;
+                } else {
+                    listEl.innerHTML = files.map(sf => {
+                        const fid = sf.file_id || "";
+                        const selected = STATE.astReferencedFileIds.includes(fid);
+                        const isImg = sf.kind === "image" && sf.media_url;
+                        const safeFid = escapeHtml(fid).replace(/'/g, "\\'");
+                        return `
+                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition ${selected ? 'bg-[#a8c7fa]/15 border border-[#a8c7fa]/40 text-white' : 'bg-[#131417] hover:bg-[#1e2024] border border-white/[0.06] text-[#c4c7c5]'}">
+                            <div class="flex items-center gap-2 min-w-0">
+                                ${isImg ? `<img src="${stripQueryParams(sf.media_url)}" class="w-7 h-7 rounded-lg object-cover shrink-0 border border-white/10">` : `<span class="w-7 h-7 rounded-lg bg-[#202226] text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</span>`}
+                                <div class="min-w-0">
+                                    <div class="font-medium truncate">${escapeHtml(sf.name || fid)}</div>
+                                    <div class="text-[10px] text-[#9aa0a6] font-mono truncate">${escapeHtml(fid)} · ${escapeHtml(sf.kind || 'file')}</div>
+                                </div>
+                            </div>
+                            <span class="text-[11px] font-medium shrink-0 ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a]'}">${selected ? 'Tagged' : 'Tag'}</span>
+                        </button>`;
+                    }).join("");
+                }
+            }
+
+            if (strip) {
+                const tagged = STATE.astReferencedFileIds
+                    .map(fid => files.find(f => f.file_id === fid))
+                    .filter(Boolean);
+                if (!tagged.length) {
+                    strip.classList.add("hidden");
+                    strip.innerHTML = "";
+                } else {
+                    strip.classList.remove("hidden");
+                    strip.innerHTML = `<span class="text-[11px] text-[#9aa0a6] mr-1">Referenced:</span>` + tagged.map(sf => {
+                        const safeFid = escapeHtml(sf.file_id).replace(/'/g, "\\'");
+                        return `
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#a8c7fa]/15 border border-[#a8c7fa]/35 text-[#a8c7fa] text-[11px] font-medium">
+                            <span class="font-mono">${escapeHtml(sf.file_id)}</span>
+                            <span class="max-w-[120px] truncate text-[#eceef1]">${escapeHtml(sf.name)}</span>
+                            <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="hover:text-white" title="Remove">${ICON.close}</button>
+                        </span>`;
+                    }).join("");
+                }
+            }
+        }
+
         function renderAstAttachStrip() {
             const strip = document.getElementById("astAttachStrip");
             if (!strip) return;
@@ -2906,14 +3217,14 @@
                     <div class="flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1]">
                         <img src="${att.data_url}" class="w-7 h-7 rounded-lg object-cover">
                         <span class="max-w-[120px] truncate">${escapeHtml(att.name)}</span>
-                        <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Kaldır">${ICON.close}</button>
+                        <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Remove">${ICON.close}</button>
                     </div>`;
                 }
                 return `
                 <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1]">
                     <span class="text-[#a8c7fa]">${ICON.file}</span>
                     <span class="max-w-[140px] truncate">${escapeHtml(att.name)}</span>
-                    <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Kaldır">${ICON.close}</button>
+                    <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Remove">${ICON.close}</button>
                 </div>`;
             }).join("");
         }
@@ -2930,7 +3241,7 @@
                     const mime = (file.type || "").toLowerCase();
                     const isImg = mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name || "");
                     resolve({
-                        name: file.name || (isImg ? "gorsel.png" : "dosya.txt"),
+                        name: file.name || (isImg ? "image.png" : "file.txt"),
                         mime: mime || (isImg ? "image/png" : "application/octet-stream"),
                         kind: isImg ? "image" : "file",
                         data_url: reader.result
@@ -2946,11 +3257,11 @@
             if (!files.length) return;
             for (const f of files) {
                 if (STATE.astAttachments.length >= 10) {
-                    alert("En fazla 10 dosya/görsel ekleyebilirsiniz.");
+                    alert("You can attach up to 10 files or images per message.");
                     break;
                 }
                 if (f.size > 24 * 1024 * 1024) {
-                    alert(`${f.name} 24 MB sınırını aşıyor.`);
+                    alert(`${f.name} exceeds the 24 MB limit.`);
                     continue;
                 }
                 const att = await readFileAsAttachment(f);
@@ -2978,6 +3289,7 @@
         function renderAssistantMessages() {
             const box = document.getElementById("astMessagesBox");
             CODE_BLOCKS_STORE = [];
+            renderAstSessionFilesUI();
             if (!STATE.activeAstChat) {
                 box.innerHTML = `
                 <div class="h-full flex flex-col items-center justify-center text-center px-4">
@@ -2994,52 +3306,79 @@
                 const attHtml = atts.length ? `<div class="flex flex-wrap gap-2 mb-2.5">${atts.map(a => {
                     const src = stripQueryParams(a.media_url || a.data_url || "");
                     if (a.kind === "image" && src) {
-                        return `<img src="${src}" onclick="openLightbox('${src}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">`;
+                        const safeSrc = escapeHtml(src).replace(/'/g, "\\'");
+                        const safeFid = escapeHtml(a.file_id || "").replace(/'/g, "\\'");
+                        return `
+                        <div class="relative inline-block group/att">
+                            <img src="${src}" onclick="openLightbox('${safeSrc}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">
+                            ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Edit Image (Img2Img)">${ICON.wand}<span>Edit</span></button>` : ""}
+                        </div>`;
                     }
                     return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "file")}</span></span>`;
                 }).join("")}</div>` : "";
 
                 const genFiles = Array.isArray(m.generated_files) ? m.generated_files : [];
-                const genHtml = genFiles.length ? `<div class="space-y-3 pt-2">${genFiles.map(g => {
-                    const cleanUrl = stripQueryParams(g.url || "");
-                    if (g.type === "image") {
-                        return `
-                        <div class="inline-block max-w-sm rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
-                            <img src="${cleanUrl}" onclick="openLightbox('${cleanUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
-                            <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
-                                <span class="truncate">${escapeHtml(g.title || "Generated Image")}</span>
-                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1] shrink-0" title="Download">${ICON.download}</a>
-                            </div>
-                        </div>`;
-                    }
-                    if (g.type === "video") {
-                        return `
-                        <div class="max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
-                            <video src="${cleanUrl}" controls preload="metadata" class="w-full max-h-72 bg-black"></video>
-                            <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
-                                <span class="truncate">${escapeHtml(g.title || "Generated Video")}</span>
-                                <div class="flex items-center gap-1 shrink-0">
-                                    <button onclick="openLightbox('${cleanUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Fullscreen">${ICON.eye}</button>
-                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                const genImages = genFiles.filter(g => g.type === "image");
+                const genOthers = genFiles.filter(g => g.type !== "image");
+                let genHtml = "";
+                if (genFiles.length) {
+                    let parts = [];
+                    if (genImages.length) {
+                        const gridCls = genImages.length > 1
+                            ? "grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl"
+                            : "inline-block max-w-sm";
+                        parts.push(`<div class="${gridCls}">${genImages.map(g => {
+                            const cleanUrl = stripQueryParams(g.url || "");
+                            const safeUrl = escapeHtml(cleanUrl).replace(/'/g, "\\'");
+                            const safeFid = escapeHtml(g.file_id || "").replace(/'/g, "\\'");
+                            return `
+                            <div class="rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col">
+                                <img src="${cleanUrl}" onclick="openLightbox('${safeUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
+                                <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
+                                    <span class="truncate">${escapeHtml(g.title || "Generated Image")}</span>
+                                    <div class="flex items-center gap-0.5 shrink-0">
+                                        <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>
+                                        <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                                    </div>
                                 </div>
-                            </div>
-                        </div>`;
+                            </div>`;
+                        }).join("")}</div>`);
                     }
-                    return `
-                    <div class="max-w-md flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#17181b] border border-white/[0.08]">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <div class="w-9 h-9 rounded-xl bg-[#a8c7fa]/15 text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</div>
-                            <div class="min-w-0">
-                                <div class="text-[13px] font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Document.pdf")}</div>
-                                <div class="text-[11px] text-[#9aa0a6]">PDF Document · ${escapeHtml(g.size_kb || "")} KB</div>
-                            </div>
-                        </div>
-                        <div class="flex items-center gap-1 shrink-0">
-                            <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="Open PDF">${ICON.eye}</a>
-                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download PDF">${ICON.download}</a>
-                        </div>
-                    </div>`;
-                }).join("")}</div>` : "";
+                    if (genOthers.length) {
+                        parts.push(genOthers.map(g => {
+                            const cleanUrl = stripQueryParams(g.url || "");
+                            const safeUrl = escapeHtml(cleanUrl).replace(/'/g, "\\'");
+                            if (g.type === "video") {
+                                return `
+                                <div class="max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
+                                    <video src="${cleanUrl}" controls preload="metadata" class="w-full max-h-72 bg-black"></video>
+                                    <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
+                                        <span class="truncate">${escapeHtml(g.title || "Generated Video")}</span>
+                                        <div class="flex items-center gap-1 shrink-0">
+                                            <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Fullscreen">${ICON.eye}</button>
+                                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                                        </div>
+                                    </div>
+                                </div>`;
+                            }
+                            return `
+                            <div class="max-w-md flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#17181b] border border-white/[0.08]">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <div class="w-9 h-9 rounded-xl bg-[#a8c7fa]/15 text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</div>
+                                    <div class="min-w-0">
+                                        <div class="text-[13px] font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Document.pdf")}</div>
+                                        <div class="text-[11px] text-[#9aa0a6]">PDF Document · ${escapeHtml(g.size_kb || "")} KB</div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-1 shrink-0">
+                                    <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="Open PDF">${ICON.eye}</a>
+                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download PDF">${ICON.download}</a>
+                                </div>
+                            </div>`;
+                        }).join(""));
+                    }
+                    genHtml = `<div class="space-y-3 pt-2">${parts.join("")}</div>`;
+                }
 
                 const bodyHtml = m._streamTarget
                     ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
@@ -3063,7 +3402,7 @@
 
                 return `
                 <div class="flex justify-start gap-3 group">
-                    <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[11px] font-semibold text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex font-display">A</div>
+                    <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[11px] font-semibold text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex font-display">N</div>
                     <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 text-[#e3e5e8] text-[14.5px] lg:text-[15px] select-text space-y-2">
                         ${attHtml}
                         ${bodyHtml}
@@ -3090,7 +3429,8 @@
                 max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
                 system_prompt: (document.getElementById("astSystemPrompt")?.value || "").trim(),
                 workspace_files: STATE.astWorkspace,
-                active_file: STATE.astActiveFile
+                active_file: STATE.astActiveFile,
+                referenced_file_ids: (STATE.astReferencedFileIds || []).slice()
             };
         }
 
@@ -3137,6 +3477,12 @@
                         if (!trimmed.startsWith("data:")) continue;
                         const evt = JSON.parse(trimmed.slice(5).trim());
                         if (evt.error) throw new Error(evt.error);
+                        if (evt.reset_stream) {
+                            streamText = "";
+                            const msgs = STATE.activeAstChat.messages;
+                            if (msgs.length) msgs[msgs.length - 1].content = "";
+                            flushAstStreamDom();
+                        }
                         if (evt.delta) {
                             streamText += evt.delta;
                             const msgs = STATE.activeAstChat.messages;
@@ -3159,7 +3505,7 @@
                             else STATE.assistant_chats.unshift(evt.chat);
                             STATE.activeAstChat = evt.chat;
                             syncWorkspaceFromActiveChat();
-                            STATE.user.credits = evt.credits;
+                            if (evt.credits !== undefined) STATE.user.credits = evt.credits;
                             renderHeader(); renderAssistantSidebar(); renderAssistantMessages();
                         }
                     }
@@ -3188,24 +3534,29 @@
             const input = document.getElementById("astInput");
             const content = input.value.trim();
             const attsToSend = STATE.astAttachments.slice();
-            if (!content && !attsToSend.length) return;
+            const refsToSend = (STATE.astReferencedFileIds || []).slice();
+            if (!content && !attsToSend.length && !refsToSend.length) return;
             input.value = "";
             input.style.height = "";
             STATE.astAttachments = [];
+            STATE.astReferencedFileIds = [];
+            toggleAstSessionFilesMenu(false);
             renderAstAttachStrip();
+            renderAstSessionFilesUI();
 
             if (!STATE.activeAstChat) {
-                const titleSrc = content || (attsToSend[0]?.name || "Dosya Analizi");
-                STATE.activeAstChat = { id: null, title: titleSrc.slice(0, 32), messages: [], workspace_files: { ...STATE.astWorkspace } };
+                const titleSrc = content || (attsToSend[0]?.name || "File Analysis");
+                STATE.activeAstChat = { id: null, title: titleSrc.slice(0, 32), messages: [], session_files: [], workspace_files: { ...STATE.astWorkspace } };
             }
-            STATE.activeAstChat.messages.push({ role: "user", content: content || "(Ekli Dosya/Görsel)", attachments: attsToSend });
+            STATE.activeAstChat.messages.push({ role: "user", content: content || "(Attached File/Image)", attachments: attsToSend });
             STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
             renderAssistantMessages();
 
             const payload = Object.assign(getAstParamsPayload(), {
                 chat_id: STATE.activeAstChat.id,
                 content,
-                attachments: attsToSend
+                attachments: attsToSend,
+                referenced_file_ids: refsToSend
             });
             await runAstStreamFetch("/api/assistant/send/stream", payload);
         }
@@ -3397,19 +3748,23 @@
             const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}` : `/api/dm/${STATE.activeDmUser}`;
             const res = await fetch(url); const data = await res.json();
             const box = document.getElementById("dmMessagesBox");
-            if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">İlk mesajı gönderin.</div>`; return; }
+            if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Send the first message.</div>`; return; }
             box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-3">` + data.messages.map(m => {
                 const isMine = m.sender === STATE.user.username; const canDel = isMine || STATE.user.role === "admin";
-                const isAi = m.sender === "AETHER";
+                const isAi = (m.sender === "NEXUS AI" || m.sender === "AETHER");
                 const cleanMedia = stripQueryParams(m.media_url);
-                let cH = cleanMedia ? (cleanMedia.includes(".mp4") 
-                            ? `<video src="${cleanMedia}" class="mt-2 w-full max-w-xs rounded-2xl border border-white/[0.08]" controls></video>` 
-                            : `<img src="${cleanMedia}" onclick="openLightbox('${cleanMedia}', 'image', '')" class="mt-2 rounded-2xl max-h-60 w-full object-cover cursor-pointer border border-white/[0.08]">`) : "";
-                
+                const safeMedia = escapeHtml(cleanMedia).replace(/'/g, "\\'");
+                let cH = cleanMedia ? (cleanMedia.includes(".mp4")
+                            ? `<video src="${cleanMedia}" class="mt-2 w-full max-w-xs rounded-2xl border border-white/[0.08]" controls></video>`
+                            : `<div class="relative mt-2 inline-block">
+                                <img src="${cleanMedia}" onclick="openLightbox('${safeMedia}', 'image', '')" class="rounded-2xl max-h-60 w-full object-cover cursor-pointer border border-white/[0.08]">
+                                <button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'dm', sourceUrl:'${safeMedia}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Edit Image (Img2Img)">${ICON.wand}<span>Edit</span></button>
+                               </div>`) : "";
+
                 return `<div class="flex ${isMine ? 'justify-end' : (isAi ? 'justify-center' : 'justify-start')} group">
                     <div class="max-w-[85%] lg:max-w-lg rounded-[22px] ${isMine ? 'rounded-br-md bg-[#23252a]' : (isAi ? 'bg-[#1a1c20] border border-white/[0.08]' : 'rounded-bl-md bg-[#17181b] border border-white/[0.06]')} px-4 py-3 space-y-1">
                         <div class="flex items-center justify-between gap-4 text-[11px] text-[#9aa0a6]">
-                            <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'AETHER' : '@' + escapeHtml(m.sender)}</span>
+                            <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'NEXUS AI' : '@' + escapeHtml(m.sender)}</span>
                             <div class="flex items-center gap-1">
                                 <span>${m.timestamp}</span>
                                 ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
@@ -3422,15 +3777,16 @@
             box.scrollTop = box.scrollHeight;
         }
         async function sendDmMessage() {
-            if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Önce sol menüden bir kişi veya grup seçin!");
+            if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Please select a person or group from the sidebar first!");
             const input = document.getElementById("dmInput"); const content = input.value.trim();
             if (!content && !STATE.dmAttachmentBase64) return;
-            input.value = ""; input.placeholder = "Mesaj veya @komut...";
+            input.value = ""; input.placeholder = "Message or @command...";
             const media_data = STATE.dmAttachmentBase64; STATE.dmAttachmentBase64 = "";
             const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}/send` : `/api/dm/${STATE.activeDmUser}/send`;
             const res = await fetch(url, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content, media_data}) });
             const data = await res.json(); if (data.error) return alert(data.error);
-            STATE.user.credits = data.credits; renderHeader(); loadDmMessages(); loadDmContacts();
+            if (data.credits !== undefined) STATE.user.credits = data.credits;
+            renderHeader(); loadDmMessages(); loadDmContacts();
         }
         async function deleteDmMessage(msgId) {
             if (!STATE.activeDmUser && !STATE.activeDmGroup) return;
@@ -3916,7 +4272,7 @@
             STATE.activeTab = tab; closeMobileDrawer();
             const titles = { rp: "AI Roleplay", assistant: "AI Assistant", dm: "Messages", image: "Image Studio", video: "Video Studio", studio: "Characters & LoRA" };
             const hdrTitle = document.getElementById("mobileHeaderTitle");
-            if (hdrTitle) hdrTitle.innerText = titles[tab] || "AETHER";
+            if (hdrTitle) hdrTitle.innerText = titles[tab] || "NEXUS AI";
 
             const drawerBtn = document.getElementById("mobileDrawerBtn");
             if (drawerBtn) {
@@ -3940,6 +4296,284 @@
 
             if (tab === 'dm') { loadDmContacts(); loadDmMessages(); dmPollInterval = setInterval(() => { loadDmMessages(); loadDmContacts(); }, 3500); }
             else if (tab === 'image' || tab === 'video') { renderMediaGalleries(); }
+        }
+
+        function toggleAuthResetMode(show) {
+            const cred = document.getElementById("authCredentialsWrap");
+            const rst = document.getElementById("authResetWrap");
+            const err = document.getElementById("resetError");
+            if (err) err.classList.add("hidden");
+            if (cred) cred.classList.toggle("hidden", !!show);
+            if (rst) rst.classList.toggle("hidden", !show);
+            if (show) document.getElementById("resetUser")?.focus();
+        }
+
+        async function submitPasswordReset() {
+            const username = (document.getElementById("resetUser")?.value || "").trim();
+            const recovery_key = (document.getElementById("resetRecoveryKey")?.value || "").trim();
+            const new_password = (document.getElementById("resetNewPass")?.value || "").trim();
+            const errEl = document.getElementById("resetError");
+            if (errEl) errEl.classList.add("hidden");
+            if (!username || !recovery_key || !new_password) {
+                if (errEl) { errEl.innerText = "All fields are required."; errEl.classList.remove("hidden"); }
+                return;
+            }
+            const res = await fetch("/api/auth/reset-password", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username, recovery_key, new_password })
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                if (errEl) { errEl.innerText = data.error || "Password reset failed."; errEl.classList.remove("hidden"); }
+                return;
+            }
+            document.getElementById("resetRecoveryKey").value = "";
+            document.getElementById("resetNewPass").value = "";
+            document.getElementById("authUser").value = username;
+            toggleAuthResetMode(false);
+            if (data.new_recovery_key) {
+                openRecoveryKeyModal(data.new_recovery_key, "Password Updated — Save Your New Key");
+            }
+        }
+
+        function openRecoveryKeyModal(keyValue, titleText = "Save Your Recovery Key") {
+            const modal = document.getElementById("recoveryKeyModal");
+            if (!modal) return;
+            document.getElementById("recoveryKeyModalTitle").innerText = titleText;
+            document.getElementById("recoveryKeyValue").innerText = keyValue;
+            document.getElementById("recoveryKeyGenerateView").classList.add("hidden");
+            document.getElementById("recoveryKeyDisplayView").classList.remove("hidden");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function openMissingRecoveryKeyModal() {
+            const modal = document.getElementById("recoveryKeyModal");
+            if (!modal) return;
+            document.getElementById("recoveryKeyModalTitle").innerText = "Protect Your Account";
+            document.getElementById("recoveryKeyDisplayView").classList.add("hidden");
+            document.getElementById("recoveryKeyGenerateView").classList.remove("hidden");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        async function generateMissingRecoveryKey() {
+            const btn = document.getElementById("btnGenRecoveryKey");
+            if (btn) { btn.disabled = true; btn.innerText = "Generating..."; }
+            try {
+                const res = await fetch("/api/auth/generate-recovery-key", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) return alert(data.error || "Could not generate recovery key.");
+                if (STATE.user) {
+                    STATE.user.needs_recovery_key = false;
+                    STATE.user.has_recovery_key = true;
+                }
+                openRecoveryKeyModal(data.recovery_key, "Save Your One-Time Recovery Key");
+            } catch (e) {
+                alert("Error: " + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Generate Recovery Key"; }
+            }
+        }
+
+        function copyRecoveryKey(btnEl) {
+            const val = (document.getElementById("recoveryKeyValue")?.innerText || "").trim();
+            if (!val) return;
+            copyTextToClipboard(val, null);
+            if (btnEl) {
+                const prev = btnEl.innerText;
+                btnEl.innerText = "Copied";
+                setTimeout(() => { btnEl.innerText = prev; }, 1600);
+            }
+        }
+
+        function closeRecoveryKeyModal() {
+            const modal = document.getElementById("recoveryKeyModal");
+            if (!modal) return;
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            document.getElementById("recoveryKeyValue").innerText = "XXXX-XXXX-XXXX-XXXX";
+        }
+
+        /* Module 6: Clickable Credit Info Popover */
+        function getActiveModelCostText() {
+            let selId = "rpModelSelect";
+            if (STATE.activeTab === "assistant") selId = "astModelSelect";
+            else if (STATE.activeTab === "image") selId = "imgModelSelect";
+            else if (STATE.activeTab === "video") selId = "vidModelSelect";
+            const mid = document.getElementById(selId)?.value;
+            const m = (STATE.models || []).find(x => x.id === mid);
+            if (!m) return "Select a model";
+            if (m.type === "chat") {
+                const inK = m.credits_per_1k_input || m.est_credits_per_1k || m.cost || 1;
+                const outK = m.credits_per_1k_output || m.est_credits_per_1k || m.cost || 1;
+                return `${m.name}: ~${m.est_credits_per_1k || m.cost} cr/1K (In ${inK} · Out ${outK})`;
+            }
+            return `${m.name}: ${m.cost || 1} cr / unit`;
+        }
+
+        async function openCreditPopover() {
+            if (!STATE.user) return;
+            const modal = document.getElementById("creditPopoverModal");
+            const balEl = document.getElementById("creditPopBalance");
+            const costEl = document.getElementById("creditPopActiveCost");
+            const txEl = document.getElementById("creditPopTxList");
+            const subEl = document.getElementById("creditPopSub");
+            if (!modal) return;
+
+            costEl.innerText = getActiveModelCostText();
+            if (STATE.user.role === "admin") {
+                balEl.innerText = "Unlimited (Admin)";
+                subEl.innerText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
+                    ? `Venice Balance: $${Number(STATE.venice_balance).toFixed(2)}`
+                    : "Admin unrestricted billing";
+            } else {
+                balEl.innerText = `${Number(STATE.user.credits || 0).toLocaleString()} cr`;
+                subEl.innerText = "Real-time token & media billing";
+            }
+            txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Loading recent usage...</div>`;
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+
+            try {
+                const res = await fetch("/api/user/credit-summary?t=" + Date.now(), { cache: "no-store" });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    if (data.is_admin) {
+                        STATE.venice_balance = data.venice_balance;
+                        balEl.innerText = "Unlimited (Admin)";
+                        if (data.venice_balance !== null && data.venice_balance !== undefined) {
+                            subEl.innerText = `Venice Balance: $${Number(data.venice_balance).toFixed(2)}`;
+                        }
+                    } else {
+                        STATE.user.credits = data.credits;
+                        balEl.innerText = `${Number(data.credits || 0).toLocaleString()} cr`;
+                        renderHeader();
+                    }
+                    const txs = data.recent_transactions || [];
+                    if (!txs.length) {
+                        txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">No transactions yet.</div>`;
+                    } else {
+                        txEl.innerHTML = txs.map(t => {
+                            const inTok = t.input_tokens || t.prompt_tokens || 0;
+                            const outTok = t.output_tokens || t.completion_tokens || 0;
+                            const detail = t.media_count
+                                ? `${t.media_count} media`
+                                : `${inTok} in / ${outTok} out tok`;
+                            return `
+                            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#131417] border border-white/[0.06] text-xs">
+                                <div class="min-w-0">
+                                    <div class="font-medium text-[#eceef1] truncate">${escapeHtml(t.model || t.action || 'Usage')}</div>
+                                    <div class="text-[10.5px] text-[#9aa0a6]">${escapeHtml(detail)} · ${escapeHtml(t.timestamp || '')}</div>
+                                </div>
+                                <span class="font-mono font-semibold text-[#a8c7fa] shrink-0">-${Number(t.credits_charged || 0).toLocaleString()} cr</span>
+                            </div>`;
+                        }).join("");
+                    }
+                }
+            } catch (e) {
+                txEl.innerHTML = `<div class="text-xs text-[#f28b82] p-2">Failed to load transactions.</div>`;
+            }
+        }
+
+        function closeCreditPopover() {
+            const modal = document.getElementById("creditPopoverModal");
+            if (!modal) return;
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        /* Module 5: Shared In-Chat Img2Img Edit Modal (Assistant & Messages) */
+        let I2I_CTX = null;
+        function openImg2ImgModal(ctx) {
+            I2I_CTX = ctx;
+            const modal = document.getElementById("img2imgModal");
+            if (!modal) return;
+            document.getElementById("i2iPreviewThumb").src = stripQueryParams(ctx.sourceUrl || "");
+            document.getElementById("i2iPrompt").value = "";
+            document.getElementById("i2iStrength").value = "0.65";
+            document.getElementById("i2iStrengthVal").innerText = "0.65";
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+            setTimeout(() => document.getElementById("i2iPrompt")?.focus(), 40);
+        }
+
+        function closeImg2ImgModal() {
+            const modal = document.getElementById("img2imgModal");
+            if (!modal) return;
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            I2I_CTX = null;
+        }
+
+        async function submitImg2ImgModal() {
+            if (!I2I_CTX) return;
+            const prompt = (document.getElementById("i2iPrompt")?.value || "").trim();
+            if (!prompt) return alert("Please enter an edit instruction.");
+            const strength = parseFloat(document.getElementById("i2iStrength")?.value || "0.65");
+            const model_id = document.getElementById("i2iModelSelect")?.value || "";
+            const btn = document.getElementById("i2iSubmitBtn");
+            if (btn) { btn.disabled = true; btn.innerText = "Editing..."; }
+
+            try {
+                if (I2I_CTX.scope === "ast") {
+                    const res = await fetch("/api/assistant/img2img", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            chat_id: STATE.activeAstChat ? STATE.activeAstChat.id : null,
+                            file_id: I2I_CTX.fileId || "",
+                            source_url: I2I_CTX.sourceUrl || "",
+                            prompt,
+                            strength,
+                            model_id
+                        })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || data.error) return alert(data.error || "Image edit failed.");
+                    if (data.chat) {
+                        const idx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+                        if (idx > -1) STATE.assistant_chats[idx] = data.chat;
+                        else STATE.assistant_chats.unshift(data.chat);
+                        STATE.activeAstChat = data.chat;
+                    }
+                    if (data.media) { STATE.media.unshift(data.media); renderMediaGalleries(); }
+                    if (data.credits !== undefined) STATE.user.credits = data.credits;
+                    renderHeader();
+                    renderAssistantSidebar();
+                    renderAssistantMessages();
+                    closeImg2ImgModal();
+                } else if (I2I_CTX.scope === "dm") {
+                    const res = await fetch("/api/dm/img2img", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            target_user: STATE.activeDmUser || "",
+                            group_id: STATE.activeDmGroup || "",
+                            source_url: I2I_CTX.sourceUrl || "",
+                            prompt,
+                            strength,
+                            model_id
+                        })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || data.error) return alert(data.error || "Image edit failed.");
+                    if (data.credits !== undefined) STATE.user.credits = data.credits;
+                    renderHeader();
+                    loadDmMessages();
+                    loadDmContacts();
+                    closeImg2ImgModal();
+                }
+            } catch (e) {
+                alert("Connection error: " + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Apply Edit"; }
+            }
         }
 
         async function verifyAccessKeyGate() {
@@ -3984,7 +4618,12 @@
             }
             if (data.error) { errEl.innerText = data.error; errEl.classList.remove("hidden"); return; }
             if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
+            const regRecoveryKey = data.recovery_key || "";
+            if (regRecoveryKey) STATE._recoveryKeyPrompted = true;
             await loadInit();
+            if (regRecoveryKey) {
+                openRecoveryKeyModal(regRecoveryKey, "Registration Complete — Save Recovery Key");
+            }
         }
         async function logout() {
             await fetch("/api/auth/logout", {
@@ -3997,11 +4636,22 @@
         function openPersonaModal() {
             document.getElementById("pNameInput").value = STATE.user.persona_name || STATE.user.username;
             document.getElementById("pDescInput").value = STATE.user.persona_desc || "";
+            const dirEl = document.getElementById("pShowInDirectory");
+            if (dirEl) dirEl.checked = STATE.user.show_in_directory !== false;
             document.getElementById("personaModal").classList.remove("hidden"); document.getElementById("personaModal").classList.add("flex");
         }
         function closePersonaModal() { document.getElementById("personaModal").classList.add("hidden"); document.getElementById("personaModal").classList.remove("flex"); }
         async function savePersona() {
-            await fetch("/api/user/persona", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ persona_name: document.getElementById("pNameInput").value, persona_desc: document.getElementById("pDescInput").value }) });
+            const show_in_directory = document.getElementById("pShowInDirectory") ? document.getElementById("pShowInDirectory").checked : true;
+            await fetch("/api/user/persona", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    persona_name: document.getElementById("pNameInput").value,
+                    persona_desc: document.getElementById("pDescInput").value,
+                    show_in_directory
+                })
+            });
             closePersonaModal(); await loadInit();
         }
 
