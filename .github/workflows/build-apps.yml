@@ -1,0 +1,74 @@
+name: Build Android APK & Desktop Apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Optional default Aethel server URL (leave blank to enter on first launch)"
+        required: false
+        default: ""
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - name: Configure optional server URL
+        if: ${{ inputs.server_url != '' }}
+        run: |
+          sed -i 's|"androidScheme": "https"|"androidScheme": "https",\n    "url": "${{ inputs.server_url }}"|' mobile-android/capacitor.config.json
+      - name: Install & build Android APK
+        working-directory: mobile-android
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: aethel-android-apk
+          path: mobile-android/android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build Windows Installer & Portable EXE
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:win
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: aethel-desktop-windows
+          path: desktop/dist/*.exe
+
+  build-desktop-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build Linux AppImage
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:linux
+      - name: Upload Linux AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: aethel-desktop-linux
+          path: desktop/dist/*.AppImage

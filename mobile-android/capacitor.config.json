@@ -1,0 +1,9 @@
+{
+  "appId": "com.aethel.studio",
+  "appName": "Aethel Studio",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

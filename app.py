@@ -1454,6 +1454,19 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/manifest.json")
+def pwa_manifest():
+    return send_from_directory(os.path.join(app.root_path, "static"), "manifest.json", mimetype="application/manifest+json")
+
+
+@app.route("/sw.js")
+def pwa_sw():
+    resp = send_from_directory(os.path.join(app.root_path, "static"), "sw.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @app.route("/admin")
 def admin_page():
     user = get_current_user()

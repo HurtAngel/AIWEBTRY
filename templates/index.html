@@ -13,7 +13,38 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0b0c0e">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Aethel">
+    <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <link rel="stylesheet" href="/static/css/app.css?v=20261204g">
+    <script>
+        if ("serviceWorker" in navigator) {
+            window.addEventListener("load", () => {
+                navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+            });
+        }
+        window.__aethelInstallPrompt = null;
+        window.addEventListener("beforeinstallprompt", (e) => {
+            e.preventDefault();
+            window.__aethelInstallPrompt = e;
+            const btn = document.getElementById("pwaInstallBtn");
+            if (btn) btn.classList.remove("hidden");
+        });
+        window.installAethelApp = async function () {
+            if (!window.__aethelInstallPrompt) return;
+            window.__aethelInstallPrompt.prompt();
+            await window.__aethelInstallPrompt.userChoice.catch(() => {});
+            window.__aethelInstallPrompt = null;
+            const btn = document.getElementById("pwaInstallBtn");
+            if (btn) btn.classList.add("hidden");
+        };
+    </script>
 </head>
 <body class="flex flex-col lg:flex-row selection:bg-[#a8c7fa]/30 selection:text-white">
 
@@ -136,6 +167,10 @@
         </div>
 
         <div class="space-y-2.5 pt-3 border-t border-white/[0.07]">
+            <button type="button" onclick="installAethelApp()" id="pwaInstallBtn" class="hidden w-full px-3 py-2 rounded-xl bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/30 text-[#a8c7fa] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition" title="Install Aethel App on Desktop or Android">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                <span>Install App</span>
+            </button>
             <button type="button" onclick="openCreditPopover()" id="userCreditsBox" class="w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition" title="View Credit Pricing &amp; Recent Usage">
                 <span id="userCreditsLabel" class="text-[#9aa0a6]">Credits</span>
                 <span id="userCredits" class="font-semibold tabular-nums">0</span>

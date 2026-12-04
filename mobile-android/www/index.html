@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Aethel Studio</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b0c0e; color: #eceef1; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; box-sizing: border-box; }
+    .card { width: 100%; max-width: 380px; background: #15171b; border: 1px solid rgba(255,255,255,0.09); border-radius: 24px; padding: 28px; box-sizing: border-box; text-align: center; }
+    .logo { width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 16px; background: #1f2228; display: flex; align-items: center; justify-content: center; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p { font-size: 13px; color: #9aa0a6; margin: 0 0 18px; }
+    input { width: 100%; box-sizing: border-box; padding: 13px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: #0f1013; color: #fff; font-size: 15px; margin-bottom: 12px; outline: none; }
+    button { width: 100%; padding: 13px; border-radius: 12px; border: 0; background: #a8c7fa; color: #0b0c0e; font-weight: 600; font-size: 15px; cursor: pointer; }
+    .err { color: #f28b82; font-size: 12px; margin-top: 10px; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#a8c7fa" stroke-width="1.8"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2Z"/></svg>
+    </div>
+    <h1>Aethel Studio</h1>
+    <p>Enter your Aethel server URL to launch</p>
+    <input id="urlInput" type="url" placeholder="https://your-aethel-domain.com">
+    <button id="connectBtn">Launch Studio</button>
+    <div id="errBox" class="err"></div>
+  </div>
+  <script>
+    const KEY = "aethel_android_server_url";
+    const inp = document.getElementById("urlInput");
+    const err = document.getElementById("errBox");
+    const saved = localStorage.getItem(KEY) || "";
+    if (saved) {
+      inp.value = saved;
+      if (/^https?:\/\//i.test(saved)) {
+        window.location.replace(saved);
+      }
+    }
+    document.getElementById("connectBtn").onclick = () => {
+      err.textContent = "";
+      const val = (inp.value || "").trim().replace(/\/+$/, "");
+      if (!/^https?:\/\//i.test(val)) {
+        err.textContent = "Please include http:// or https://";
+        return;
+      }
+      localStorage.setItem(KEY, val);
+      window.location.replace(val);
+    };
+  </script>
+</body>
+</html>

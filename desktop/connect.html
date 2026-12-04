@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aethel Studio — Connect</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b0c0e; color: #eceef1; display: flex; align-items: center; justify-content: center; height: 100vh; }
+    .card { width: 100%; max-width: 400px; background: #15171b; border: 1px solid rgba(255,255,255,0.09); border-radius: 24px; padding: 32px; box-sizing: border-box; text-align: center; }
+    .logo { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 14px; background: #1f2228; display: flex; align-items: center; justify-content: center; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p { font-size: 13px; color: #9aa0a6; margin: 0 0 20px; }
+    input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: #0f1013; color: #fff; font-size: 14px; margin-bottom: 12px; outline: none; }
+    button { width: 100%; padding: 12px; border-radius: 12px; border: 0; background: #a8c7fa; color: #0b0c0e; font-weight: 600; font-size: 14px; cursor: pointer; }
+    .err { color: #f28b82; font-size: 12px; margin-top: 10px; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#a8c7fa" stroke-width="1.8"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2Z"/></svg>
+    </div>
+    <h1>Aethel Studio</h1>
+    <p>Enter your Aethel server URL to connect</p>
+    <input id="urlInput" type="url" placeholder="https://your-aethel-domain.com">
+    <button id="connectBtn">Connect</button>
+    <div id="errBox" class="err"></div>
+  </div>
+  <script>
+    (async () => {
+      const inp = document.getElementById("urlInput");
+      const err = document.getElementById("errBox");
+      if (window.aethelDesktop) {
+        const saved = await window.aethelDesktop.getUrl();
+        if (saved) inp.value = saved;
+      }
+      const go = async () => {
+        err.textContent = "";
+        const res = await window.aethelDesktop.setUrl(inp.value);
+        if (!res.ok) err.textContent = res.error || "Invalid URL";
+      };
+      document.getElementById("connectBtn").onclick = go;
+      inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    })();
+  </script>
+</body>
+</html>
