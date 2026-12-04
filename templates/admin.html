@@ -583,9 +583,9 @@
             document.getElementById("pricingFormulaPreview").innerText =
                 `$1.00 = ${Number(rate).toLocaleString()} cr · Margin ${Number(margin).toFixed(2)}x`;
 
-            const allModels = (ADMIN_DATA && ADMIN_DATA.models) || [];
-            const activeImgs = allModels.filter(m => m.type === "image" && m.active);
-            const activeVids = allModels.filter(m => m.type === "video" && m.active);
+            const allModels = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
+            const activeImgs = allModels.filter(m => m.type === "image" && m.active !== false);
+            const activeVids = allModels.filter(m => m.type === "video" && m.active !== false);
             const fillAstSel = (elId, list, selectedVal) => {
                 const el = document.getElementById(elId);
                 if (!el) return;
