@@ -1486,6 +1486,167 @@
         </div>
     </div>
 
+    <!-- COMPREHENSIVE SETTINGS MODAL (PROFILE, PRIVACY & DATA SAVING, PREFERENCES) -->
+    <div id="settingsModal" onclick="if(event.target===this) closeSettingsModal()" class="fixed inset-0 z-[90] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.75)] max-h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <div>
+                    <h3 class="font-semibold text-base text-[#eceef1] font-display">Settings</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Profile photo, bio, data privacy, and workspace preferences.</p>
+                </div>
+                <button type="button" onclick="closeSettingsModal()" class="icon-btn w-8 h-8" title="Close">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+
+            <div class="grid grid-cols-3 p-1 rounded-2xl bg-[#101114] border border-white/[0.07] shrink-0">
+                <button type="button" id="setTabBtn_profile" onclick="switchSettingsTab('profile')" class="py-1.5 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white">Profile</button>
+                <button type="button" id="setTabBtn_privacy" onclick="switchSettingsTab('privacy')" class="py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white">Privacy &amp; Data</button>
+                <button type="button" id="setTabBtn_prefs" onclick="switchSettingsTab('prefs')" class="py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white">Experience</button>
+            </div>
+
+            <div class="overflow-y-auto space-y-4 pr-0.5 flex-1 min-h-0">
+                <!-- TAB 1: PROFILE -->
+                <div id="setTab_profile" class="space-y-3.5">
+                    <div class="flex items-center gap-3.5 p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07]">
+                        <div class="relative shrink-0">
+                            <img id="setAvatarPreview" src="" class="hidden w-14 h-14 rounded-2xl object-cover border border-white/15">
+                            <div id="setAvatarFallback" class="w-14 h-14 rounded-2xl bg-[#202226] border border-white/10 flex items-center justify-center text-[#9aa0a6]">
+                                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                            </div>
+                        </div>
+                        <div class="flex-1 min-w-0 space-y-1.5">
+                            <div class="text-xs font-medium text-[#eceef1]">Profile Photo</div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label class="px-3 py-1.5 rounded-xl btn-surface text-[11px] font-medium cursor-pointer">
+                                    Upload Photo
+                                    <input id="setAvatarFile" type="file" accept="image/*" onchange="handleSettingsAvatarUpload(this)" class="hidden">
+                                </label>
+                                <button type="button" onclick="removeSettingsAvatar()" class="px-2.5 py-1.5 rounded-xl btn-danger-soft text-[11px] font-medium">Remove</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-1">
+                        <label class="text-xs font-medium text-[#9aa0a6] px-1 block">Display Name / RP Name</label>
+                        <input id="setDisplayName" type="text" placeholder="Your display name" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
+                    </div>
+
+                    <div class="space-y-1">
+                        <label class="text-xs font-medium text-[#9aa0a6] px-1 block">Biography (Bio)</label>
+                        <textarea id="setBio" rows="2" placeholder="A short bio about you..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    </div>
+
+                    <div class="space-y-1">
+                        <label class="text-xs font-medium text-[#9aa0a6] px-1 block">RP Persona Description</label>
+                        <textarea id="setPersonaDesc" rows="2" placeholder="How RP characters perceive you..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                    </div>
+
+                    <label class="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] cursor-pointer">
+                        <div class="space-y-0.5">
+                            <div class="text-xs font-medium text-[#eceef1]">Appear in Directory (People &amp; Groups)</div>
+                            <div class="text-[11px] text-[#9aa0a6] leading-snug">Allow other users to find you in Messages search and add you to groups.</div>
+                        </div>
+                        <input id="setShowInDirectory" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-[#a8c7fa] shrink-0">
+                    </label>
+                </div>
+
+                <!-- TAB 2: PRIVACY & DATA SAVING -->
+                <div id="setTab_privacy" class="hidden space-y-3.5">
+                    <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.07] space-y-3">
+                        <label class="flex items-start justify-between gap-3 cursor-pointer">
+                            <div class="space-y-1">
+                                <div class="text-xs font-semibold text-[#eceef1]">Allow saving my data</div>
+                                <p class="text-[11px] text-[#9aa0a6] leading-relaxed">
+                                    When enabled (default), your Roleplay &amp; Assistant chats, uploaded session files, generated media history, and preferences are securely saved so you can resume anytime.
+                                </p>
+                            </div>
+                            <input id="setSaveDataEnabled" type="checkbox" checked onchange="onSaveDataToggleChange(this)" class="mt-0.5 w-4 h-4 accent-[#a8c7fa] shrink-0">
+                        </label>
+                        <div id="setSaveDataStatusBadge" class="text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+                            Data saving is active. Your chats and session files persist across sessions.
+                        </div>
+                    </div>
+
+                    <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.07] space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <div class="text-xs font-semibold text-[#eceef1]">Clear Activity Data</div>
+                                <div class="text-[11px] text-[#9aa0a6]">Permanently remove all your RP chats, Assistant history, and generated media.</div>
+                            </div>
+                        </div>
+                        <button type="button" onclick="clearUserActivityNow()" class="px-4 py-2 rounded-xl btn-danger-soft text-xs font-semibold">Delete All Activity Now</button>
+                    </div>
+                </div>
+
+                <!-- TAB 3: EXPERIENCE / PREFERENCES -->
+                <div id="setTab_prefs" class="hidden space-y-3">
+                    <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] flex items-center justify-between gap-3">
+                        <div>
+                            <div class="text-xs font-medium text-[#eceef1]">Default Image Aspect Ratio</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Used in Image Studio and autonomous creations.</div>
+                        </div>
+                        <select id="setDefaultRatio" class="rounded-xl px-3 py-1.5 text-xs">
+                            <option value="1:1">1:1 Square</option>
+                            <option value="16:9">16:9 Landscape</option>
+                            <option value="9:16">9:16 Portrait</option>
+                        </select>
+                    </div>
+
+                    <label class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                            <div class="text-xs font-medium text-[#eceef1]">Auto Media &amp; PDF by Default</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Allow AI Assistant to generate images, videos, and PDFs automatically.</div>
+                        </div>
+                        <input id="setAutoMediaDefault" type="checkbox" checked class="w-4 h-4 accent-[#a8c7fa] shrink-0">
+                    </label>
+
+                    <label class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                            <div class="text-xs font-medium text-[#eceef1]">Compact Message Density</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Tighter vertical spacing in long conversations.</div>
+                        </div>
+                        <input id="setCompactMode" type="checkbox" class="w-4 h-4 accent-[#a8c7fa] shrink-0">
+                    </label>
+
+                    <label class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                            <div class="text-xs font-medium text-[#eceef1]">Smooth UI Animations</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Enable smooth message fade-in and generation indicators.</div>
+                        </div>
+                        <input id="setSmoothAnim" type="checkbox" checked class="w-4 h-4 accent-[#a8c7fa] shrink-0">
+                    </label>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/[0.08] shrink-0">
+                <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
+                <button type="button" id="setSaveBtn" onclick="saveUserSettings()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Save Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- WARNING MODAL WHEN DISABLING DATA SAVING -->
+    <div id="saveDataWarnModal" class="fixed inset-0 z-[98] bg-black/80 hidden items-center justify-center p-4">
+        <div class="panel-surface border border-amber-400/30 max-w-sm w-full rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+                </div>
+                <div class="space-y-1">
+                    <h3 class="font-semibold text-base text-[#eceef1]">Disable Data Saving?</h3>
+                    <p class="text-xs text-[#c4c7c5] leading-relaxed">
+                        If you turn this off, <strong>all your activity data</strong> (Roleplay &amp; Assistant chats, session files, generated media history, and preferences) will be <strong>permanently deleted</strong> as soon as you close the application.
+                    </p>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="cancelDisableSaveData()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Keep Enabled</button>
+                <button type="button" onclick="confirmDisableSaveData()" class="px-4 py-2 rounded-2xl btn-danger-soft text-xs font-semibold">Disable &amp; Auto-Delete</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         /* Clean Monochrome SVG Icon Library (Zero Emojis) */
         const ICON = {
@@ -1894,6 +2055,18 @@
                 if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
             }
             document.getElementById("userNameBadge").innerText = STATE.user.persona_name || STATE.user.username;
+            const avImg = document.getElementById("userAvatarImg");
+            const avFb = document.getElementById("userAvatarFallback");
+            if (avImg && avFb) {
+                if (STATE.user.avatar_url) {
+                    avImg.src = stripQueryParams(STATE.user.avatar_url);
+                    avImg.classList.remove("hidden");
+                    avFb.classList.add("hidden");
+                } else {
+                    avImg.classList.add("hidden");
+                    avFb.classList.remove("hidden");
+                }
+            }
             document.getElementById("adminPanelBtn").classList.toggle("hidden", !isAdmin);
             document.getElementById("adminPanelBtnMobile").classList.toggle("hidden", !isAdmin);
         }
@@ -4870,6 +5043,215 @@
             });
             closePersonaModal(); await loadInit();
         }
+
+        /* Comprehensive Settings Modal & Data Saving Privacy Controls */
+        let SETTINGS_AVATAR_DATA = null;
+
+        function openSettingsModal(tab = "profile") {
+            if (!STATE.user) return;
+            SETTINGS_AVATAR_DATA = null;
+            const modal = document.getElementById("settingsModal");
+            if (!modal) return;
+
+            const avUrl = STATE.user.avatar_url || "";
+            const prev = document.getElementById("setAvatarPreview");
+            const fb = document.getElementById("setAvatarFallback");
+            if (prev && fb) {
+                if (avUrl) {
+                    prev.src = stripQueryParams(avUrl);
+                    prev.classList.remove("hidden");
+                    fb.classList.add("hidden");
+                } else {
+                    prev.classList.add("hidden");
+                    fb.classList.remove("hidden");
+                }
+            }
+
+            document.getElementById("setDisplayName").value = STATE.user.persona_name || STATE.user.username || "";
+            document.getElementById("setBio").value = STATE.user.bio || "";
+            document.getElementById("setPersonaDesc").value = STATE.user.persona_desc || "";
+            document.getElementById("setShowInDirectory").checked = STATE.user.show_in_directory !== false;
+
+            const saveOn = STATE.user.save_data_enabled !== false;
+            document.getElementById("setSaveDataEnabled").checked = saveOn;
+            updateSaveDataBadge(saveOn);
+
+            const prefs = STATE.user.preferences || {};
+            if (document.getElementById("setDefaultRatio")) {
+                document.getElementById("setDefaultRatio").value = prefs.default_aspect_ratio || "1:1";
+            }
+            if (document.getElementById("setAutoMediaDefault")) {
+                document.getElementById("setAutoMediaDefault").checked = prefs.ast_auto_media !== false;
+            }
+            if (document.getElementById("setCompactMode")) {
+                document.getElementById("setCompactMode").checked = Boolean(prefs.compact_mode);
+            }
+            if (document.getElementById("setSmoothAnim")) {
+                document.getElementById("setSmoothAnim").checked = prefs.smooth_animations !== false;
+            }
+
+            switchSettingsTab(tab);
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function closeSettingsModal() {
+            const modal = document.getElementById("settingsModal");
+            if (!modal) return;
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            SETTINGS_AVATAR_DATA = null;
+        }
+
+        function switchSettingsTab(tab) {
+            ["profile", "privacy", "prefs"].forEach(t => {
+                const body = document.getElementById("setTab_" + t);
+                const btn = document.getElementById("setTabBtn_" + t);
+                if (body) body.classList.toggle("hidden", t !== tab);
+                if (btn) btn.className = `py-1.5 rounded-xl text-xs transition ${t === tab ? 'font-semibold bg-[#23262d] text-white' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
+            });
+        }
+
+        function handleSettingsAvatarUpload(input) {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            if (file.size > 5 * 1024 * 1024) {
+                alert("Profile photo must be under 5 MB.");
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                SETTINGS_AVATAR_DATA = reader.result;
+                const prev = document.getElementById("setAvatarPreview");
+                const fb = document.getElementById("setAvatarFallback");
+                if (prev && fb) {
+                    prev.src = reader.result;
+                    prev.classList.remove("hidden");
+                    fb.classList.add("hidden");
+                }
+            };
+            reader.readAsDataURL(file);
+            input.value = "";
+        }
+
+        function removeSettingsAvatar() {
+            SETTINGS_AVATAR_DATA = "";
+            const prev = document.getElementById("setAvatarPreview");
+            const fb = document.getElementById("setAvatarFallback");
+            if (prev && fb) {
+                prev.src = "";
+                prev.classList.add("hidden");
+                fb.classList.remove("hidden");
+            }
+        }
+
+        function updateSaveDataBadge(enabled) {
+            const badge = document.getElementById("setSaveDataStatusBadge");
+            if (!badge) return;
+            if (enabled) {
+                badge.className = "text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300";
+                badge.innerText = "Data saving is active. Your chats and session files persist across sessions.";
+            } else {
+                badge.className = "text-[11px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200";
+                badge.innerText = "Warning: Data saving is OFF. All activity data will be permanently deleted when you close the app.";
+            }
+        }
+
+        function onSaveDataToggleChange(cb) {
+            if (!cb.checked) {
+                const warn = document.getElementById("saveDataWarnModal");
+                if (warn) {
+                    warn.classList.remove("hidden");
+                    warn.classList.add("flex");
+                }
+            } else {
+                updateSaveDataBadge(true);
+            }
+        }
+
+        function cancelDisableSaveData() {
+            const cb = document.getElementById("setSaveDataEnabled");
+            if (cb) cb.checked = true;
+            updateSaveDataBadge(true);
+            const warn = document.getElementById("saveDataWarnModal");
+            if (warn) { warn.classList.add("hidden"); warn.classList.remove("flex"); }
+        }
+
+        function confirmDisableSaveData() {
+            const cb = document.getElementById("setSaveDataEnabled");
+            if (cb) cb.checked = false;
+            updateSaveDataBadge(false);
+            const warn = document.getElementById("saveDataWarnModal");
+            if (warn) { warn.classList.add("hidden"); warn.classList.remove("flex"); }
+        }
+
+        async function saveUserSettings() {
+            const btn = document.getElementById("setSaveBtn");
+            if (btn) { btn.disabled = true; btn.innerText = "Saving..."; }
+            try {
+                const payload = {
+                    persona_name: document.getElementById("setDisplayName")?.value || "",
+                    bio: document.getElementById("setBio")?.value || "",
+                    persona_desc: document.getElementById("setPersonaDesc")?.value || "",
+                    show_in_directory: document.getElementById("setShowInDirectory")?.checked ?? true,
+                    save_data_enabled: document.getElementById("setSaveDataEnabled")?.checked ?? true,
+                    default_aspect_ratio: document.getElementById("setDefaultRatio")?.value || "1:1",
+                    ast_auto_media: document.getElementById("setAutoMediaDefault")?.checked ?? true,
+                    compact_mode: document.getElementById("setCompactMode")?.checked ?? false,
+                    smooth_animations: document.getElementById("setSmoothAnim")?.checked ?? true
+                };
+                if (SETTINGS_AVATAR_DATA !== null) {
+                    payload.avatar_data = SETTINGS_AVATAR_DATA;
+                }
+                const res = await fetch("/api/user/settings", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) return alert(data.error || "Failed to save settings.");
+                if (data.user) STATE.user = data.user;
+                if (document.getElementById("imgRatio") && payload.default_aspect_ratio) {
+                    document.getElementById("imgRatio").value = payload.default_aspect_ratio;
+                }
+                if (document.getElementById("astAutoMedia")) {
+                    document.getElementById("astAutoMedia").checked = payload.ast_auto_media;
+                }
+                closeSettingsModal();
+                renderHeader();
+                loadDmContacts();
+            } catch (e) {
+                alert("Error saving settings: " + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Save Settings"; }
+            }
+        }
+
+        async function clearUserActivityNow() {
+            if (!confirm("Permanently delete all your Roleplay chats, Assistant history, and generated media?")) return;
+            const res = await fetch("/api/user/clear-activity", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ only_if_disabled: false, include_media: true })
+            });
+            const data = await res.json();
+            if (data.success) {
+                STATE.activeRpChat = null;
+                STATE.activeAstChat = null;
+                closeSettingsModal();
+                await loadInit();
+            }
+        }
+
+        window.addEventListener("pagehide", () => {
+            if (STATE.user && STATE.user.save_data_enabled === false) {
+                try { localStorage.removeItem("nexus_user_prefs"); } catch (e) {}
+                if (navigator.sendBeacon) {
+                    const blob = new Blob([JSON.stringify({ only_if_disabled: true, include_media: true })], { type: "application/json" });
+                    navigator.sendBeacon("/api/user/clear-activity", blob);
+                }
+            }
+        });
 
         document.addEventListener("DOMContentLoaded", () => {
             loadInit();

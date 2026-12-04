@@ -1743,13 +1743,77 @@ def api_update_preferences():
     prefs = user.setdefault("preferences", {})
     allowed_keys = (
         "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
-        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media"
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media",
+        "default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations"
     )
     for k in allowed_keys:
         if k in data:
             prefs[k] = data[k]
     save_db()
     return jsonify({"success": True, "preferences": prefs})
+
+
+@app.route("/api/user/settings", methods=["POST"])
+@login_required
+def api_user_settings():
+    user = get_current_user()
+    data = request.json or {}
+    if "persona_name" in data:
+        user["persona_name"] = (data.get("persona_name") or user["username"]).strip()[:60]
+    if "persona_desc" in data:
+        user["persona_desc"] = (data.get("persona_desc") or "").strip()[:1000]
+    if "bio" in data:
+        user["bio"] = (data.get("bio") or "").strip()[:500]
+    if "show_in_directory" in data:
+        user["show_in_directory"] = bool(data.get("show_in_directory"))
+    if "save_data_enabled" in data:
+        user["save_data_enabled"] = bool(data.get("save_data_enabled"))
+
+    if "avatar_data" in data:
+        av = (data.get("avatar_data") or "").strip()
+        if not av:
+            user["avatar_url"] = ""
+        elif av.startswith("data:image/"):
+            media_id, public_url, size_kb = save_media_file_helper(av, "image")
+            DB.setdefault("media", {})[media_id] = {
+                "id": media_id, "user": user["username"], "type": "image", "mode": "avatar",
+                "prompt": "User Profile Avatar", "model": "upload", "aspect_ratio": "1:1",
+                "file_path": public_url, "size_kb": size_kb,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            user["avatar_url"] = public_url
+        elif av.startswith("/media/") or av.startswith("http://") or av.startswith("https://"):
+            user["avatar_url"] = av[:500]
+
+    prefs = user.setdefault("preferences", {})
+    for k in ("default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations", "ast_auto_media"):
+        if k in data:
+            prefs[k] = data[k]
+
+    save_db()
+    return jsonify({"success": True, "user": security_utils.sanitize_user_for_client(user)})
+
+
+@app.route("/api/user/clear-activity", methods=["POST"])
+@login_required
+def api_user_clear_activity():
+    user = get_current_user()
+    uname = user["username"]
+    data = request.get_json(silent=True) or {}
+    only_if_disabled = bool(data.get("only_if_disabled", False))
+    if only_if_disabled and user.get("save_data_enabled", True):
+        return jsonify({"success": True, "cleared": False})
+
+    with db_lock:
+        for cid in [k for k, v in list(DB.get("chats", {}).items()) if v.get("user") == uname]:
+            del DB["chats"][cid]
+        for cid in [k for k, v in list(DB.get("assistant_chats", {}).items()) if v.get("user") == uname]:
+            del DB["assistant_chats"][cid]
+        if data.get("include_media", True):
+            for mid in [k for k, v in list(DB.get("media", {}).items()) if v.get("user") == uname and v.get("mode") != "avatar"]:
+                del DB["media"][mid]
+        save_db_unlocked()
+    return jsonify({"success": True, "cleared": True})
 
 
 @app.route("/api/user/credit-summary", methods=["GET"])
