@@ -261,6 +261,21 @@
                     </div>
                 </div>
 
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.07]">
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Image Model</label>
+                        <select id="cfgAstImageModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Img2Img Model</label>
+                        <select id="cfgAstEditModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Video Model</label>
+                        <select id="cfgAstVideoModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                </div>
+
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] px-1">
                     <span id="pricingSyncStatus">Last Sync: Never</span>
                     <span id="pricingFormulaPreview" class="font-mono text-[#eceef1]">$1.00 = 100,000 cr · Margin 1.25x</span>
@@ -565,6 +580,20 @@
                 : "Last Sync: Never";
             document.getElementById("pricingFormulaPreview").innerText =
                 `$1.00 = ${Number(rate).toLocaleString()} cr · Margin ${Number(margin).toFixed(2)}x`;
+
+            const allModels = (ADMIN_DATA && ADMIN_DATA.models) || [];
+            const activeImgs = allModels.filter(m => m.type === "image" && m.active);
+            const activeVids = allModels.filter(m => m.type === "video" && m.active);
+            const fillAstSel = (elId, list, selectedVal) => {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                el.innerHTML = `<option value="">Auto (First Active)</option>` +
+                    list.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+                if (selectedVal) el.value = selectedVal;
+            };
+            fillAstSel("cfgAstImageModel", activeImgs, cfg.assistant_image_model_id || "");
+            fillAstSel("cfgAstEditModel", activeImgs, cfg.assistant_edit_model_id || "");
+            fillAstSel("cfgAstVideoModel", activeVids, cfg.assistant_video_model_id || "");
         }
 
         async function savePricingConfig() {
@@ -575,7 +604,10 @@
                     credit_per_usd: Number(document.getElementById("cfgCreditPerUsd").value || 100000),
                     profit_margin: Number(document.getElementById("cfgProfitMargin").value || 1.25),
                     pricing_auto_sync_hours: Number(document.getElementById("cfgAutoSyncHours").value || 0),
-                    max_images_per_turn: Number(document.getElementById("cfgMaxImages").value || 4)
+                    max_images_per_turn: Number(document.getElementById("cfgMaxImages").value || 4),
+                    assistant_image_model_id: document.getElementById("cfgAstImageModel")?.value || "",
+                    assistant_edit_model_id: document.getElementById("cfgAstEditModel")?.value || "",
+                    assistant_video_model_id: document.getElementById("cfgAstVideoModel")?.value || ""
                 })
             });
             const data = await res.json();

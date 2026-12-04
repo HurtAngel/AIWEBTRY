@@ -3082,6 +3082,12 @@ def _pick_image_model(prefer_edit=False, model_id=None):
     active_imgs = [x for x in DB["models"] if x["type"] == "image" and x.get("active", True)]
     if not active_imgs:
         return None
+    assigned_key = "assistant_edit_model_id" if prefer_edit else "assistant_image_model_id"
+    assigned_id = (DB.get("settings", {}).get(assigned_key) or "").strip()
+    if assigned_id:
+        m_assigned = next((x for x in active_imgs if x["id"] == assigned_id), None)
+        if m_assigned:
+            return m_assigned
     if prefer_edit:
         for kw in ("edit", "qwen", "firered", "turbo", "kontext"):
             for m in active_imgs:
@@ -3519,7 +3525,11 @@ def process_assistant_auto_media(user, chat, reply):
         if not prompt:
             clean_reply = clean_reply.replace(m.group(0), "", 1)
             continue
-        vid_model = next((x for x in DB["models"] if x["type"] == "video" and x.get("active", True)), None)
+        active_vids = [x for x in DB["models"] if x["type"] == "video" and x.get("active", True)]
+        assigned_vid_id = (DB.get("settings", {}).get("assistant_video_model_id") or "").strip()
+        vid_model = next((x for x in active_vids if x["id"] == assigned_vid_id), None) if assigned_vid_id else None
+        if not vid_model and active_vids:
+            vid_model = active_vids[0]
         if not vid_model or not api_key:
             clean_reply = clean_reply.replace(m.group(0), "\n[Video model or API key unavailable]\n", 1)
             continue
@@ -4938,6 +4948,9 @@ def api_admin_pricing_config():
         if "max_images_per_turn" in data:
             val = max(1, min(8, int(float(data["max_images_per_turn"]))))
             DB["settings"]["max_images_per_turn"] = str(val)
+        for k in ("assistant_image_model_id", "assistant_edit_model_id", "assistant_video_model_id"):
+            if k in data:
+                DB["settings"][k] = str(data.get(k) or "").strip()
         pricing_engine.refresh_all_model_costs(DB)
         save_db_unlocked()
     return jsonify({

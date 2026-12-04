@@ -37,7 +37,10 @@ def get_pricing_config(db):
         "profit_margin": profit_margin,
         "max_images_per_turn": max_images,
         "pricing_auto_sync_hours": auto_sync_hours,
-        "pricing_last_sync": settings.get("pricing_last_sync", "")
+        "pricing_last_sync": settings.get("pricing_last_sync", ""),
+        "assistant_image_model_id": settings.get("assistant_image_model_id", ""),
+        "assistant_edit_model_id": settings.get("assistant_edit_model_id", ""),
+        "assistant_video_model_id": settings.get("assistant_video_model_id", "")
     }
 
 
