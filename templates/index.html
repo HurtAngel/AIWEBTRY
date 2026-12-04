@@ -423,42 +423,77 @@
 </head>
 <body class="flex flex-col lg:flex-row selection:bg-[#a8c7fa]/30 selection:text-white">
 
-    <!-- SIGN IN / REGISTER / RECOVERY SCREEN -->
-    <div id="authScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0f1012]/95 p-4 hidden">
-        <div class="panel-surface border w-full max-w-sm rounded-3xl p-8 shadow-2xl">
-            <div class="text-center mb-7">
-                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">N</div>
-                <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">NEXUS AI</h1>
-                <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Roleplay &amp; Creative Studio</p>
+    <!-- SIGN IN / CREATE ACCOUNT / RECOVERY SCREEN -->
+    <div id="authScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0c0e] p-4 hidden overflow-y-auto" style="background-image: radial-gradient(ellipse 75% 55% at 50% 0%, rgba(168, 199, 250, 0.09), transparent 70%);">
+        <div class="w-full max-w-[400px] rounded-[28px] bg-[#15171b]/95 border border-white/[0.09] p-7 sm:p-8 shadow-[0_24px_80px_rgba(0,0,0,0.65)] space-y-6">
+            <div class="text-center space-y-2.5">
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#1f2228] border border-white/[0.12] text-lg font-bold text-white font-display shadow-inner">N</div>
+                <div>
+                    <h1 id="authSiteTitle" class="text-[22px] font-semibold tracking-tight text-white font-display">NEXUS AI</h1>
+                    <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-0.5">Private AI Roleplay &amp; Creative Studio</p>
+                </div>
             </div>
+
+            <!-- Access Key Gate -->
             <div id="authKeyGateWrap" class="hidden space-y-3.5">
+                <div class="p-3.5 rounded-2xl bg-[#111215] border border-white/[0.06] text-xs text-[#9aa0a6] leading-relaxed">
+                    This workspace requires a one-time Access Key to authorize your device.
+                </div>
                 <div class="space-y-1.5">
-                    <label class="text-xs font-medium text-[#9aa0a6] block">Access Key</label>
+                    <label class="text-xs font-medium text-[#9aa0a6] block px-1">Access Key</label>
                     <input id="authAccessKey" type="password" placeholder="Enter access key" onkeydown="if(event.key==='Enter') verifyAccessKeyGate()" class="w-full px-4 py-3 rounded-2xl font-mono text-xs">
                 </div>
                 <p id="authKeyError" class="text-xs text-[#f28b82] hidden text-center"></p>
                 <button onclick="verifyAccessKeyGate()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Verify &amp; Unlock</button>
             </div>
-            <div id="authCredentialsWrap" class="space-y-3">
-                <div class="space-y-1.5">
-                    <input id="authUser" type="text" placeholder="Username" autocomplete="username" class="w-full px-4 py-3 rounded-2xl">
-                    <p class="text-[11px] text-[#9aa0a6] px-1 leading-snug">For your privacy, choose an anonymous username — do not use your email address.</p>
+
+            <!-- Sign In / Create Account -->
+            <div id="authCredentialsWrap" class="space-y-4">
+                <div class="grid grid-cols-2 p-1 rounded-2xl bg-[#101114] border border-white/[0.07]">
+                    <button type="button" id="authModeLoginBtn" onclick="switchAuthMode('login')" class="py-2 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white shadow-sm">Sign In</button>
+                    <button type="button" id="authModeRegisterBtn" onclick="switchAuthMode('register')" class="py-2 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white">Create Account</button>
                 </div>
-                <input id="authPass" type="password" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth('login')" class="w-full px-4 py-3 rounded-2xl">
+
+                <div class="space-y-3">
+                    <div class="space-y-1.5">
+                        <label class="text-[11.5px] font-medium text-[#9aa0a6] block px-1">Username</label>
+                        <input id="authUser" type="text" placeholder="Choose an anonymous handle" autocomplete="username" class="w-full px-4 py-3 rounded-2xl">
+                    </div>
+                    <div class="space-y-1.5">
+                        <label class="text-[11.5px] font-medium text-[#9aa0a6] block px-1">Password</label>
+                        <input id="authPass" type="password" placeholder="Enter password" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth(STATE.authMode || 'login')" class="w-full px-4 py-3 rounded-2xl">
+                    </div>
+                </div>
+
+                <div id="authRegisterNotice" class="hidden p-3 rounded-2xl bg-[#111317] border border-white/[0.07] space-y-1.5">
+                    <div class="flex items-center gap-2 text-[11.5px] font-medium text-[#a8c7fa]">
+                        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        <span>Anonymous by Design — No Email Needed</span>
+                    </div>
+                    <p class="text-[11px] text-[#9aa0a6] leading-relaxed">
+                        For your privacy, choose an anonymous username — do not use your email address. You will receive a one-time 16-character Recovery Key right after signup.
+                    </p>
+                </div>
+
                 <p id="authError" class="text-xs text-[#f28b82] hidden text-center"></p>
-                <div class="grid grid-cols-2 gap-2.5 pt-1">
-                    <button onclick="submitAuth('login')" class="py-3 rounded-2xl btn-primary font-semibold text-sm">Sign In</button>
-                    <button onclick="submitAuth('register')" class="py-3 rounded-2xl btn-surface font-medium text-sm">Sign Up</button>
+
+                <button type="button" id="authSubmitBtn" onclick="submitAuth(STATE.authMode || 'login')" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Sign In</button>
+
+                <div id="authLoginFooter" class="pt-0.5 text-center">
+                    <button type="button" onclick="toggleAuthResetMode(true)" class="text-xs text-[#9aa0a6] hover:text-[#a8c7fa] transition">Forgot password? Reset with Recovery Key</button>
                 </div>
-                <button type="button" onclick="toggleAuthResetMode(true)" class="w-full text-center text-xs text-[#9aa0a6] hover:text-[#a8c7fa] pt-1.5 transition">Forgot password? Reset with Recovery Key</button>
             </div>
-            <div id="authResetWrap" class="hidden space-y-3">
-                <div class="text-xs text-[#9aa0a6] leading-relaxed bg-[#131417] border border-white/[0.06] rounded-2xl p-3">
+
+            <!-- Password Reset via Recovery Key -->
+            <div id="authResetWrap" class="hidden space-y-3.5">
+                <div class="text-xs text-[#9aa0a6] leading-relaxed bg-[#111317] border border-white/[0.07] rounded-2xl p-3.5">
                     Enter your username and 16-character Recovery Key to set a new password. A fresh Recovery Key will be generated automatically.
                 </div>
-                <input id="resetUser" type="text" placeholder="Username" class="w-full px-4 py-3 rounded-2xl">
-                <input id="resetRecoveryKey" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" class="w-full px-4 py-3 rounded-2xl font-mono uppercase tracking-wider text-xs">
-                <input id="resetNewPass" type="password" placeholder="New password" onkeydown="if(event.key==='Enter') submitPasswordReset()" class="w-full px-4 py-3 rounded-2xl">
+                <div class="space-y-2.5">
+                    <input id="resetUser" type="text" placeholder="Username" class="w-full px-4 py-3 rounded-2xl">
+                    <input id="resetRecoveryKey" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" class="w-full px-4 py-3 rounded-2xl font-mono uppercase tracking-wider text-xs">
+                    <input id="resetNewPass" type="password" placeholder="New password" onkeydown="if(event.key==='Enter') submitPasswordReset()" class="w-full px-4 py-3 rounded-2xl">
+                </div>
                 <p id="resetError" class="text-xs text-[#f28b82] hidden text-center"></p>
                 <button onclick="submitPasswordReset()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Reset Password</button>
                 <button type="button" onclick="toggleAuthResetMode(false)" class="w-full text-center text-xs text-[#9aa0a6] hover:text-white pt-1 transition">Back to Sign In</button>
@@ -616,7 +651,11 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                        <select id="rpModelSelect" onchange="saveUserPreferences()" class="rounded-full px-3 py-1.5 text-xs max-w-[125px] sm:max-w-[180px]"></select>
+                        <select id="rpModelSelect" onchange="saveUserPreferences(); syncModelPickerButtons();" class="hidden"></select>
+                        <button type="button" id="rpModelSelectBtn" onclick="openModelPicker('rpModelSelect')" class="inline-flex items-center gap-1.5 px-3 h-8 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] hover:border-white/20 text-[#eceef1] text-xs font-medium max-w-[165px] sm:max-w-[230px] transition cursor-pointer" title="Select Roleplay Model">
+                            <span id="rpModelSelectLabel" class="truncate">Select Model</span>
+                            <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
                         <button onclick="toggleSceneDrawer()" class="icon-btn w-8 h-8" title="Generate Scene Image" aria-label="Scene Image">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
                         </button>
@@ -691,7 +730,11 @@
                 <div class="flex-1 min-h-0 flex flex-col overflow-hidden min-w-0 relative">
                     <div class="min-h-[52px] px-3 lg:px-5 py-1.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[#0f1012]/95 z-10">
                         <div class="flex items-center gap-2">
-                            <select id="astModelSelect" onchange="saveUserPreferences()" class="rounded-full px-3 py-1.5 text-xs max-w-[165px] sm:max-w-[235px]"></select>
+                            <select id="astModelSelect" onchange="saveUserPreferences(); syncModelPickerButtons();" class="hidden"></select>
+                            <button type="button" id="astModelSelectBtn" onclick="openModelPicker('astModelSelect')" class="inline-flex items-center gap-2 px-3.5 h-8 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] hover:border-white/20 text-[#eceef1] text-xs font-medium max-w-[190px] sm:max-w-[260px] transition cursor-pointer" title="Select Assistant Model">
+                                <span id="astModelSelectLabel" class="truncate">Select Model</span>
+                                <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                            </button>
                         </div>
                         <div class="flex items-center gap-1.5">
                             <label class="pill-toggle" title="Code Mode">
@@ -997,7 +1040,11 @@
                     <div class="grid grid-cols-2 gap-2.5">
                         <div class="space-y-1">
                             <label class="text-xs font-medium text-[#9aa0a6] px-0.5 block">Model</label>
-                            <select id="imgModelSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                            <select id="imgModelSelect" onchange="syncModelPickerButtons()" class="hidden"></select>
+                            <button type="button" id="imgModelSelectBtn" onclick="openModelPicker('imgModelSelect')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium transition cursor-pointer">
+                                <span id="imgModelSelectLabel" class="truncate">Select Model</span>
+                                <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                            </button>
                         </div>
                         <div class="space-y-1">
                             <label class="text-xs font-medium text-[#9aa0a6] px-0.5 block">Oran</label>
@@ -1060,7 +1107,11 @@
                     <div class="grid grid-cols-2 gap-2.5">
                         <div class="space-y-1">
                             <label class="text-xs font-medium text-[#9aa0a6] px-0.5 block">Model</label>
-                            <select id="vidModelSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                            <select id="vidModelSelect" onchange="syncModelPickerButtons()" class="hidden"></select>
+                            <button type="button" id="vidModelSelectBtn" onclick="openModelPicker('vidModelSelect')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium transition cursor-pointer">
+                                <span id="vidModelSelectLabel" class="truncate">Select Model</span>
+                                <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                            </button>
                         </div>
                         <div class="space-y-1">
                             <label class="text-xs font-medium text-[#9aa0a6] px-0.5 block">Çözünürlük</label>
@@ -1391,7 +1442,11 @@
                 <img id="i2iPreviewThumb" src="" class="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0">
                 <div class="flex-1 min-w-0 space-y-1">
                     <label class="text-[11px] text-[#9aa0a6] block">Image Model</label>
-                    <select id="i2iModelSelect" class="w-full rounded-xl px-2.5 py-1.5 text-xs"></select>
+                    <select id="i2iModelSelect" onchange="syncModelPickerButtons()" class="hidden"></select>
+                    <button type="button" id="i2iModelSelectBtn" onclick="openModelPicker('i2iModelSelect')" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium transition cursor-pointer">
+                        <span id="i2iModelSelectLabel" class="truncate">Select Model</span>
+                        <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
                 </div>
             </div>
             <div class="space-y-1.5">
@@ -1409,6 +1464,25 @@
                 <button onclick="closeImg2ImgModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Cancel</button>
                 <button id="i2iSubmitBtn" onclick="submitImg2ImgModal()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Apply Edit</button>
             </div>
+        </div>
+    </div>
+
+    <!-- CUSTOM MODEL PICKER MODAL (REPLACES NATIVE BROWSER SELECTS) -->
+    <div id="modelPickerModal" onclick="if(event.target===this) closeModelPicker()" class="fixed inset-0 z-[92] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.7)] max-h-[82vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <div>
+                    <h3 id="modelPickerTitle" class="font-semibold text-[15px] text-[#eceef1] font-display">Select Model</h3>
+                    <p id="modelPickerSub" class="text-[11.5px] text-[#9aa0a6] mt-0.5">Choose an active model and view live credit rates.</p>
+                </div>
+                <button type="button" onclick="closeModelPicker()" class="icon-btn w-8 h-8" title="Close">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+            <div id="modelPickerSearchWrap" class="hidden shrink-0">
+                <input id="modelPickerSearch" type="text" placeholder="Search models..." oninput="renderModelPickerList()" class="w-full rounded-2xl px-3.5 py-2 text-xs">
+            </div>
+            <div id="modelPickerList" class="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0"></div>
         </div>
     </div>
 
@@ -1868,6 +1942,147 @@
 
             const cTrnEl = document.getElementById("cTrainedModel");
             if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- No Memory Pack --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+            syncModelPickerButtons();
+        }
+
+        /* Custom Model Picker UI (Replaces Native Browser <select> Popups) */
+        let MODEL_PICKER_CTX = null;
+        const MODEL_PICKER_META = {
+            rpModelSelect: { type: "chat", title: "Roleplay Model", sub: "Select the AI model for Roleplay sessions.", useEditCost: false },
+            astModelSelect: { type: "chat", title: "Assistant Model", sub: "Select the AI model for Assistant, Code & PDF.", useEditCost: false },
+            imgModelSelect: { type: "image", title: "Image Generation Model", sub: "Select the model for Image Studio.", useEditCost: false },
+            i2iModelSelect: { type: "image", title: "Image Edit (Img2Img) Model", sub: "Select the model for in-chat image editing.", useEditCost: true },
+            vidModelSelect: { type: "video", title: "Video Generation Model", sub: "Select the model for Video Studio.", useEditCost: false }
+        };
+
+        function syncModelPickerButtons() {
+            Object.keys(MODEL_PICKER_META).forEach(selId => {
+                const sel = document.getElementById(selId);
+                const lbl = document.getElementById(selId + "Label");
+                if (!sel || !lbl) return;
+                const m = (STATE.models || []).find(x => x.id === sel.value);
+                if (!m) {
+                    lbl.innerText = "Select Model";
+                    return;
+                }
+                const meta = MODEL_PICKER_META[selId];
+                if (m.type === "chat") {
+                    const est = m.est_credits_per_1k || m.cost || 1;
+                    lbl.innerText = `${m.name} · ~${est} cr`;
+                } else {
+                    const c = meta.useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
+                    lbl.innerText = `${m.name} · ${c} cr`;
+                }
+            });
+        }
+
+        function openModelPicker(selectId) {
+            const meta = MODEL_PICKER_META[selectId];
+            if (!meta) return;
+            MODEL_PICKER_CTX = Object.assign({ selectId }, meta);
+            const modal = document.getElementById("modelPickerModal");
+            if (!modal) return;
+            document.getElementById("modelPickerTitle").innerText = meta.title;
+            document.getElementById("modelPickerSub").innerText = meta.sub;
+            const searchInput = document.getElementById("modelPickerSearch");
+            const searchWrap = document.getElementById("modelPickerSearchWrap");
+            if (searchInput) searchInput.value = "";
+            const listCount = (STATE.models || []).filter(m => m.type === meta.type && m.active).length;
+            if (searchWrap) searchWrap.classList.toggle("hidden", listCount <= 5);
+            renderModelPickerList();
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function renderModelPickerList() {
+            if (!MODEL_PICKER_CTX) return;
+            const box = document.getElementById("modelPickerList");
+            if (!box) return;
+            const sel = document.getElementById(MODEL_PICKER_CTX.selectId);
+            const activeId = sel ? sel.value : "";
+            const q = (document.getElementById("modelPickerSearch")?.value || "").trim().toLowerCase();
+            const list = (STATE.models || []).filter(m => {
+                if (!m.active || m.type !== MODEL_PICKER_CTX.type) return false;
+                if (!q) return true;
+                return (m.name || "").toLowerCase().includes(q) || (m.api_model_id || "").toLowerCase().includes(q);
+            });
+
+            if (!list.length) {
+                box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">No matching active models.</div>`;
+                return;
+            }
+
+            box.innerHTML = list.map(m => {
+                const isSelected = m.id === activeId;
+                const tags = Array.isArray(m.tags) ? m.tags : [];
+                const tagsHtml = tags.length
+                    ? `<div class="flex flex-wrap gap-1 mt-1">${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
+                    : "";
+                let priceMain = "";
+                let priceSub = "";
+                if (m.type === "chat") {
+                    const est = m.est_credits_per_1k || m.cost || 1;
+                    const inK = m.credits_per_1k_input || est;
+                    const outK = m.credits_per_1k_output || est;
+                    priceMain = `~${est} cr/1K`;
+                    priceSub = `In ${inK} · Out ${outK}`;
+                } else {
+                    const c = MODEL_PICKER_CTX.useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
+                    priceMain = `${c} cr`;
+                    priceSub = MODEL_PICKER_CTX.useEditCost ? "per edit" : "per unit";
+                }
+                const safeId = escapeHtml(m.id).replace(/'/g, "\\'");
+                return `
+                <button type="button" onclick="selectModelFromPicker('${safeId}')" class="w-full text-left p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 cursor-pointer ${isSelected ? 'bg-[#a8c7fa]/10 border-[#a8c7fa]/45' : 'bg-[#131417] hover:bg-[#1c1e23] border-white/[0.07] hover:border-white/[0.15]'}">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                            <span class="text-[13.5px] font-semibold truncate ${isSelected ? 'text-white' : 'text-[#eceef1]'}">${escapeHtml(m.name)}</span>
+                            ${isSelected ? `<span class="shrink-0">${ICON.check}</span>` : ""}
+                        </div>
+                        ${tagsHtml}
+                    </div>
+                    <div class="text-right shrink-0">
+                        <div class="text-xs font-semibold font-mono tabular-nums ${isSelected ? 'text-[#a8c7fa]' : 'text-[#eceef1]'}">${escapeHtml(priceMain)}</div>
+                        <div class="text-[10px] text-[#9aa0a6] tabular-nums mt-0.5">${escapeHtml(priceSub)}</div>
+                    </div>
+                </button>`;
+            }).join("");
+        }
+
+        function selectModelFromPicker(modelId) {
+            if (!MODEL_PICKER_CTX) return;
+            const sel = document.getElementById(MODEL_PICKER_CTX.selectId);
+            if (sel) {
+                sel.value = modelId;
+                sel.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+            syncModelPickerButtons();
+            closeModelPicker();
+        }
+
+        function closeModelPicker() {
+            const modal = document.getElementById("modelPickerModal");
+            if (!modal) return;
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            MODEL_PICKER_CTX = null;
+        }
+
+        function switchAuthMode(mode) {
+            const isReg = (mode === "register");
+            STATE.authMode = isReg ? "register" : "login";
+            const loginBtn = document.getElementById("authModeLoginBtn");
+            const regBtn = document.getElementById("authModeRegisterBtn");
+            const notice = document.getElementById("authRegisterNotice");
+            const submitBtn = document.getElementById("authSubmitBtn");
+            const footer = document.getElementById("authLoginFooter");
+            const errEl = document.getElementById("authError");
+            if (errEl) errEl.classList.add("hidden");
+            if (loginBtn) loginBtn.className = `py-2 rounded-xl text-xs transition ${!isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
+            if (regBtn) regBtn.className = `py-2 rounded-xl text-xs transition ${isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
+            if (notice) notice.classList.toggle("hidden", !isReg);
+            if (footer) footer.classList.toggle("hidden", isReg);
+            if (submitBtn) submitBtn.innerText = isReg ? "Create Account" : "Sign In";
         }
 
         function readLocalPreferences() {
@@ -1909,6 +2124,7 @@
             if (typeof prefs.ast_auto_media === "boolean" && document.getElementById("astAutoMedia")) {
                 document.getElementById("astAutoMedia").checked = prefs.ast_auto_media;
             }
+            syncModelPickerButtons();
         }
 
         function saveUserPreferences() {
