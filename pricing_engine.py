@@ -404,3 +404,98 @@ def calculate_media_charge(model_obj, count, db, is_edit=False, extra_credits=0)
     total_credits = (per_unit * qty) + int(extra_credits or 0)
     raw_usd = round(total_credits / (rate * margin), 6)
     return total_credits, raw_usd
+
+def audit_venice_pricing(db, api_key=None, apply_fixes=False):
+    """
+    Compare all existing models in DB against live Venice AI (/api/v1/models?type=all) USD pricing.
+    Returns a detailed diff report (match, mismatch, missing, locked) and optionally applies fixes.
+    """
+    key = (api_key or db.get("settings", {}).get("venice_api_key") or "").strip()
+    if not key:
+        return {"success": False, "error": "Venice API key is not configured."}
+
+    base_url = (db.get("settings", {}).get("api_base_url") or "https://api.venice.ai/api/v1").rstrip("/")
+    url = f"{base_url}/models?type=all"
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+
+    try:
+        r = requests.get(url, headers=headers, timeout=20)
+        if r.status_code != 200:
+            return {"success": False, "error": f"Venice Models API HTTP {r.status_code}: {r.text[:200]}"}
+        payload = r.json() or {}
+        raw_models = payload.get("data") if isinstance(payload.get("data"), list) else []
+    except Exception as e:
+        return {"success": False, "error": f"Venice API connection error: {str(e)}"}
+
+    parsed_by_id = {}
+    for entry in raw_models:
+        if not isinstance(entry, dict):
+            continue
+        parsed = parse_venice_model_entry(entry)
+        if parsed:
+            parsed_by_id[parsed["api_model_id"]] = parsed
+
+    report = []
+    mismatches = 0
+    fixed_count = 0
+
+    for m in db.get("models", []):
+        if not isinstance(m, dict):
+            continue
+        aid = str(m.get("api_model_id") or "").strip()
+        remote = parsed_by_id.get(aid)
+        if not remote:
+            report.append({
+                "id": m.get("id"), "name": m.get("name"), "api_model_id": aid, "type": m.get("type"),
+                "status": "missing_on_venice", "current": "-", "live": "-", "locked": bool(m.get("manual_override"))
+            })
+            continue
+
+        if m.get("type") == "chat":
+            cur_in = m.get("input_usd_per_1m")
+            cur_out = m.get("output_usd_per_1m")
+            live_in = remote.get("input_usd_per_1m")
+            live_out = remote.get("output_usd_per_1m")
+            is_diff = (cur_in != live_in) or (cur_out != live_out)
+            cur_str = f"${cur_in or 0:.4f} / ${cur_out or 0:.4f}"
+            live_str = f"${live_in or 0:.4f} / ${live_out or 0:.4f}"
+            if apply_fixes and is_diff and not m.get("manual_override"):
+                if live_in is not None:
+                    m["input_usd_per_1m"] = live_in
+                if live_out is not None:
+                    m["output_usd_per_1m"] = live_out
+                fixed_count += 1
+        else:
+            cur_u = m.get("unit_usd")
+            live_u = remote.get("unit_usd")
+            is_diff = (live_u is not None and cur_u != live_u)
+            cur_str = f"${cur_u or 0:.4f}"
+            live_str = f"${live_u or 0:.4f}" if live_u is not None else "N/A"
+            if apply_fixes and is_diff and not m.get("manual_override"):
+                m["unit_usd"] = live_u
+                if remote.get("edit_usd") is not None:
+                    m["edit_usd"] = remote["edit_usd"]
+                fixed_count += 1
+
+        if is_diff:
+            mismatches += 1
+        status = "locked" if m.get("manual_override") else ("mismatch" if is_diff else "match")
+        if apply_fixes and is_diff and not m.get("manual_override"):
+            status = "fixed"
+
+        report.append({
+            "id": m.get("id"), "name": m.get("name"), "api_model_id": aid, "type": m.get("type"),
+            "status": status, "current": cur_str, "live": live_str, "locked": bool(m.get("manual_override"))
+        })
+
+    if apply_fixes and fixed_count > 0:
+        refresh_all_model_costs(db)
+        db.setdefault("settings", {})["pricing_last_sync"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    return {
+        "success": True,
+        "total": len(report),
+        "mismatches": mismatches,
+        "fixed": fixed_count,
+        "report": report
+    }

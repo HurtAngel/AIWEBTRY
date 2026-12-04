@@ -4918,6 +4918,18 @@ def api_admin_state():
     })
 
 
+@app.route("/api/admin/pricing/audit", methods=["POST"])
+@admin_required
+def api_admin_pricing_audit():
+    data = request.json or {}
+    apply_fixes = bool(data.get("apply_fixes", False))
+    with db_lock:
+        res = pricing_engine.audit_venice_pricing(DB, apply_fixes=apply_fixes)
+        if res.get("success") and apply_fixes:
+            save_db_unlocked()
+    return jsonify(res), (200 if res.get("success") else 400)
+
+
 @app.route("/api/admin/pricing/sync", methods=["POST"])
 @admin_required
 def api_admin_pricing_sync():
