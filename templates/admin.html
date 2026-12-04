@@ -590,7 +590,7 @@
                 const el = document.getElementById(elId);
                 if (!el) return;
                 el.innerHTML = `<option value="">Auto (First Active)</option>` +
-                    list.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+                    list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
                 if (selectedVal) el.value = selectedVal;
             };
             fillAstSel("cfgAstImageModel", activeImgs, cfg.assistant_image_model_id || "");
