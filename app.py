@@ -36,10 +36,7 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DB_FILE = os.path.join(BASE_DIR, "db.json")
 LEGACY_MEDIA_DIR = os.path.join(BASE_DIR, "static", "media")
 MEDIA_DIR = os.path.join(BASE_DIR, "private_media")
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://neondb_owner:npg_PHUvcG69SyRx@ep-red-truth-beuo011o-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-).strip()
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 os.makedirs(MEDIA_DIR, exist_ok=True)
 if os.path.exists(LEGACY_MEDIA_DIR):
     for _fn in os.listdir(LEGACY_MEDIA_DIR):
