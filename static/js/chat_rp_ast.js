@@ -1041,7 +1041,11 @@ function formatInlineMarkdown(text) {
     let safe = escapeHtml(text);
     safe = safe.replace(/`([^`\n]+)`/g, (_, code) => {
         const idx = codeSlots.length;
-        codeSlots.push(`<code class="inline-code">${code}</code>`);
+        if (/^https?:\/\/[^\s<>"']+$/i.test(code)) {
+            codeSlots.push(`<a href="${code}" target="_blank" rel="noopener noreferrer" class="text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all"><code class="inline-code">${code}</code></a>`);
+        } else {
+            codeSlots.push(`<code class="inline-code">${code}</code>`);
+        }
         return `\u0000CODE${idx}\u0000`;
     });
     safe = safe.replace(/^### (.+)$/gm, '<div class="text-[15px] font-semibold text-white mt-3 mb-1">$1</div>');
