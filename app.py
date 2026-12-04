@@ -2506,6 +2506,10 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         base += (
             "\n\n[AUTONOMOUS MEDIA, IMG2IMG & RICH PDF GENERATION ENABLED]\n"
             "You can autonomously generate Images, edit existing images (Img2Img), generate Videos, and compile richly styled UTF-8 PDF documents.\n"
+            "MANDATORY EXECUTION RULE (CRITICAL): You do NOT have a hidden image renderer. Describing an image, saying 'Here is your image' / 'Görseli oluşturdum', "
+            "or writing fake Markdown `![alt](url)` will NOT create an image — the user will see NOTHING! "
+            "Whenever the user asks to generate, draw, create, edit, or show an image/video/PDF, you MUST output the EXACT literal tool tag below in your response. "
+            "Never wrap tool tags in markdown code blocks or backticks.\n"
             "STRICT DEFAULT SINGULAR IMAGE RULE: Unless the user EXPLICITLY asks for multiple images/variations (e.g. '3 logos', '4 scenes') "
             "or you are creating a multi-section illustrated PDF, ALWAYS generate exactly 1 image per request. "
             f"Never exceed {max_imgs} images in a single turn.\n"
@@ -3105,6 +3109,65 @@ def _resolve_session_image_url(chat, file_id="", source_url=""):
     return ""
 
 
+def _maybe_recover_hallucinated_image_tag(user_text, reply):
+    """
+    Safety net: if auto_media is enabled and the user asked to generate/draw/create an image,
+    but the LLM hallucinated that it generated an image (e.g. 'Here is your image' or fake
+    Markdown `![alt](url)`) without outputting the literal `[GENERATE_IMAGE: ...]` tag,
+    automatically synthesize a clean `[GENERATE_IMAGE: ...]` tag so the image is actually rendered.
+    """
+    ut = (user_text or "").strip()
+    rp = (reply or "").strip()
+    if not ut or not rp:
+        return None
+
+    ut_l = ut.lower()
+    rp_l = rp.lower()
+
+    # Check if user explicitly asked for an image (English or Turkish)
+    user_img_verbs = (
+        "generate an image", "generate image", "create an image", "create image",
+        "make an image", "make a picture", "draw ", "draw me", "paint ",
+        "render an image", "generate a photo", "create a photo", "show me a picture",
+        "görsel oluştur", "gorsel olustur", "görseli oluştur", "gorseli olustur",
+        "görsel üret", "gorsel uret", "resim çiz", "resim ciz", "resmi çiz", "resmi ciz",
+        "resim oluştur", "resim olustur", "resim üret", "resim uret",
+        "fotoğraf oluştur", "fotograf olustur", "fotoğraf üret", "fotograf uret",
+        "bir görsel", "bir gorsel", "bir resim"
+    )
+    wants_image = any(k in ut_l for k in user_img_verbs)
+    # Also catch short prompts like "image of a cat" / "picture of a sunset" / "... çiz"
+    if not wants_image and re.search(r'\b(image|picture|photo|illustration|artwork|logo|wallpaper|portrait|görsel|resim|resmi|fotoğraf)\s+(of|about|showing|for|yap|üret|oluştur|çiz|ciz)\b', ut_l):
+        wants_image = True
+    if not wants_image:
+        return None
+
+    # Check if reply contains a fake markdown image ![alt](...) OR claims it created/generated an image
+    fake_md_match = re.search(r'!\[([^\]]*)\]\([^)]+\)', rp)
+    claim_phrases = (
+        "here is the image", "here's the image", "here is your image", "here's your image",
+        "i have generated", "i've generated", "i generated the image", "i created the image",
+        "i've created the image", "i have created the image", "image has been generated",
+        "image is ready", "here is the illustration", "here's the illustration",
+        "here is a picture", "here's a picture", "generated image:", "image generated",
+        "görseli oluşturdum", "gorseli olusturdum", "görsel oluşturuldu", "gorsel olusturuldu",
+        "resmi çizdim", "resmi cizdim", "resmi oluşturdum", "resmi olusturdum",
+        "işte görsel", "iste gorsel", "işte resim", "iste resim", "görseliniz hazır", "gorseliniz hazir"
+    )
+    hallucinated = bool(fake_md_match) or any(p in rp_l for p in claim_phrases)
+    if not hallucinated:
+        return None
+
+    # Extract best prompt: prefer fake markdown alt text if descriptive, else user_text
+    prompt_str = ut
+    if fake_md_match and len((fake_md_match.group(1) or "").strip()) >= 12:
+        prompt_str = fake_md_match.group(1).strip()
+
+    cleaned = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', rp).strip()
+    tag = f'[GENERATE_IMAGE: {json.dumps({"prompt": prompt_str[:500], "aspect_ratio": "1:1"}, ensure_ascii=False)}]'
+    return (cleaned + "\n\n" + tag).strip() if cleaned else tag
+
+
 def process_assistant_auto_media(user, chat, reply):
     """
     Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
@@ -3302,8 +3365,8 @@ def process_assistant_auto_media(user, chat, reply):
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Img2Img error: {e}]\n", 1)
 
-    # 4. Parallel Multi-Image / Singular Image generation tags: [GENERATE_IMAGE: {...}]
-    img_pat = re.compile(r'\[GENERATE_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    # 4. Parallel Multi-Image / Singular Image generation tags: [GENERATE_IMAGE: {...}] or [[GENERATE_IMAGE: {...}]]
+    img_pat = re.compile(r'`?\[{1,2}\s*GENERATE_IMAGE\s*:\s*(\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?', re.IGNORECASE)
     img_matches = list(img_pat.finditer(clean_reply))
     image_tasks = []
     for m in img_matches:
@@ -3577,7 +3640,14 @@ def api_assistant_send_stream():
             })
 
             generated_files = []
-            if auto_media and any(tag in reply for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+            reply_upper = reply.upper()
+            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            if auto_media and not has_media_tag:
+                recovered = _maybe_recover_hallucinated_image_tag(content, reply)
+                if recovered:
+                    reply = recovered
+                    has_media_tag = True
+            if auto_media and has_media_tag:
                 for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -3905,7 +3975,19 @@ def api_assistant_regenerate_stream(chat_id):
             })
 
             generated_files = []
-            if auto_media and any(tag in reply for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+            reply_upper = reply.upper()
+            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            if auto_media and not has_media_tag:
+                last_user_txt = ""
+                for _m in reversed(chat.get("messages", [])):
+                    if _m.get("role") == "user":
+                        last_user_txt = _m.get("content") or ""
+                        break
+                recovered = _maybe_recover_hallucinated_image_tag(last_user_txt, reply)
+                if recovered:
+                    reply = recovered
+                    has_media_tag = True
+            if auto_media and has_media_tag:
                 for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
