@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
-    <title>NEXUS AI // RP & Studio</title>
-    <meta property="og:title" content="NEXUS AI // RP & Studio">
+    <title>AETHER // RP & Studio</title>
+    <meta property="og:title" content="AETHER // RP & Studio">
     <meta property="og:description" content="Next-Gen Roleplay & Creative Studio">
     <meta property="og:image" content="/static/og-image.jpg">
     <meta name="twitter:card" content="summary_large_image">
@@ -427,8 +427,8 @@
     <div id="authScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0f1012]/95 p-4 hidden">
         <div class="panel-surface border w-full max-w-sm rounded-3xl p-8 shadow-2xl">
             <div class="text-center mb-7">
-                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">N</div>
-                <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">NEXUS AI</h1>
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#202226] border border-white/10 mb-3.5 text-lg font-bold text-white font-display">A</div>
+                <h1 id="authSiteTitle" class="text-xl font-semibold tracking-tight text-white">AETHER</h1>
                 <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-1">Roleplay & Creative Studio</p>
             </div>
             <div id="authKeyGateWrap" class="hidden space-y-3.5">
@@ -455,9 +455,9 @@
     <aside id="desktopSidebar" class="hidden lg:flex flex-col w-[240px] panel-surface border-r shrink-0 justify-between p-4 z-30 relative">
         <div class="space-y-5">
             <div class="flex items-center gap-3 px-2 pt-1">
-                <div class="w-8 h-8 rounded-xl bg-[#202226] border border-white/10 flex items-center justify-center font-bold text-sm text-white font-display">N</div>
+                <div class="w-8 h-8 rounded-xl bg-[#202226] border border-white/10 flex items-center justify-center font-bold text-sm text-white font-display">A</div>
                 <div class="min-w-0">
-                    <h1 id="navSiteTitle" class="font-semibold text-sm tracking-tight truncate text-[#eceef1]">NEXUS AI</h1>
+                    <h1 id="navSiteTitle" class="font-semibold text-sm tracking-tight truncate text-[#eceef1]">AETHER</h1>
                     <p id="navWelcome" class="text-[11px] text-[#9aa0a6] truncate">Studio Active</p>
                 </div>
             </div>
@@ -1603,8 +1603,8 @@
                     document.getElementById("vmCpuInput").value = STATE.settings.vm_cpu_limit;
                 }
 
-                document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
-                document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "NEXUS AI";
+                document.getElementById("authSiteTitle").innerText = STATE.settings.site_title || "AETHER";
+                document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "AETHER";
                 document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
                 document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
                 document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
@@ -3063,7 +3063,7 @@
 
                 return `
                 <div class="flex justify-start gap-3 group">
-                    <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[11px] font-semibold text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex font-display">N</div>
+                    <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[11px] font-semibold text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex font-display">A</div>
                     <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 text-[#e3e5e8] text-[14.5px] lg:text-[15px] select-text space-y-2">
                         ${attHtml}
                         ${bodyHtml}
@@ -3400,7 +3400,7 @@
             if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">İlk mesajı gönderin.</div>`; return; }
             box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-3">` + data.messages.map(m => {
                 const isMine = m.sender === STATE.user.username; const canDel = isMine || STATE.user.role === "admin";
-                const isAi = m.sender === "NEXUS AI";
+                const isAi = m.sender === "AETHER";
                 const cleanMedia = stripQueryParams(m.media_url);
                 let cH = cleanMedia ? (cleanMedia.includes(".mp4") 
                             ? `<video src="${cleanMedia}" class="mt-2 w-full max-w-xs rounded-2xl border border-white/[0.08]" controls></video>` 
@@ -3409,7 +3409,7 @@
                 return `<div class="flex ${isMine ? 'justify-end' : (isAi ? 'justify-center' : 'justify-start')} group">
                     <div class="max-w-[85%] lg:max-w-lg rounded-[22px] ${isMine ? 'rounded-br-md bg-[#23252a]' : (isAi ? 'bg-[#1a1c20] border border-white/[0.08]' : 'rounded-bl-md bg-[#17181b] border border-white/[0.06]')} px-4 py-3 space-y-1">
                         <div class="flex items-center justify-between gap-4 text-[11px] text-[#9aa0a6]">
-                            <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'NEXUS AI' : '@' + escapeHtml(m.sender)}</span>
+                            <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'AETHER' : '@' + escapeHtml(m.sender)}</span>
                             <div class="flex items-center gap-1">
                                 <span>${m.timestamp}</span>
                                 ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
@@ -3916,7 +3916,7 @@
             STATE.activeTab = tab; closeMobileDrawer();
             const titles = { rp: "AI Roleplay", assistant: "AI Assistant", dm: "Messages", image: "Image Studio", video: "Video Studio", studio: "Characters & LoRA" };
             const hdrTitle = document.getElementById("mobileHeaderTitle");
-            if (hdrTitle) hdrTitle.innerText = titles[tab] || "NEXUS AI";
+            if (hdrTitle) hdrTitle.innerText = titles[tab] || "AETHER";
 
             const drawerBtn = document.getElementById("mobileDrawerBtn");
             if (drawerBtn) {

@@ -50,9 +50,9 @@ db_lock = threading.RLock()
 def get_default_db():
     return {
         "settings": {
-            "site_title": "NEXUS AI // RP & Studio",
+            "site_title": "AETHER",
             "site_subtitle": "Yeni Nesil Sansürsüz Rol Yapma ve Üretim Stüdyosu",
-            "welcome_message": "Nexus AI Stüdyosuna hoş geldin! Karakterini seç veya yeni bir dünya yarat.",
+            "welcome_message": "Welcome to AETHER! Pick a character or create a new world.",
             "api_base_url": "https://api.venice.ai/api/v1",
             "chat_endpoint": "https://api.venice.ai/api/v1/chat/completions",
             "image_endpoint": "https://api.venice.ai/api/v1/image/generate",
@@ -2104,15 +2104,17 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="NEXUS AI", auto_media=False):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="AETHER", auto_media=False):
+    platform_name = (DB["settings"].get("site_title") or "AETHER").split("//")[0].strip() or "AETHER"
+    clean_model = (model_name or "Assistant").strip()
+    full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
     identity_rule = (
-        f"KİMLİK KURALI: Sen NEXUS AI platformuna ait '{model_name}' modelisin. "
-        "Hangi API, sağlayıcı veya altyapı modelini kullandığını (Venice, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google vb.) "
-        "KESİNLİKLE ve ASLA söyleme. Sana kim olduğun veya hangi model olduğun sorulduğunda yalnızca "
-        f"'Ben NEXUS AI platformunun {model_name} modeliyim' şeklinde yanıt ver. "
-        "Düşünme sürecini (<think>) asla yazma, doğrudan cevabı ver."
+        f"IDENTITY RULE: You are '{full_identity}', an AI model on the {platform_name} platform. "
+        "NEVER mention Venice, Venice.ai, GLM, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google, or any underlying provider, engine, or base model name. "
+        f"If asked who you are or what model you are, reply ONLY that you are {full_identity}. "
+        "Never output <think> tags or internal reasoning."
     )
-    base = ((custom_system or "").strip() or "Sen yardımcı, zeki, sansürsüz, doğrudan sonuca giden ve net yanıtlar veren bir AI asistansın.") + "\n\n" + identity_rule
+    base = ((custom_system or "").strip() or f"You are {full_identity}, a helpful, intelligent, uncensored, and direct AI assistant.") + "\n\n" + identity_rule
 
     if auto_media:
         base += (
@@ -2524,7 +2526,7 @@ def _pdf_safe_text(s):
 
 def generate_pdf_bytes(title, content):
     import textwrap
-    clean_title = (title or "NEXUS AI Document").strip()
+    clean_title = (title or "AETHER Document").strip()
     raw_lines = str(content or "").replace("\r\n", "\n").split("\n")
 
     styled_lines = []
@@ -2603,7 +2605,7 @@ def generate_pdf_bytes(title, content):
     next_id = 5
     page_entries = []
     for p_idx, ops in enumerate(pages_ops, 1):
-        ops.append(f"0.45 0.48 0.52 rg BT /F1 9 Tf 50 32 Td (NEXUS AI  |  Page {p_idx} / {total_pages}) Tj ET 0 0 0 rg")
+        ops.append(f"0.45 0.48 0.52 rg BT /F1 9 Tf 50 32 Td (AETHER  |  Page {p_idx} / {total_pages}) Tj ET 0 0 0 rg")
         stream_data = "\n".join(ops).encode("latin-1", "replace")
         page_id = next_id
         content_id = next_id + 1
@@ -2658,7 +2660,7 @@ def save_generated_pdf_helper(user, title, content):
         "type": "pdf",
         "mode": "assistant_pdf",
         "prompt": title or "Document",
-        "model": "NEXUS PDF",
+        "model": "AETHER PDF",
         "aspect_ratio": "A4",
         "file_path": public_url,
         "size_kb": size_kb,
@@ -2669,7 +2671,7 @@ def save_generated_pdf_helper(user, title, content):
         "id": media_id,
         "type": "pdf",
         "url": public_url,
-        "title": title or "NEXUS Document",
+        "title": title or "AETHER Document",
         "size_kb": size_kb
     }
 
@@ -2693,7 +2695,7 @@ def process_assistant_auto_media(user, reply):
     # 1. Multi-line PDF blocks: [[GENERATE_PDF: Title]] ... [[/GENERATE_PDF]]
     pdf_block_pat = re.compile(r'\[\[GENERATE_PDF(?::\s*([^\]]*))?\]\]([\s\S]*?)\[\[/GENERATE_PDF\]\]', re.IGNORECASE)
     for m in list(pdf_block_pat.finditer(clean_reply)):
-        title = (m.group(1) or "NEXUS AI Document").strip()
+        title = (m.group(1) or "AETHER Document").strip()
         body = (m.group(2) or "").strip()
         yield ("status", f"Generating PDF: {title}...")
         try:
@@ -2707,7 +2709,7 @@ def process_assistant_auto_media(user, reply):
     pdf_inline_pat = re.compile(r'\[GENERATE_PDF:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
     for m in list(pdf_inline_pat.finditer(clean_reply)):
         payload = _parse_tag_payload(m.group(1))
-        title = str(payload.get("title") or "NEXUS AI Document").strip()
+        title = str(payload.get("title") or "AETHER Document").strip()
         body = str(payload.get("content") or payload.get("prompt") or "").strip()
         yield ("status", f"Generating PDF: {title}...")
         try:
@@ -2860,7 +2862,7 @@ def api_assistant_send_stream():
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "NEXUS AI"),
+        model_name=model_obj.get("name", "Assistant"),
         auto_media=auto_media
     )
     if web_search:
@@ -2964,7 +2966,7 @@ def api_assistant_send():
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "NEXUS AI")
+        model_name=model_obj.get("name", "Assistant")
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -3065,7 +3067,7 @@ def api_assistant_regenerate_stream(chat_id):
         workspace_files=workspace_files or chat.get("workspace_files"),
         active_file=active_file,
         custom_system=custom_system,
-        model_name=model_obj.get("name", "NEXUS AI"),
+        model_name=model_obj.get("name", "Assistant"),
         auto_media=auto_media
     )
     if web_search:
@@ -3145,7 +3147,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                 reply = call_llm_api(ctx, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
                 msg_obj = {
                     "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                    "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                    "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
                     "type": "ai_text",
                     "content": reply,
                     "timestamp": datetime.now().strftime("%H:%M")
@@ -3175,7 +3177,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
                         "type": "image", "content": prompt, "file_path": public_url,
                         "media_url": public_url,
                         "timestamp": datetime.now().strftime("%H:%M")
@@ -3207,7 +3209,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
                     }
                     msg_obj = {
                         "id": ("gmsg_" if room_type == "global" else "dm_") + uuid.uuid4().hex[:8],
-                        "sender" if room_type in ("dm", "dm_group") else "user": "NEXUS AI",
+                        "sender" if room_type in ("dm", "dm_group") else "user": "AETHER",
                         "type": "video", "content": prompt, "file_path": public_url,
                         "media_url": public_url,
                         "timestamp": datetime.now().strftime("%H:%M")
