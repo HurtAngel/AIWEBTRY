@@ -2849,6 +2849,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Lightweight URL/API Fetch (fast raw JSON/CSV/HTML fetch): [FETCH_URL: https://example.com/api-or-page]\n"
         "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
         "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
+        "PHOTO / IMAGE REQUEST RULE: When the user asks for photos, pictures, or images of something (e.g. 'send photos', 'show pictures', 'fotoğraflarını at'), NEVER just list text links! You MUST emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` for the image URLs so the actual images render directly in chat.\n"
         "Never wrap tool tags in markdown code blocks or backticks."
     )
 
@@ -4297,13 +4298,15 @@ def process_assistant_auto_media(user, chat, reply):
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
-    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}], [FETCH_IMAGE: ...], or fallback ![alt](https://...)
+    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}], [FETCH_IMAGE: ...], ![alt](https://...), or direct image URLs
     attach_img_pat = re.compile(r'`?\[{1,2}\s*(?:ATTACH_IMAGE|FETCH_IMAGE)\s*:\s*(\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?', re.IGNORECASE)
     attach_matches = list(attach_img_pat.finditer(clean_reply))
     md_img_pat = re.compile(r'!\[([^\]]*)\]\((https?://[^)\s]+)(?:\s+"[^"]*")?\)', re.IGNORECASE)
     md_img_matches = list(md_img_pat.finditer(clean_reply))
+    direct_img_pat = re.compile(r'(https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?)', re.IGNORECASE)
+    direct_img_matches = list(direct_img_pat.finditer(clean_reply))
 
-    if attach_matches or md_img_matches:
+    if attach_matches or md_img_matches or direct_img_matches:
         fetched_count = 0
         seen_urls = set()
         max_web_attach = max(4, int(max_imgs or 4))
@@ -4372,6 +4375,15 @@ def process_assistant_auto_media(user, chat, reply):
             _attach_one_remote(img_url, cap)
             if fetched_count > before_cnt:
                 clean_reply = clean_reply.replace(mm.group(0), "", 1)
+
+        for dm in direct_img_matches:
+            if fetched_count >= max_web_attach:
+                break
+            img_url = (dm.group(1) or "").strip()
+            if img_url in seen_urls:
+                continue
+            yield ("status", "Attaching web image...")
+            _attach_one_remote(img_url, "")
 
     yield ("result", (clean_reply.strip(), generated_files))
 
@@ -5016,7 +5028,7 @@ def api_assistant_send_stream():
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', reply, re.IGNORECASE))
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
@@ -5425,7 +5437,7 @@ def api_assistant_regenerate_stream(chat_id):
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', reply, re.IGNORECASE))
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 last_user_txt = ""
