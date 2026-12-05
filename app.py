@@ -6,13 +6,16 @@ import math
 import uuid
 import time
 import base64
+import socket
+import ipaddress
 import threading
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
-from flask import Flask, render_template, request, jsonify, session, send_file, Response, make_response
+from urllib.parse import urlparse, urljoin
+from flask import Flask, render_template, request, jsonify, session, send_file, send_from_directory, Response, make_response
 from dotenv import load_dotenv
 
 import security_utils
@@ -2700,14 +2703,23 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     if chat is not None:
         base += attachment_store.build_session_files_directory_prompt(chat)
 
+    base += (
+        "\n\n[WEB DATA & URL IMAGE TOOLS ENABLED]\n"
+        "You can fetch live data (HTML, JSON, APIs, and page image URLs) from any public URL and attach remote images directly to your chat reply or inside PDFs:\n"
+        "- Fetch Live Web Data & Page Image URLs: [FETCH_URL: https://example.com/page-or-api]\n"
+        "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
+        "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
+        "Never wrap tool tags in markdown code blocks or backticks."
+    )
+
     if auto_media:
         max_imgs = pricing_engine.get_pricing_config(DB).get("max_images_per_turn", 4)
         base += (
             "\n\n[AUTONOMOUS MEDIA, IMG2IMG & RICH PDF GENERATION ENABLED]\n"
-            "You can autonomously generate Images, edit existing images (Img2Img), generate Videos, and compile richly styled UTF-8 PDF documents.\n"
+            "You can autonomously generate Images, edit existing images (Img2Img), generate Videos, fetch remote images by URL, and compile richly styled UTF-8 PDF documents.\n"
             "MANDATORY EXECUTION RULE (CRITICAL): You do NOT have a hidden image renderer. Describing an image, saying 'Here is your image' / 'Görseli oluşturdum', "
             "or writing fake Markdown `![alt](url)` will NOT create an image — the user will see NOTHING! "
-            "Whenever the user asks to generate, draw, create, edit, or show an image/video/PDF, you MUST output the EXACT literal tool tag below in your response. "
+            "Whenever the user asks to generate, draw, create, edit, fetch, or show an image/video/PDF, you MUST output the EXACT literal tool tag below in your response. "
             "Never wrap tool tags in markdown code blocks or backticks.\n"
             "STRICT DEFAULT SINGULAR IMAGE RULE: Unless the user EXPLICITLY asks for multiple images/variations (e.g. '3 logos', '4 scenes') "
             "or you are creating a multi-section illustrated PDF, ALWAYS generate exactly 1 image per request. "
@@ -2716,14 +2728,17 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "1. Single Image (default): [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
             f"   Multi-Image (ONLY when user explicitly asks for multiple, max {max_imgs}): "
             "[GENERATE_IMAGE: {\"prompts\": [\"scene 1...\", \"scene 2...\"], \"aspect_ratio\": \"16:9\"}]\n"
-            "2. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
+            "2. Attach Web Image by URL as Message Attachment: [ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Image title\"}]\n"
+            "3. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
             "   [EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]\n"
-            "3. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
-            "4. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
-            "   Inside a PDF block, you may embed user-uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]` "
+            "4. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
+            "5. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
+            "   Inside a PDF block, you may embed user-uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]`, "
+            "embed remote web images directly by URL with `[[EMBED_URL: https://example.com/image.jpg | Optional caption]]`, "
             f"AND generate multiple original AI illustrations (up to {max_imgs}) with `[[PDF_IMAGE: {{\"prompt\": \"...\", \"aspect_ratio\": \"16:9\", \"caption\": \"...\"}}]]`:\n"
             "   [[GENERATE_PDF: Document Title]]\n"
             "   # Executive Summary\n"
+            "   [[EMBED_URL: https://example.com/photo.jpg | Web Reference Image]]\n"
             "   [[PDF_IMAGE: {\"prompt\": \"modern editorial cover illustration\", \"aspect_ratio\": \"16:9\", \"caption\": \"Figure 1: Overview\"}]]\n"
             "   > Key takeaway highlight box.\n"
             "   | Metric | Value |\n"
@@ -2731,7 +2746,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "   | Score | 98% |\n"
             "   [[EMBED_FILE: file_xxxxxxxx | User Reference Photo]]\n"
             "   [[/GENERATE_PDF]]\n"
-            "5. Re-read Earlier Session File (if full contents or vision inspection of a file in Session Files Directory is needed):\n"
+            "6. Re-read Earlier Session File (if full contents or vision inspection of a file in Session Files Directory is needed):\n"
             "   [READ_FILE: file_xxxxxxxx]\n"
             "Keep your surrounding text concise and clear."
         )
@@ -3092,18 +3107,175 @@ def _strip_html_tags(raw_html):
     return text
 
 
-def scrape_web_page(url, max_chars=3000):
+def _is_safe_public_url(url):
+    """Validate URL is http(s) and does not resolve to private/loopback/link-local/reserved IPs."""
+    try:
+        parsed = urlparse((url or "").strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+            return False
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+        if not infos:
+            return False
+        for info in infos:
+            ip_str = info[4][0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _extract_image_urls_from_html(raw_html, base_url, max_images=6):
+    found = []
+    seen = set()
+    if not raw_html:
+        return found
+
+    def _add(raw_u):
+        u = (raw_u or "").strip()
+        if not u or u.startswith("data:") or u.startswith("javascript:"):
+            return
+        abs_u = urljoin(base_url, u)
+        if not abs_u.lower().startswith(("http://", "https://")):
+            return
+        low = abs_u.lower()
+        if any(skip in low for skip in ("favicon", "sprite", "pixel", "1x1", "spacer", ".svg", "logo-small")):
+            return
+        if abs_u not in seen:
+            seen.add(abs_u)
+            found.append(abs_u)
+
+    # 1. OpenGraph / Twitter meta images first (usually highest quality hero images)
+    for m in re.finditer(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', raw_html, re.IGNORECASE):
+        _add(m.group(1))
+    for m in re.finditer(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']', raw_html, re.IGNORECASE):
+        _add(m.group(1))
+
+    # 2. Standard <img> src / data-src
+    for m in re.finditer(r'<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']', raw_html, re.IGNORECASE):
+        _add(m.group(1))
+        if len(found) >= max_images:
+            break
+
+    return found[:max_images]
+
+
+def fetch_web_data_payload(url, max_chars=4000, include_images=True):
+    """Fetch web page or JSON/text API data safely; returns text summary (with discovered image URLs for HTML)."""
+    clean_url = (url or "").strip()
+    if not _is_safe_public_url(clean_url):
+        return ""
     try:
         resp = requests.get(
-            url,
-            timeout=8,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
+            clean_url,
+            timeout=10,
+            stream=True,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/json,text/plain,application/xml,*/*;q=0.8"
+            }
         )
         if resp.status_code != 200:
             return ""
-        return _strip_html_tags(resp.text)[:max_chars]
+        # Cap downloaded body to 512 KB
+        chunks = []
+        total = 0
+        for ch in resp.iter_content(chunk_size=16384):
+            if not ch:
+                continue
+            chunks.append(ch)
+            total += len(ch)
+            if total >= 512 * 1024:
+                break
+        raw_bytes = b"".join(chunks)
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        encoding = resp.encoding or "utf-8"
+        text_raw = raw_bytes.decode(encoding, errors="replace")
+
+        if "json" in ctype or text_raw.lstrip().startswith(("{", "[")):
+            return text_raw[:max_chars]
+        if "text/plain" in ctype or "csv" in ctype or "xml" in ctype:
+            return text_raw[:max_chars]
+
+        body_txt = _strip_html_tags(text_raw)[:max_chars]
+        if include_images:
+            imgs = _extract_image_urls_from_html(text_raw, clean_url, max_images=6)
+            if imgs:
+                body_txt += "\n\n[Discovered Page Image URLs (usable in ATTACH_IMAGE or EMBED_URL)]:\n" + "\n".join(f"- {u}" for u in imgs)
+        return body_txt
     except Exception:
         return ""
+
+
+def scrape_web_page(url, max_chars=3500):
+    return fetch_web_data_payload(url, max_chars=max_chars, include_images=True)
+
+
+def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024):
+    """
+    Safely download an image from a public http(s) URL, validate with Pillow,
+    and return (raw_bytes, mime, data_url, error_str).
+    """
+    clean_url = (url or "").strip()
+    if not _is_safe_public_url(clean_url):
+        return None, "", "", "Invalid or restricted image URL."
+    try:
+        resp = requests.get(
+            clean_url,
+            timeout=12,
+            stream=True,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+            }
+        )
+        if resp.status_code != 200:
+            return None, "", "", f"Image URL returned HTTP {resp.status_code}."
+        chunks = []
+        total = 0
+        for ch in resp.iter_content(chunk_size=32768):
+            if not ch:
+                continue
+            chunks.append(ch)
+            total += len(ch)
+            if total > max_bytes:
+                return None, "", "", "Remote image exceeds 10 MB limit."
+        raw = b"".join(chunks)
+        if not raw:
+            return None, "", "", "Empty image response."
+
+        from PIL import Image
+        im = Image.open(BytesIO(raw))
+        im.load()
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.mode else "RGB")
+        # Cap huge dimensions for fast chat & PDF rendering
+        if max(im.size) > 2048:
+            im.thumbnail((2048, 2048))
+        out_buf = BytesIO()
+        if im.mode == "RGBA":
+            im.save(out_buf, format="PNG")
+            mime = "image/png"
+        else:
+            im.save(out_buf, format="JPEG", quality=90)
+            mime = "image/jpeg"
+        clean_bytes = out_buf.getvalue()
+        b64 = base64.b64encode(clean_bytes).decode("ascii")
+        data_url = f"data:{mime};base64,{b64}"
+        return clean_bytes, mime, data_url, None
+    except Exception as e:
+        return None, "", "", sanitize_user_error(f"Could not fetch image: {e}")
 
 
 def search_yandex_web(query, max_results=6):
@@ -3409,14 +3581,19 @@ def process_assistant_auto_media(user, chat, reply):
         body = (m.group(2) or "").strip()
         image_map = {}
 
-        # 1a. Resolve [[EMBED_FILE: file_id | caption]] from chat session_files
+        # 1a. Resolve [[EMBED_FILE: file_id | caption]] from chat session_files (or http/https URL)
         embed_pat = re.compile(r'\[\[EMBED_FILE:\s*([^|\]]+)(?:\|([^\]]*))?\]\]', re.IGNORECASE)
         embed_idx = 0
         for em in list(embed_pat.finditer(body)):
             fid = em.group(1).strip()
             cap = (em.group(2) or "").strip()
-            src_url = _resolve_session_image_url(chat, file_id=fid)
-            img_bytes = _read_media_bytes_by_url(src_url)
+            img_bytes = None
+            if fid.lower().startswith(("http://", "https://")):
+                yield ("status", "Fetching web image for PDF...")
+                img_bytes, _, _, _ = fetch_web_image_bytes(fid)
+            else:
+                src_url = _resolve_session_image_url(chat, file_id=fid)
+                img_bytes = _read_media_bytes_by_url(src_url)
             if img_bytes:
                 tok_key = f"embed_{embed_idx}"
                 embed_idx += 1
@@ -3425,9 +3602,64 @@ def process_assistant_auto_media(user, chat, reply):
             else:
                 body = body.replace(em.group(0), "", 1)
 
-        # 1b. Collect & generate multiple [[PDF_IMAGE: {...}]] in parallel
+        # 1a-2. Resolve [[EMBED_URL: https://... | caption]] directly from web URLs (up to 6 per PDF)
+        embed_url_pat = re.compile(r'\[\[EMBED_URL:\s*([^|\]]+)(?:\|([^\]]*))?\]\]', re.IGNORECASE)
+        web_embed_matches = list(embed_url_pat.finditer(body))[:6]
+        if web_embed_matches:
+            yield ("status", f"Fetching {len(web_embed_matches)} web image(s) for PDF...")
+            for w_idx, wm in enumerate(web_embed_matches):
+                raw_target = wm.group(1).strip()
+                cap = (wm.group(2) or "").strip()
+                if raw_target.startswith("{"):
+                    pl = _parse_tag_payload(raw_target)
+                    raw_target = str(pl.get("url") or "").strip()
+                    cap = cap or str(pl.get("caption") or pl.get("title") or "").strip()
+                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(raw_target)
+                if w_bytes and w_data_url:
+                    tok_key = f"web_{w_idx}"
+                    image_map[tok_key] = w_bytes
+                    try:
+                        m_id, pub_u, sz_kb = save_media_file_helper(w_data_url, "image")
+                        DB.setdefault("media", {})[m_id] = {
+                            "id": m_id, "user": user["username"], "type": "image",
+                            "mode": "web_pdf_embed", "prompt": cap or raw_target[:80], "model": "Web Fetch",
+                            "file_path": pub_u, "size_kb": sz_kb,
+                            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        }
+                        if isinstance(chat, dict):
+                            attachment_store.register_session_file(
+                                chat, name=f"web_img_{w_idx+1}.png", mime=w_mime or "image/png", kind="image",
+                                media_url=pub_u, raw_bytes=w_bytes, media_id=m_id
+                            )
+                    except Exception:
+                        pass
+                    body = body.replace(wm.group(0), f"\n[[IMG_TOKEN:{tok_key}|{cap}]]\n", 1)
+                else:
+                    body = body.replace(wm.group(0), "", 1)
+        body = embed_url_pat.sub("", body)
+
+        # 1b. Collect & generate multiple [[PDF_IMAGE: {...}]] in parallel (also supports direct "url")
         pdf_img_pat = re.compile(r'\[\[PDF_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]\]', re.IGNORECASE)
-        pdf_img_matches = list(pdf_img_pat.finditer(body))[:max_imgs]
+        all_pdf_img_matches = list(pdf_img_pat.finditer(body))
+        pdf_img_matches = []
+        web_pdf_idx = 0
+        for pm in all_pdf_img_matches:
+            pl = _parse_tag_payload(pm.group(1))
+            direct_u = str(pl.get("url") or "").strip()
+            if direct_u.lower().startswith(("http://", "https://")) and web_pdf_idx < 6:
+                yield ("status", "Fetching web image for PDF...")
+                w_bytes, _, _, _ = fetch_web_image_bytes(direct_u)
+                cap = str(pl.get("caption") or pl.get("title") or "").strip()
+                if w_bytes:
+                    tok_key = f"webpdf_{web_pdf_idx}"
+                    web_pdf_idx += 1
+                    image_map[tok_key] = w_bytes
+                    body = body.replace(pm.group(0), f"\n[[IMG_TOKEN:{tok_key}|{cap}]]\n", 1)
+                else:
+                    body = body.replace(pm.group(0), "", 1)
+            else:
+                pdf_img_matches.append(pm)
+        pdf_img_matches = pdf_img_matches[:max_imgs]
         if pdf_img_matches:
             img_model = _pick_image_model(prefer_edit=False)
             if img_model and api_key:
@@ -3699,6 +3931,57 @@ def process_assistant_auto_media(user, chat, reply):
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
+    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}] or [FETCH_IMAGE: https://...]
+    attach_img_pat = re.compile(r'\[(?:ATTACH_IMAGE|FETCH_IMAGE):\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    attach_matches = list(attach_img_pat.finditer(clean_reply))
+    if attach_matches:
+        fetched_count = 0
+        max_web_attach = max(4, int(max_imgs or 4))
+        for am in attach_matches:
+            raw_inner = (am.group(1) or "").strip()
+            clean_reply = clean_reply.replace(am.group(0), "", 1)
+            items_to_fetch = []
+            if raw_inner.startswith("{"):
+                pl = _parse_tag_payload(raw_inner)
+                if isinstance(pl.get("urls"), list):
+                    for u in pl["urls"]:
+                        if isinstance(u, str) and u.strip():
+                            items_to_fetch.append((u.strip(), str(pl.get("caption") or pl.get("title") or "").strip()))
+                elif pl.get("url"):
+                    items_to_fetch.append((str(pl.get("url")).strip(), str(pl.get("caption") or pl.get("title") or "").strip()))
+            else:
+                parts = raw_inner.split("|", 1)
+                u_str = parts[0].strip().strip('"').strip("'")
+                cap_str = parts[1].strip() if len(parts) > 1 else ""
+                if u_str:
+                    items_to_fetch.append((u_str, cap_str))
+
+            for img_url, cap in items_to_fetch:
+                if fetched_count >= max_web_attach:
+                    break
+                if not img_url.lower().startswith(("http://", "https://")):
+                    continue
+                yield ("status", "Fetching image from URL...")
+                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(img_url)
+                if w_bytes and w_data_url:
+                    media_id, public_url, size_kb = save_media_file_helper(w_data_url, "image")
+                    title_lbl = (cap or os.path.basename(urlparse(img_url).path) or "Web Image")[:70]
+                    DB.setdefault("media", {})[media_id] = {
+                        "id": media_id, "user": user["username"], "type": "image",
+                        "mode": "web_attach", "prompt": title_lbl, "model": "Web Fetch",
+                        "file_path": public_url, "size_kb": size_kb,
+                        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    }
+                    sf = attachment_store.register_session_file(
+                        chat, name=f"web_{media_id}.png", mime=w_mime or "image/png", kind="image",
+                        media_url=public_url, raw_bytes=w_bytes, media_id=media_id
+                    )
+                    generated_files.append({
+                        "id": media_id, "file_id": sf["file_id"], "type": "image",
+                        "url": public_url, "title": title_lbl, "size_kb": size_kb
+                    })
+                    fetched_count += 1
+
     yield ("result", (clean_reply.strip(), generated_files))
 
 
@@ -3712,11 +3995,12 @@ def build_agent_mode_instructions(max_imgs=4):
         "Break complex requests into sub-tasks, question your own assumptions, check if any information is missing, and decide your next actions.\n"
         "2. AUTONOMOUS TOOLS (you can call one or multiple tools in a single step; results will be returned to you in `[OBSERVATION]`):\n"
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
-        "   - Read Full Webpage: `[WEB_SCRAPE: https://full-url]`\n"
+        "   - Fetch Live Web Data / JSON / Webpage + Page Image URLs: `[FETCH_URL: https://full-url]` (or `[WEB_SCRAPE: https://full-url]`)\n"
+        "   - Attach Remote Web Image by URL as Chat Message Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
         "   - Inspect Session File: `[READ_FILE: file_id]`\n"
-        "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[/GENERATE_PDF]]`.\n"
+        "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
         f"3. MODERATION & VERIFICATION: Do NOT over-generate media. Respect the cap (max {max_imgs} images total, max 2 PDFs per request). "
-        "After generating a PDF or image, inspect the `[OBSERVATION]` feedback. If a step failed or produced incomplete results, critique why in `[THOUGHT]`, adjust your prompt/content, and retry.\n"
+        "After generating a PDF or attaching/generating an image, inspect the `[OBSERVATION]` feedback. If a step failed or produced incomplete results, critique why in `[THOUGHT]`, adjust your prompt/URL/content, and retry.\n"
         "4. FINAL DELIVERY: Once all sub-tasks are completed and verified, output your clean, complete, user-facing response wrapped in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]` or search tool tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
@@ -3729,7 +4013,7 @@ def _clean_agent_final_text(text):
     out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[WEB_SCRAPE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[READ_FILE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     return sanitize_model_leak(out).strip()
 
@@ -3742,7 +4026,8 @@ def run_assistant_agent_loop(
     """
     Multi-step autonomous agent loop:
     - Self-critique & planning ([THOUGHT])
-    - Iterative web search & webpage scraping ([WEB_SEARCH], [WEB_SCRAPE])
+    - Iterative web search & webpage/API fetching ([WEB_SEARCH], [WEB_SCRAPE], [FETCH_URL])
+    - Remote image attachments & PDF URL image embeds ([ATTACH_IMAGE], [[EMBED_URL]])
     - On-demand file reading ([READ_FILE])
     - Budgeted media/PDF generation with observation feedback & retry
     - Automatic gemma-4-uncensored vision fallback
@@ -3787,13 +4072,17 @@ def run_assistant_agent_loop(
         # Check explicit [FINAL_ANSWER]
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
         web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
-        web_scrapes = re.findall(r'\[WEB_SCRAPE:\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
+        web_scrapes = re.findall(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
         read_files = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
-        has_media_tag = any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+        has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+        has_media_tag = has_web_img_tag or any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
 
         if has_final_tag or (not web_searches and not web_scrapes and not read_files and not has_media_tag) or step == MAX_STEPS:
             candidate = _clean_agent_final_text(step_reply)
-            if auto_media and any(tag in candidate.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")):
+            cand_up = candidate.upper()
+            cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+            cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            if cand_has_web_img or (auto_media and cand_has_auto_media):
                 for kind, payload in process_assistant_auto_media(user, chat, candidate):
                     if kind == "status":
                         yield ("status", payload)
@@ -3819,14 +4108,14 @@ def run_assistant_agent_loop(
             else:
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']: No results found.")
 
-        for u in web_scrapes[:2]:
+        for u in web_scrapes[:3]:
             u_clean = u.strip()
-            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Reading webpage...")
-            scraped = scrape_web_page(u_clean, max_chars=3500)
+            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Fetching web data...")
+            scraped = fetch_web_data_payload(u_clean, max_chars=4000, include_images=True)
             if scraped:
-                obs_texts.append(f"[WEB_SCRAPE '{u_clean}']:\n{scraped}")
+                obs_texts.append(f"[FETCH_URL '{u_clean}']:\n{scraped}")
             else:
-                obs_texts.append(f"[WEB_SCRAPE '{u_clean}']: Could not extract page content.")
+                obs_texts.append(f"[FETCH_URL '{u_clean}']: Could not extract page/API content.")
 
         if read_files:
             session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
@@ -3842,7 +4131,7 @@ def run_assistant_agent_loop(
                 else:
                     obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
 
-        if auto_media and has_media_tag:
+        if (auto_media and has_media_tag) or has_web_img_tag:
             wants_pdf = "GENERATE_PDF" in step_reply.upper()
             wants_img = any(t in step_reply.upper() for t in ("GENERATE_IMAGE", "EDIT_IMAGE", "GENERATE_VIDEO"))
             budget_ok = True
@@ -4039,11 +4328,12 @@ def api_assistant_send_stream():
             total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
-            # Module 3: On-demand [READ_FILE: file_id] tool pass if model explicitly requested a stored file
+            # Module 3: On-demand [READ_FILE: file_id] and [FETCH_URL: https://...] tool pass
             read_matches = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
-            if read_matches:
+            fetch_matches = re.findall(r'\[(?:FETCH_URL|WEB_SCRAPE):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
+            if read_matches or fetch_matches:
                 session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
-                tool_parts = [{"type": "text", "text": "Here are the session file(s) you requested. Now answer the user's request completely without emitting READ_FILE again:"}]
+                tool_parts = [{"type": "text", "text": "Here are the requested session file(s) and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE or FETCH_URL again):"}]
                 loaded_any = False
                 for rfid in read_matches[:3]:
                     frec = session_by_id.get(rfid.strip())
@@ -4052,8 +4342,19 @@ def api_assistant_send_stream():
                         if part:
                             tool_parts.append(part)
                             loaded_any = True
+                for fu in fetch_matches[:3]:
+                    fu_clean = fu.strip()
+                    yield f"data: {json.dumps({'status': f'Fetching web data ({fu_clean[:42]})...'}, ensure_ascii=False)}\n\n"
+                    scraped = fetch_web_data_payload(fu_clean, max_chars=4000, include_images=True)
+                    if scraped:
+                        tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']:\n{scraped}"})
+                        loaded_any = True
+                    else:
+                        tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']: Could not fetch content."})
+                        loaded_any = True
                 if loaded_any:
-                    yield f"data: {json.dumps({'status': 'Reading session file...'}, ensure_ascii=False)}\n\n"
+                    if read_matches and not fetch_matches:
+                        yield f"data: {json.dumps({'status': 'Reading session file...'}, ensure_ascii=False)}\n\n"
                     pass2_msgs = list(prompt_msgs) + [
                         {"role": "assistant", "content": reply},
                         {"role": "user", "content": tool_parts}
@@ -4097,13 +4398,14 @@ def api_assistant_send_stream():
 
             generated_files = []
             reply_upper = reply.upper()
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag:
+            if auto_media and not has_media_tag and not has_web_img_tag:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
                 if recovered:
                     reply = recovered
                     has_media_tag = True
-            if auto_media and has_media_tag:
+            if has_web_img_tag or (auto_media and has_media_tag):
                 for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -4478,8 +4780,9 @@ def api_assistant_regenerate_stream(chat_id):
 
             generated_files = []
             reply_upper = reply.upper()
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag:
+            if auto_media and not has_media_tag and not has_web_img_tag:
                 last_user_txt = ""
                 for _m in reversed(chat.get("messages", [])):
                     if _m.get("role") == "user":
@@ -4489,7 +4792,7 @@ def api_assistant_regenerate_stream(chat_id):
                 if recovered:
                     reply = recovered
                     has_media_tag = True
-            if auto_media and has_media_tag:
+            if has_web_img_tag or (auto_media and has_media_tag):
                 for kind, payload in process_assistant_auto_media(user, chat, reply):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
