@@ -2849,7 +2849,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Lightweight URL/API Fetch (fast raw JSON/CSV/HTML fetch): [FETCH_URL: https://example.com/api-or-page]\n"
         "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
         "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
-        "PHOTO / IMAGE REQUEST RULE: When the user asks for photos, pictures, or images of something (e.g. 'send photos', 'show pictures', 'fotoğraflarını at'), NEVER just list text links! You MUST emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` for the image URLs so the actual images render directly in chat.\n"
+        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, PROACTIVELY find them using `[FIRECRAWL_SCRAPE: https://...]` (if a URL is given or found) and immediately emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` so the actual images render directly in chat. NEVER ask the user to name a tool or just list text links.\n"
         "Never wrap tool tags in markdown code blocks or backticks."
     )
 
