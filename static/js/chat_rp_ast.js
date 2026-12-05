@@ -1483,7 +1483,7 @@ function renderAssistantMessages() {
 
         return `
         <div class="flex justify-start gap-3 group">
-            <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2Z"/></svg></div>
+            <div class="w-7 h-7 rounded-full bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[#a8c7fa] shrink-0 mt-0.5 hidden sm:flex"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L4.5 20h3.3L12 10.2L16.2 20h3.3L12 3z"/><path d="M7.2 15.6Q12 12.6 16.8 15.6"/><circle cx="12" cy="17.2" r="1.4" fill="currentColor" stroke="none"/></svg></div>
             <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 text-[#e3e5e8] text-[14.5px] lg:text-[15px] select-text space-y-2">
                 ${attHtml}
                 ${bodyHtml}
