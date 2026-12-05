@@ -205,6 +205,8 @@
     <div class="border-b border-white/[0.07] bg-[#131417] px-4 lg:px-6 py-2 sticky top-16 z-20 overflow-x-auto">
         <div class="max-w-7xl mx-auto flex items-center gap-1.5">
             <button onclick="switchAdminSection('pricing')" id="admTab_pricing" class="admin-tab active">Pricing &amp; AI Sync</button>
+            <button onclick="switchAdminSection('agent')" id="admTab_agent" class="admin-tab">Agent &amp; Uncensoring</button>
+            <button onclick="switchAdminSection('ai')" id="admTab_ai" class="admin-tab">Admin AI (Haiku 5.5)</button>
             <button onclick="switchAdminSection('logs')" id="admTab_logs" class="admin-tab">Usage Logs</button>
             <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Users &amp; Access Keys</button>
             <button onclick="switchAdminSection('system')" id="admTab_system" class="admin-tab">System, RAM &amp; Backups</button>
@@ -360,6 +362,83 @@
                         <tbody id="modelsTableBody" class="divide-y divide-white/[0.05]"></tbody>
                     </table>
                 </div>
+            </section>
+        </div>
+
+        <!-- SECTION 1B: AGENT & UNCENSORING -->
+        <div id="admSec_agent" class="hidden space-y-5">
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Agentic Mode, Media &amp; Uncensoring Fallback</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Configure dynamic agent step limits, refusal/censorship judge model, ordered uncensored fallback chain, and assistant media models.</p>
+                    </div>
+                    <button onclick="savePricingConfig()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs shrink-0">Save Agent &amp; Uncensoring Settings</button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.07]">
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Image Model</label>
+                        <select id="cfgAstImageModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Img2Img Model</label>
+                        <select id="cfgAstEditModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Video Model</label>
+                        <select id="cfgAstVideoModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-3 border-t border-white/[0.07]">
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Agent Max Steps Limit (Model Decides Up To)</label>
+                        <input id="cfgAgentMaxSteps" type="number" min="1" max="30" value="10" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Refusal / Censorship Judge Model</label>
+                        <select id="cfgRefusalJudgeModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
+                    </div>
+                    <div class="space-y-1.5">
+                        <label class="text-[11px] text-[#9aa0a6] block">Add Uncensored Fallback Model (Ordered Chain)</label>
+                        <div class="flex gap-2">
+                            <select id="cfgAddUncensoredSel" class="flex-1 rounded-xl px-3 py-2 text-xs min-w-0"></select>
+                            <button type="button" onclick="addUncensoredFallback()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-semibold shrink-0">+ Add</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="rounded-2xl bg-[#131417] border border-white/[0.07] p-3.5 space-y-2">
+                    <div class="flex items-center justify-between text-[11px] text-[#9aa0a6]">
+                        <span class="font-semibold text-[#eceef1]">Ordered Uncensored Fallback Sequence (Tried #1, #2, ... on Filter Detection)</span>
+                        <span>Use &lt; &gt; to reorder, &times; to remove, then click Save</span>
+                    </div>
+                    <div id="cfgUncensoredChainList" class="flex flex-wrap gap-2"></div>
+                </div>
+            </section>
+        </div>
+
+        <!-- SECTION 1C: ADMIN AI ASSISTANT (CLAUDE-HAIKU-5-5) -->
+        <div id="admSec_ai" class="hidden space-y-5">
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Admin AI Assistant (claude-haiku-5-5)</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Tell the Admin AI what you want in Turkish or English — it directly updates Agent limits, uncensored fallback chains, model states, user credits, and site settings.</p>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onclick="sendAdminAssistantCommand('Agent max adım sınırını 15 yap')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Agent max adımını 15 yap</button>
+                    <button type="button" onclick="sendAdminAssistantCommand('Tüm aktif uncensored chat modellerini sırayla fallback zincirine ekle')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Uncensored modelleri fallback zincirine ekle</button>
+                    <button type="button" onclick="sendAdminAssistantCommand('Yeni kayıt olanlara 25000 kredi ver')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Yeni kayıt kredisini 25000 yap</button>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2.5">
+                    <input id="admAiInput" type="text" placeholder="Örn: Agent adım sınırını 12 yap, gemma-4-uncensored modelini 1. sıraya koy..." onkeydown="if(event.key==='Enter') sendAdminAssistantCommand()" class="flex-1 rounded-2xl px-4 py-3 text-xs">
+                    <button type="button" id="admAiSendBtn" onclick="sendAdminAssistantCommand()" class="px-5 py-3 rounded-2xl btn-primary font-semibold text-xs shrink-0">Execute with Haiku 5.5</button>
+                </div>
+
+                <div id="admAiOutput" class="hidden rounded-2xl bg-[#131417] border border-white/[0.08] p-4 space-y-2"></div>
             </section>
         </div>
 
@@ -554,10 +633,47 @@
         let ADMIN_DATA = null;
 
         function switchAdminSection(sec) {
-            ["pricing", "logs", "users", "system"].forEach(s => {
+            ["pricing", "agent", "ai", "logs", "users", "system"].forEach(s => {
                 document.getElementById("admSec_" + s)?.classList.toggle("hidden", s !== sec);
                 document.getElementById("admTab_" + s)?.classList.toggle("active", s === sec);
             });
+        }
+
+        async function sendAdminAssistantCommand(presetText = "") {
+            const inp = document.getElementById("admAiInput");
+            const out = document.getElementById("admAiOutput");
+            const btn = document.getElementById("admAiSendBtn");
+            const text = (presetText || (inp ? inp.value : "")).trim();
+            if (!text) return;
+            if (inp && !presetText) inp.value = "";
+            if (btn) { btn.disabled = true; btn.innerText = "Running..."; }
+            if (out) {
+                out.classList.remove("hidden");
+                out.innerHTML = `<div class="text-xs text-[#9aa0a6]">claude-haiku-5-5 is analyzing and applying changes...</div>`;
+            }
+            try {
+                const res = await fetch("/api/admin/assistant", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ instruction: text })
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    if (out) out.innerHTML = `<div class="text-xs text-rose-300">${escapeHtml(data.error || "Admin AI failed.")}</div>`;
+                    return;
+                }
+                const execHtml = (data.executed && data.executed.length)
+                    ? `<div class="flex flex-wrap gap-1.5 pt-2">${data.executed.map(e => `<span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-mono text-[11px]">${escapeHtml(e)}</span>`).join("")}</div>`
+                    : "";
+                if (out) {
+                    out.innerHTML = `<div class="text-xs text-[#eceef1] leading-relaxed">${escapeHtml(data.reply || "Done.")}</div>${execHtml}`;
+                }
+                await loadAdmin();
+            } catch (e) {
+                if (out) out.innerHTML = `<div class="text-xs text-rose-300">${escapeHtml(e.message)}</div>`;
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Execute with Haiku 5.5"; }
+            }
         }
 
         function escapeHtml(str) {

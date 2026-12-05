@@ -6361,6 +6361,142 @@ def api_admin_pricing_config():
     })
 
 
+@app.route("/api/admin/assistant", methods=["POST"])
+@admin_required
+def api_admin_assistant():
+    data = request.json or {}
+    instruction = (data.get("instruction") or "").strip()
+    if not instruction:
+        return jsonify({"error": "Please enter an instruction."}), 400
+
+    cfg = pricing_engine.get_pricing_config(DB)
+    models_brief = [
+        {
+            "id": m.get("id"),
+            "name": m.get("name"),
+            "api_model_id": m.get("api_model_id"),
+            "type": m.get("type"),
+            "active": m.get("active", True)
+        }
+        for m in DB.get("models", [])
+    ]
+    users_brief = [
+        {"username": u.get("username"), "role": u.get("role"), "credits": u.get("credits", 0)}
+        for u in DB.get("users", {}).values()
+    ]
+    settings_brief = {
+        k: DB.get("settings", {}).get(k)
+        for k in (
+            "site_title", "site_subtitle", "welcome_message",
+            "allow_registration", "maintenance_mode", "default_register_credits"
+        )
+    }
+
+    sys_msg = (
+        "You are the Aethel Admin AI Assistant (claude-haiku-5-5). "
+        "Your job is to understand the admin's natural-language request and output a valid JSON object with:\n"
+        "1. \"reply\": A concise Turkish explanation of what you changed (or answered).\n"
+        "2. \"actions\": A list of action objects to execute on the server. Supported actions:\n"
+        "   - {\"type\": \"set_config\", \"key\": \"agent_max_steps|max_images_per_turn|credit_per_usd|profit_margin|pricing_auto_sync_hours|assistant_image_model_id|assistant_edit_model_id|assistant_video_model_id|refusal_judge_model_id\", \"value\": ...}\n"
+        "   - {\"type\": \"set_uncensored_chain\", \"model_ids\": [\"id1\", \"id2\", ...]}\n"
+        "   - {\"type\": \"toggle_model\", \"model_id\": \"id\", \"active\": true|false}\n"
+        "   - {\"type\": \"set_user_credits\", \"username\": \"...\", \"credits\": 10000}\n"
+        "   - {\"type\": \"add_user_credits\", \"username\": \"...\", \"amount\": 5000}\n"
+        "   - {\"type\": \"set_setting\", \"key\": \"site_title|site_subtitle|welcome_message|allow_registration|maintenance_mode|default_register_credits\", \"value\": \"...\"}\n"
+        "Return ONLY raw JSON (no markdown fences). Match model IDs/usernames from the provided snapshot."
+    )
+    user_msg = (
+        f"CURRENT PRICING & AGENT CONFIG:\n{json.dumps(cfg, ensure_ascii=False)}\n\n"
+        f"MODELS:\n{json.dumps(models_brief, ensure_ascii=False)}\n\n"
+        f"USERS:\n{json.dumps(users_brief, ensure_ascii=False)}\n\n"
+        f"SETTINGS:\n{json.dumps(settings_brief, ensure_ascii=False)}\n\n"
+        f"ADMIN REQUEST:\n{instruction}"
+    )
+
+    try:
+        raw_reply, _ = call_llm_api_with_usage(
+            [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+            "claude-haiku-5-5",
+            temperature=0.1,
+            max_tokens=1500,
+            venice_params_override={"disable_thinking": True, "strip_thinking_response": True}
+        )
+        cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', (raw_reply or "").strip(), flags=re.IGNORECASE)
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError("Invalid JSON object from Admin AI")
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(f"Admin AI error: {e}")}), 500
+
+    actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+    executed = []
+
+    with db_lock:
+        for act in actions[:25]:
+            if not isinstance(act, dict):
+                continue
+            atype = str(act.get("type") or "").strip()
+            if atype == "set_config":
+                k = str(act.get("key") or "").strip()
+                v = act.get("value")
+                if k == "agent_max_steps":
+                    DB["settings"][k] = str(max(1, min(30, int(float(v)))))
+                    executed.append(f"agent_max_steps={DB['settings'][k]}")
+                elif k == "max_images_per_turn":
+                    DB["settings"][k] = str(max(1, min(8, int(float(v)))))
+                    executed.append(f"max_images_per_turn={DB['settings'][k]}")
+                elif k == "credit_per_usd":
+                    DB["settings"][k] = str(max(1, int(float(v))))
+                    executed.append(f"credit_per_usd={DB['settings'][k]}")
+                elif k == "profit_margin":
+                    DB["settings"][k] = str(max(0.1, round(float(v), 4)))
+                    executed.append(f"profit_margin={DB['settings'][k]}")
+                elif k == "pricing_auto_sync_hours":
+                    DB["settings"][k] = str(max(0, int(float(v))))
+                    executed.append(f"pricing_auto_sync_hours={DB['settings'][k]}")
+                elif k in ("assistant_image_model_id", "assistant_edit_model_id", "assistant_video_model_id", "refusal_judge_model_id"):
+                    DB["settings"][k] = str(v or "").strip()
+                    executed.append(f"{k}={DB['settings'][k]}")
+            elif atype == "set_uncensored_chain":
+                mids = act.get("model_ids") if isinstance(act.get("model_ids"), list) else []
+                clean_mids = [str(x).strip() for x in mids if str(x).strip()]
+                DB["settings"]["uncensored_fallback_models"] = json.dumps(clean_mids)
+                executed.append(f"uncensored_fallback_models={clean_mids}")
+            elif atype == "toggle_model":
+                mid = str(act.get("model_id") or "").strip()
+                active_val = bool(act.get("active", True))
+                for m in DB.get("models", []):
+                    if m.get("id") == mid or m.get("api_model_id") == mid:
+                        m["active"] = active_val
+                        executed.append(f"model[{m.get('id')}].active={active_val}")
+            elif atype == "set_user_credits":
+                uname = str(act.get("username") or "").strip()
+                if uname in DB.get("users", {}):
+                    DB["users"][uname]["credits"] = max(0, int(float(act.get("credits") or 0)))
+                    executed.append(f"user[{uname}].credits={DB['users'][uname]['credits']}")
+            elif atype == "add_user_credits":
+                uname = str(act.get("username") or "").strip()
+                if uname in DB.get("users", {}):
+                    cur = int(DB["users"][uname].get("credits") or 0)
+                    DB["users"][uname]["credits"] = max(0, cur + int(float(act.get("amount") or 0)))
+                    executed.append(f"user[{uname}].credits={DB['users'][uname]['credits']}")
+            elif atype == "set_setting":
+                k = str(act.get("key") or "").strip()
+                if k in ("site_title", "site_subtitle", "welcome_message", "allow_registration", "maintenance_mode", "default_register_credits"):
+                    DB["settings"][k] = str(act.get("value") or "")
+                    executed.append(f"settings[{k}] updated")
+
+        if executed:
+            pricing_engine.refresh_all_model_costs(DB)
+            save_db_unlocked()
+
+    return jsonify({
+        "success": True,
+        "reply": str(parsed.get("reply") or "İşlem tamamlandı."),
+        "executed": executed
+    })
+
+
 @app.route("/api/admin/usage-logs", methods=["GET"])
 @admin_required
 def api_admin_usage_logs():
