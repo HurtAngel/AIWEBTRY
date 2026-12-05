@@ -650,8 +650,8 @@ function applyUserPreferences() {
     selectIfAvailable("rpModelSelect", prefs.rp_model_id);
     selectIfAvailable("astModelSelect", prefs.ast_model_id);
     selectIfAvailable("astMaxTokens", prefs.ast_max_tokens ? String(prefs.ast_max_tokens) : "");
+    selectIfAvailable("astContextLimit", prefs.ast_context_limit ? String(prefs.ast_context_limit) : "");
     selectIfAvailable("astImageDetail", prefs.ast_image_detail);
-
     if (prefs.ast_temp !== undefined && prefs.ast_temp !== null && document.getElementById("astTemp")) {
         document.getElementById("astTemp").value = prefs.ast_temp;
         const tv = document.getElementById("astTempVal");
@@ -678,6 +678,7 @@ function saveUserPreferences() {
         ast_model_id: document.getElementById("astModelSelect")?.value || "",
         ast_temp: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
         ast_max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
+        ast_context_limit: parseInt(document.getElementById("astContextLimit")?.value || "16384", 10),
         ast_image_detail: document.getElementById("astImageDetail")?.value || "auto",
         ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
         ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),

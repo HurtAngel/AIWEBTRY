@@ -46,7 +46,7 @@ def extract_text_from_bytes(raw_bytes, filename, mime=""):
     return ""
 
 
-def register_session_file(chat, *, name, mime, kind, media_url="", raw_bytes=None, extracted_text="", media_id=""):
+def register_session_file(chat, *, name, mime, kind, media_url="", raw_bytes=None, extracted_text="", media_id="", summary=""):
     """Store a persistent file record in chat['session_files'] with a unique file_id."""
     files = chat.setdefault("session_files", [])
     file_id = "file_" + uuid.uuid4().hex[:8]
@@ -54,10 +54,10 @@ def register_session_file(chat, *, name, mime, kind, media_url="", raw_bytes=Non
     if not extracted_text and raw_bytes and kind != "image":
         extracted_text = extract_text_from_bytes(raw_bytes, name, mime)
 
-    summary_src = (extracted_text or "").strip().replace("\n", " ")
-    summary = (summary_src[:220] + "...") if len(summary_src) > 220 else summary_src
-    if not summary:
-        summary = "Image attachment" if kind == "image" else f"{kind.upper()} attachment"
+    summary_src = (summary or extracted_text or "").strip().replace("\n", " ")
+    clean_summary = (summary_src[:220] + "...") if len(summary_src) > 220 else summary_src
+    if not clean_summary:
+        clean_summary = "Image attachment" if kind == "image" else f"{kind.upper()} attachment"
 
     size_kb = round(len(raw_bytes) / 1024.0, 2) if raw_bytes else 0.0
     record = {
@@ -69,7 +69,7 @@ def register_session_file(chat, *, name, mime, kind, media_url="", raw_bytes=Non
         "media_url": media_url or "",
         "size_kb": size_kb,
         "extracted_text": (extracted_text or "")[:60000],
-        "summary": summary,
+        "summary": clean_summary,
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
     }
     files.append(record)
@@ -80,31 +80,37 @@ def register_session_file(chat, *, name, mime, kind, media_url="", raw_bytes=Non
 
 
 def build_session_files_directory_prompt(chat):
-    """Build a compact low-token directory of all files in this chat session."""
+    """Build a compact indexed directory of all files/images in this chat session."""
     files = chat.get("session_files") or []
     if not files:
         return ""
+    recent = files[-25:]
     lines = [
-        "\n\n[SESSION FILES DIRECTORY — PERSISTENT ATTACHMENTS IN THIS CHAT]",
-        "The user has uploaded or generated the following files in this conversation. "
-        "Do NOT ask the user to re-upload them. If you need the full contents of a PDF/text file or need to re-inspect an image, "
-        "emit `[READ_FILE: file_id]` (or reference `file_id` directly in `[EDIT_IMAGE: ...]` or `[[EMBED_FILE: file_id | caption]]`):"
+        "\n\n[SESSION FILES & IMAGES DIRECTORY — PERSISTENT ATTACHMENTS IN THIS CHAT]",
+        "All uploaded, generated, and web-fetched files/images in this conversation are listed below in chronological order (#1 = oldest shown, last = most recent). "
+        "Do NOT ask the user to re-upload them. To inspect or re-analyze any earlier image or file in full detail, "
+        "emit `[READ_FILE: file_id]` (or reference `file_id` in `[EDIT_IMAGE: ...]` or `[[EMBED_FILE: file_id | caption]]`):"
     ]
-    for f in files[-25:]:
+    img_num = 0
+    for idx, f in enumerate(recent, 1):
         fid = f.get("file_id", "")
         fname = f.get("name", "file")
         kind = f.get("kind", "file")
         summ = (f.get("summary") or "")[:140]
-        lines.append(f"- {fid} | {fname} | {kind} | {summ}")
+        tag = f"#{idx}"
+        if kind == "image":
+            img_num += 1
+            tag = f"#{idx} (Image #{img_num})"
+        lines.append(f"- {tag} | {fid} | {fname} | {kind} | {summ}")
     return "\n".join(lines)
 
 
 def detect_referenced_file_ids(chat, user_text, explicit_ids=None):
     """
-    Resolve which earlier session files should be loaded on-demand for this turn:
+    Resolve which earlier session files/images should be loaded on-demand for this turn:
     1. Explicit IDs selected via the UI 'Chat Files' picker.
     2. Explicit file_id or filename mentions in user_text.
-    3. Natural-language references to earlier files/PDFs/images (Turkish & English).
+    3. Ordinal & natural-language references (e.g. '2. görsel', 'ikinci foto', 'ilk resim', 'son görsel', 'önceki analiz').
     """
     files = chat.get("session_files") or []
     if not files:
@@ -133,26 +139,52 @@ def detect_referenced_file_ids(chat, user_text, explicit_ids=None):
         if len(fname) >= 4 and fname in txt_l:
             add_id(f["file_id"])
 
-    # Natural language references (works alongside explicit UI tags too)
+    # Natural language & ordinal references
     if txt_l:
         pdf_words = ("pdf", "belge", "doküman", "dokuman", "document", "rapor", "bölüm", "bolum", "sayfa", "section", "dosya")
-        img_words = ("fotoğraf", "fotograf", "foto", "görsel", "gorsel", "resim", "image", "photo", "picture", "bunun", "arka plan", "background", "düzenle", "duzenle", "edit")
-        back_ref = ("ilk", "önceki", "onceki", "az önceki", "attığım", "attigim", "yüklediğim", "yukledigim", "first", "previous", "earlier", "above", "that ", "the ", "o ", "bu ")
+        img_words = (
+            "fotoğraf", "fotograf", "foto", "görsel", "gorsel", "resim", "image", "photo",
+            "picture", "bunun", "arka plan", "background", "düzenle", "duzenle", "edit",
+            "analiz", "incele", "tekrar bak", "yukarıdaki", "yukaridaki"
+        )
+        back_ref = (
+            "ilk", "önceki", "onceki", "az önceki", "az onceki", "attığım", "attigim",
+            "attığın", "attigin", "bulduğun", "buldugun", "yüklediğim", "yukledigim",
+            "first", "previous", "earlier", "above", "last", "that ", "the ", "o ", "bu ",
+            "son ", "ikinci", "üçüncü", "ucuncu", "dördüncü", "dorduncu", "second", "third"
+        )
 
         has_back_ref = any(w in txt_l for w in back_ref)
-        wants_first = any(w in txt_l for w in ("ilk ", "first ", "1."))
+        wants_first = any(w in txt_l for w in ("ilk ", "first ", "1.", "birinci"))
 
-        if any(w in txt_l for w in pdf_words) and (has_back_ref or "pdf" in txt_l):
+        ordinal_idx = None
+        if any(w in txt_l for w in ("2.", "ikinci", "second")):
+            ordinal_idx = 1
+        elif any(w in txt_l for w in ("3.", "üçüncü", "ucuncu", "third")):
+            ordinal_idx = 2
+        elif any(w in txt_l for w in ("4.", "dördüncü", "dorduncu", "fourth")):
+            ordinal_idx = 3
+
+        if any(w in txt_l for w in pdf_words) and (has_back_ref or "pdf" in txt_l or "tekrar" in txt_l):
             docs = [f for f in files if f.get("kind") != "image"]
             if docs:
-                pick = docs[0] if wants_first else docs[-1]
-                add_id(pick["file_id"])
+                if ordinal_idx is not None and ordinal_idx < len(docs):
+                    add_id(docs[ordinal_idx]["file_id"])
+                else:
+                    pick = docs[0] if wants_first else docs[-1]
+                    add_id(pick["file_id"])
 
-        if any(w in txt_l for w in img_words) and (has_back_ref or any(w in txt_l for w in ("düzenle", "duzenle", "arka plan", "edit", "style", "cyberpunk", "pdf"))):
-            imgs = [f for f in files if f.get("kind") == "image"]
-            if imgs:
-                pick = imgs[0] if wants_first else imgs[-1]
-                add_id(pick["file_id"])
+        imgs = [f for f in files if f.get("kind") == "image"]
+        if imgs:
+            if any(w in txt_l for w in ("tüm görsel", "bütün görsel", "all image", "hepsini", "görselleri")):
+                for im in imgs[-4:]:
+                    add_id(im["file_id"])
+            elif any(w in txt_l for w in img_words) and (has_back_ref or ordinal_idx is not None or any(w in txt_l for w in ("düzenle", "duzenle", "arka plan", "edit", "style", "analiz", "incele", "tekrar", "pdf"))):
+                if ordinal_idx is not None and ordinal_idx < len(imgs):
+                    add_id(imgs[ordinal_idx]["file_id"])
+                else:
+                    pick = imgs[0] if wants_first else imgs[-1]
+                    add_id(pick["file_id"])
 
     return resolved[:5]
 

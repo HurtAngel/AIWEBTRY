@@ -1880,7 +1880,7 @@ def api_update_preferences():
     prefs = user.setdefault("preferences", {})
     allowed_keys = (
         "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
-        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode",
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode", "ast_context_limit",
         "default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations"
     )
     for k in allowed_keys:
@@ -2702,6 +2702,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
 
     if chat is not None:
         base += attachment_store.build_session_files_directory_prompt(chat)
+        base += build_chat_memory_context(chat)
 
     base += (
         "\n\n[WEB DATA, FIRECRAWL SCRAPE & URL IMAGE TOOLS ENABLED]\n"
@@ -3080,20 +3081,135 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
     return multimodal_parts if (saved_attachments or loaded_refs) else text_body
 
 
-def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_content=None):
-    recent = chat_messages[-20:]
-    out = [{"role": "system", "content": sys_prompt}]
-    for idx, m in enumerate(recent):
-        is_last = (idx == len(recent) - 1)
-        if is_last and m.get("role") == "user" and last_user_api_content is not None:
-            out.append({"role": "user", "content": last_user_api_content})
+def save_chat_memory_artifact(chat, kind, title, content, turn_idx=None):
+    """Store web search / scrape / file analysis results in chat['memory_artifacts'] with a mem_xxxxxxxx ID."""
+    if not isinstance(chat, dict):
+        return None
+    clean_content = (content or "").strip()
+    if not clean_content:
+        return None
+    artifacts = chat.setdefault("memory_artifacts", [])
+    mem_id = "mem_" + uuid.uuid4().hex[:8]
+    if turn_idx is None:
+        turn_idx = len(chat.get("messages") or [])
+    rec = {
+        "mem_id": mem_id,
+        "kind": str(kind or "note")[:32],
+        "title": str(title or kind or "Memory Note").strip()[:120],
+        "content": clean_content[:12000],
+        "turn_idx": int(turn_idx),
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+    }
+    artifacts.append(rec)
+    if len(artifacts) > 40:
+        chat["memory_artifacts"] = artifacts[-40:]
+    return rec
+
+
+def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
+    """
+    Keep fresh (last ~3 messages) research/analysis results OPEN in context,
+    while older ones stay outside the 32K window as compact title-only index entries ([READ_MEMORY: mem_id]).
+    """
+    if not isinstance(chat, dict):
+        return ""
+    artifacts = chat.get("memory_artifacts") or []
+    if not artifacts:
+        return ""
+    if current_turn_idx is None:
+        current_turn_idx = len(chat.get("messages") or [])
+
+    fresh_items = []
+    archived_items = []
+    for a in artifacts[-35:]:
+        if not isinstance(a, dict):
+            continue
+        t_idx = int(a.get("turn_idx") or 0)
+        if (current_turn_idx - t_idx) <= fresh_turns:
+            fresh_items.append(a)
         else:
-            att_note = ""
-            if m.get("attachments"):
-                names = ", ".join(a.get("name", "dosya") for a in m["attachments"])
-                att_note = f"\n[Ekli Dosyalar: {names}]"
-            out.append({"role": m.get("role", "user"), "content": f"{m.get('content', '')}{att_note}"})
-    return out
+            archived_items.append(a)
+
+    sections = []
+    if fresh_items:
+        lines = ["\n\n[RECENT RESEARCH & ANALYSIS MEMORY (FRESH — OPEN)]"]
+        for a in fresh_items[-5:]:
+            lines.append(f"--- {a.get('mem_id')} | {a.get('kind')} | {a.get('title')} ---")
+            lines.append(str(a.get("content") or "")[:3200])
+        sections.append("\n".join(lines))
+
+    if archived_items:
+        lines = [
+            "\n\n[ARCHIVED RESEARCH & ANALYSIS INDEX (TITLE ONLY — OUTSIDE MAIN CONTEXT)]",
+            "Older web searches, scrapes, and analyses are stored by title below to save context space. "
+            "Do NOT open them unless truly needed. If you need full details of an older record, emit `[READ_MEMORY: mem_id]`:"
+        ]
+        for a in archived_items[-25:]:
+            lines.append(f"- {a.get('mem_id')} | [{a.get('kind')}] {a.get('title')} (msg #{a.get('turn_idx', 0)})")
+        sections.append("\n".join(lines))
+
+    return "".join(sections)
+
+
+def _format_history_msg_for_llm(m):
+    content_txt = str(m.get("content") or "")
+    notes = []
+    if m.get("attachments"):
+        att_items = []
+        for a in m["attachments"]:
+            if not isinstance(a, dict):
+                continue
+            fid = a.get("file_id") or ""
+            nm = a.get("name") or "file"
+            kd = a.get("kind") or "file"
+            att_items.append(f"{fid} ({nm}, {kd})" if fid else f"{nm} ({kd})")
+        if att_items:
+            notes.append("[User Attachments: " + ", ".join(att_items) + "]")
+    if m.get("generated_files"):
+        gen_items = []
+        for g in m["generated_files"]:
+            if not isinstance(g, dict):
+                continue
+            fid = g.get("file_id") or g.get("id") or ""
+            tp = g.get("type") or "file"
+            ttl = (g.get("title") or tp)[:60]
+            gen_items.append(f"{fid} ({tp}: {ttl})" if fid else f"({tp}: {ttl})")
+        if gen_items:
+            notes.append("[Assistant Generated/Attached Media: " + ", ".join(gen_items) + "]")
+    if notes:
+        return (content_txt + "\n" + "\n".join(notes)).strip()
+    return content_txt
+
+
+def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_content=None, context_limit=16384):
+    ctx_cap = min(max(int(context_limit or 16384), 4096), 32768)
+    sys_tokens = pricing_engine.estimate_tokens([{"role": "system", "content": sys_prompt}])
+    budget_tokens = max(1200, ctx_cap - sys_tokens - 512)
+
+    msgs = list(chat_messages or [])
+    selected_rev = []
+    used_tokens = 0
+
+    for idx in range(len(msgs) - 1, -1, -1):
+        m = msgs[idx]
+        is_last = (idx == len(msgs) - 1)
+        if is_last and m.get("role") == "user" and last_user_api_content is not None:
+            msg_obj = {"role": "user", "content": last_user_api_content}
+            est = pricing_engine.estimate_tokens([msg_obj])
+            selected_rev.append(msg_obj)
+            used_tokens += est
+            continue
+
+        formatted_txt = _format_history_msg_for_llm(m)
+        msg_obj = {"role": m.get("role", "user"), "content": formatted_txt}
+        est = pricing_engine.estimate_tokens([msg_obj])
+        if used_tokens + est > budget_tokens and len(selected_rev) >= 2:
+            break
+        selected_rev.append(msg_obj)
+        used_tokens += est
+
+    selected_rev.reverse()
+    return [{"role": "system", "content": sys_prompt}] + selected_rev
 
 
 def _strip_html_tags(raw_html):
@@ -4043,12 +4159,46 @@ def process_assistant_auto_media(user, chat, reply):
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
-    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}] or [FETCH_IMAGE: https://...]
-    attach_img_pat = re.compile(r'\[(?:ATTACH_IMAGE|FETCH_IMAGE):\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}], [FETCH_IMAGE: ...], or fallback ![alt](https://...)
+    attach_img_pat = re.compile(r'`?\[{1,2}\s*(?:ATTACH_IMAGE|FETCH_IMAGE)\s*:\s*(\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?', re.IGNORECASE)
     attach_matches = list(attach_img_pat.finditer(clean_reply))
-    if attach_matches:
+    md_img_pat = re.compile(r'!\[([^\]]*)\]\((https?://[^)\s]+)(?:\s+"[^"]*")?\)', re.IGNORECASE)
+    md_img_matches = list(md_img_pat.finditer(clean_reply))
+
+    if attach_matches or md_img_matches:
         fetched_count = 0
+        seen_urls = set()
         max_web_attach = max(4, int(max_imgs or 4))
+
+        def _attach_one_remote(img_url, cap):
+            nonlocal fetched_count
+            if fetched_count >= max_web_attach:
+                return
+            clean_u = (img_url or "").strip()
+            if not clean_u.lower().startswith(("http://", "https://")) or clean_u in seen_urls:
+                return
+            seen_urls.add(clean_u)
+            w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(clean_u)
+            if w_bytes and w_data_url:
+                media_id, public_url, size_kb = save_media_file_helper(w_data_url, "image")
+                title_lbl = (cap or os.path.basename(urlparse(clean_u).path) or "Web Image")[:70]
+                DB.setdefault("media", {})[media_id] = {
+                    "id": media_id, "user": user["username"], "type": "image",
+                    "mode": "web_attach", "prompt": title_lbl, "model": "Web Fetch",
+                    "file_path": public_url, "size_kb": size_kb,
+                    "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+                sf = attachment_store.register_session_file(
+                    chat, name=f"web_{media_id}.png", mime=w_mime or "image/png", kind="image",
+                    media_url=public_url, raw_bytes=w_bytes, media_id=media_id,
+                    summary=f"Web image ({title_lbl}) from {clean_u[:100]}"
+                )
+                generated_files.append({
+                    "id": media_id, "file_id": sf["file_id"], "type": "image",
+                    "url": public_url, "title": title_lbl, "size_kb": size_kb
+                })
+                fetched_count += 1
+
         for am in attach_matches:
             raw_inner = (am.group(1) or "").strip()
             clean_reply = clean_reply.replace(am.group(0), "", 1)
@@ -4071,28 +4221,19 @@ def process_assistant_auto_media(user, chat, reply):
             for img_url, cap in items_to_fetch:
                 if fetched_count >= max_web_attach:
                     break
-                if not img_url.lower().startswith(("http://", "https://")):
-                    continue
                 yield ("status", "Fetching image from URL...")
-                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(img_url)
-                if w_bytes and w_data_url:
-                    media_id, public_url, size_kb = save_media_file_helper(w_data_url, "image")
-                    title_lbl = (cap or os.path.basename(urlparse(img_url).path) or "Web Image")[:70]
-                    DB.setdefault("media", {})[media_id] = {
-                        "id": media_id, "user": user["username"], "type": "image",
-                        "mode": "web_attach", "prompt": title_lbl, "model": "Web Fetch",
-                        "file_path": public_url, "size_kb": size_kb,
-                        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    }
-                    sf = attachment_store.register_session_file(
-                        chat, name=f"web_{media_id}.png", mime=w_mime or "image/png", kind="image",
-                        media_url=public_url, raw_bytes=w_bytes, media_id=media_id
-                    )
-                    generated_files.append({
-                        "id": media_id, "file_id": sf["file_id"], "type": "image",
-                        "url": public_url, "title": title_lbl, "size_kb": size_kb
-                    })
-                    fetched_count += 1
+                _attach_one_remote(img_url, cap)
+
+        for mm in md_img_matches:
+            if fetched_count >= max_web_attach:
+                break
+            cap = (mm.group(1) or "").strip()
+            img_url = (mm.group(2) or "").strip()
+            yield ("status", "Attaching web image...")
+            before_cnt = fetched_count
+            _attach_one_remote(img_url, cap)
+            if fetched_count > before_cnt:
+                clean_reply = clean_reply.replace(mm.group(0), "", 1)
 
     yield ("result", (clean_reply.strip(), generated_files))
 
@@ -4110,7 +4251,8 @@ def build_agent_mode_instructions(max_imgs=4):
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
         "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]` (or `[WEB_SCRAPE: https://full-url]`)\n"
         "   - Attach Remote Web Image by URL as Chat Message Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
-        "   - Inspect Session File: `[READ_FILE: file_id]`\n"
+        "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
+        "   - Open Archived Research/Analysis Memory (only if needed): `[READ_MEMORY: mem_id]`\n"
         "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
         f"3. MODERATION & VERIFICATION: Do NOT over-generate media. Respect the cap (max {max_imgs} images total, max 2 PDFs per request). "
         "After generating a PDF or attaching/generating an image, inspect the `[OBSERVATION]` feedback. If a step failed or produced incomplete results, critique why in `[THOUGHT]`, adjust your prompt/URL/content, and retry.\n"
@@ -4127,7 +4269,7 @@ def _clean_agent_final_text(text):
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL|FIRECRAWL_SCRAPE|FIRECRAWL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[READ_FILE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[(?:READ_FILE|READ_MEMORY):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     return sanitize_model_leak(out).strip()
 
 
@@ -4142,7 +4284,7 @@ def run_assistant_agent_loop(
     - Independent Firecrawl deep scrape & image extraction ([FIRECRAWL_SCRAPE])
     - Iterative web search & webpage/API fetching ([WEB_SEARCH], [WEB_SCRAPE], [FETCH_URL])
     - Remote image attachments & PDF URL image embeds ([ATTACH_IMAGE], [[EMBED_URL]])
-    - On-demand file reading ([READ_FILE])
+    - On-demand file & archived memory reading ([READ_FILE], [READ_MEMORY])
     - Budgeted media/PDF generation with observation feedback & retry
     - Automatic gemma-4-uncensored vision fallback
     Yields: ("status", str) ... and finally ("result", (final_reply, generated_files, total_in, total_out, used_model))
@@ -4189,13 +4331,14 @@ def run_assistant_agent_loop(
         web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
         web_scrapes = re.findall(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
         read_files = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
-        has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+        read_memories = re.findall(r'\[READ_MEMORY:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
+        has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', step_reply, re.IGNORECASE))
         has_media_tag = has_web_img_tag or any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
 
-        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not has_media_tag) or step == MAX_STEPS:
+        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not read_memories and not has_media_tag) or step == MAX_STEPS:
             candidate = _clean_agent_final_text(step_reply)
             cand_up = candidate.upper()
-            cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+            cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', candidate, re.IGNORECASE))
             cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if cand_has_web_img or (auto_media and cand_has_auto_media):
                 for kind, payload in process_assistant_auto_media(user, chat, candidate):
@@ -4217,6 +4360,7 @@ def run_assistant_agent_loop(
             fc_res = firecrawl_scrape(fu_clean, max_chars=6000, include_images=True)
             if fc_res:
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']:\n{fc_res}")
+                save_chat_memory_artifact(chat, "firecrawl", fu_clean, fc_res)
             else:
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Could not scrape URL content.")
 
@@ -4229,6 +4373,7 @@ def run_assistant_agent_loop(
             if res:
                 formatted = "\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in res)
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']:\n{formatted}")
+                save_chat_memory_artifact(chat, "web_search", q_clean, formatted)
             else:
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']: No results found.")
 
@@ -4238,8 +4383,18 @@ def run_assistant_agent_loop(
             scraped = fetch_web_data_payload(u_clean, max_chars=4000, include_images=True)
             if scraped:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']:\n{scraped}")
+                save_chat_memory_artifact(chat, "url_fetch", u_clean, scraped)
             else:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']: Could not extract page/API content.")
+
+        if read_memories:
+            mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
+            for mid in read_memories[:3]:
+                mrec = mem_by_id.get(mid.strip())
+                if mrec:
+                    obs_texts.append(f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}")
+                else:
+                    obs_texts.append(f"[READ_MEMORY '{mid}']: Memory ID not found.")
 
         if read_files:
             session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
@@ -4323,6 +4478,7 @@ def api_assistant_send_stream():
     auto_media = bool(data.get("auto_media", False))
     agent_mode = bool(data.get("agent_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
+    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 32768)
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
@@ -4380,8 +4536,14 @@ def api_assistant_send_stream():
         chat=chat
     )
     if web_search:
-        sys_prompt += build_web_search_context(content)
-    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], last_user_api_content=api_user_content)
+        ws_ctx = build_web_search_context(content)
+        sys_prompt += ws_ctx
+        save_chat_memory_artifact(chat, "web_search", content[:80] or "Web Search", ws_ctx)
+    prompt_msgs = build_assistant_prompt_messages(
+        sys_prompt, chat["messages"],
+        last_user_api_content=api_user_content,
+        context_limit=context_limit
+    )
     venice_override = build_assistant_venice_params(web_search=web_search)
 
     def generate():
@@ -4452,27 +4614,37 @@ def api_assistant_send_stream():
             total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
-            # Module 3: On-demand [READ_FILE: file_id], [FIRECRAWL_SCRAPE: https://...], and [FETCH_URL: https://...] tool pass
+            # Module 3: On-demand [READ_FILE: file_id], [READ_MEMORY: mem_id], [FIRECRAWL_SCRAPE: https://...], and [FETCH_URL: https://...] tool pass
             read_matches = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
+            read_mem_matches = re.findall(r'\[READ_MEMORY:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
             firecrawl_matches = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
             fetch_matches = re.findall(r'\[(?:FETCH_URL|WEB_SCRAPE):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
-            if read_matches or firecrawl_matches or fetch_matches:
+            if read_matches or read_mem_matches or firecrawl_matches or fetch_matches:
                 session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
-                tool_parts = [{"type": "text", "text": "Here are the requested session file(s), Firecrawl scraped content/images, and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE, FIRECRAWL_SCRAPE, or FETCH_URL again):"}]
+                mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
+                tool_parts = [{"type": "text", "text": "Here are the requested session file(s), archived memory, Firecrawl scraped content/images, and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE, READ_MEMORY, FIRECRAWL_SCRAPE, or FETCH_URL again):"}]
                 loaded_any = False
                 for rfid in read_matches[:3]:
                     frec = session_by_id.get(rfid.strip())
                     if frec:
                         part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
                         if part:
+                            if frec.get("kind") == "image":
+                                tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {rfid} — {frec.get('name')}]"})
                             tool_parts.append(part)
                             loaded_any = True
+                for mid in read_mem_matches[:3]:
+                    mrec = mem_by_id.get(mid.strip())
+                    if mrec:
+                        tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
+                        loaded_any = True
                 for fcu in firecrawl_matches[:3]:
                     fcu_clean = fcu.strip()
                     yield f"data: {json.dumps({'status': f'Firecrawl scraping ({fcu_clean[:40]})...'}, ensure_ascii=False)}\n\n"
                     fc_res = firecrawl_scrape(fcu_clean, max_chars=6000, include_images=True)
                     if fc_res:
                         tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']:\n{fc_res}"})
+                        save_chat_memory_artifact(chat, "firecrawl", fcu_clean, fc_res)
                     else:
                         tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']: Could not scrape content."})
                     loaded_any = True
@@ -4482,13 +4654,14 @@ def api_assistant_send_stream():
                     scraped = fetch_web_data_payload(fu_clean, max_chars=4000, include_images=True)
                     if scraped:
                         tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']:\n{scraped}"})
+                        save_chat_memory_artifact(chat, "url_fetch", fu_clean, scraped)
                         loaded_any = True
                     else:
                         tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']: Could not fetch content."})
                         loaded_any = True
                 if loaded_any:
-                    if read_matches and not fetch_matches and not firecrawl_matches:
-                        yield f"data: {json.dumps({'status': 'Reading session file...'}, ensure_ascii=False)}\n\n"
+                    if (read_matches or read_mem_matches) and not fetch_matches and not firecrawl_matches:
+                        yield f"data: {json.dumps({'status': 'Reading memory / session file...'}, ensure_ascii=False)}\n\n"
                     pass2_msgs = list(prompt_msgs) + [
                         {"role": "assistant", "content": reply},
                         {"role": "user", "content": tool_parts}
@@ -4532,7 +4705,7 @@ def api_assistant_send_stream():
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', reply, re.IGNORECASE))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
@@ -4836,8 +5009,11 @@ def api_assistant_regenerate_stream(chat_id):
     )
     if web_search:
         last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
-        sys_prompt += build_web_search_context(last_user_q)
-    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"])
+        ws_ctx = build_web_search_context(last_user_q)
+        sys_prompt += ws_ctx
+        save_chat_memory_artifact(chat, "web_search", last_user_q[:80] or "Web Search", ws_ctx)
+    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 32768)
+    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], context_limit=context_limit)
     venice_override = build_assistant_venice_params(web_search=web_search)
 
     def generate():
@@ -4914,7 +5090,7 @@ def api_assistant_regenerate_stream(chat_id):
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
+            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', reply, re.IGNORECASE))
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 last_user_txt = ""

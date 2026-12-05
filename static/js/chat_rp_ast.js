@@ -1063,7 +1063,7 @@ function formatAssistantContent(rawText) {
     rawText = String(rawText)
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
         .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|EMBED_URL)\s*:\s*(?:\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?/gi, "")
-        .replace(/`?\[{1,2}\s*(?:READ_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL)\s*:[^\]]+\]{1,2}`?/gi, "")
+        .replace(/`?\[{1,2}\s*(?:READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL)\s*:[^\]]+\]{1,2}`?/gi, "")
         .trim();
     const regex = /```([^\n]*)\n([\s\S]*?)```/g;
     let lastIdx = 0;
@@ -1495,6 +1495,7 @@ function getAstParamsPayload() {
         image_detail: document.getElementById("astImageDetail")?.value || "auto",
         temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
         max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
+        context_limit: parseInt(document.getElementById("astContextLimit")?.value || "16384", 10),
         system_prompt: (document.getElementById("astSystemPrompt")?.value || "").trim(),
         workspace_files: STATE.astWorkspace,
         active_file: STATE.astActiveFile,
