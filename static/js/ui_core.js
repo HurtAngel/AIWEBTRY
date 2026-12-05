@@ -1,4 +1,4 @@
-// NEXUS AI — Core UI, Chrome Gestures, Init, Models, Preferences & Auth/Settings
+// Aethel — Core UI, Chrome Gestures, Init, Models, Preferences & Auth/Settings
 /* Clean Monochrome SVG Icon Library (Zero Emojis) */
 const ICON = {
     pencil: `<svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
@@ -317,10 +317,10 @@ function closeMobileDrawer() {
 }
 
 function getDeviceId() {
-    let id = localStorage.getItem("nexus_device_id");
+    let id = localStorage.getItem("aethel_device_id");
     if (!id) {
         id = "dev_" + (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2)));
-        localStorage.setItem("nexus_device_id", id);
+        localStorage.setItem("aethel_device_id", id);
     }
     return id;
 }
@@ -629,7 +629,7 @@ function switchAuthMode(mode) {
 
 function readLocalPreferences() {
     try {
-        const raw = localStorage.getItem("nexus_user_prefs");
+        const raw = localStorage.getItem("aethel_user_prefs");
         return raw ? JSON.parse(raw) : {};
     } catch (e) { return {}; }
 }
@@ -684,7 +684,7 @@ function saveUserPreferences() {
         ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked),
         ast_agent_mode: Boolean(document.getElementById("astAgentMode")?.checked)
     };
-    try { localStorage.setItem("nexus_user_prefs", JSON.stringify(prefs)); } catch (e) {}
+    try { localStorage.setItem("aethel_user_prefs", JSON.stringify(prefs)); } catch (e) {}
     if (STATE.user) STATE.user.preferences = prefs;
     if (STATE._prefsTimer) clearTimeout(STATE._prefsTimer);
     STATE._prefsTimer = setTimeout(() => {
@@ -1031,7 +1031,7 @@ async function verifyAccessKeyGate() {
         if (errEl) { errEl.innerText = data.error; errEl.classList.remove("hidden"); }
         return;
     }
-    if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
+    if (data.device_token) localStorage.setItem("aethel_device_id", data.device_token);
     STATE.device_authorized = true;
     document.getElementById("authKeyGateWrap")?.classList.add("hidden");
     document.getElementById("authCredentialsWrap")?.classList.remove("hidden");
@@ -1054,7 +1054,7 @@ async function submitAuth(mode) {
         document.getElementById("authCredentialsWrap")?.classList.add("hidden");
     }
     if (data.error) { errEl.innerText = data.error; errEl.classList.remove("hidden"); return; }
-    if (data.device_token) localStorage.setItem("nexus_device_id", data.device_token);
+    if (data.device_token) localStorage.setItem("aethel_device_id", data.device_token);
     const regRecoveryKey = data.recovery_key || "";
     if (regRecoveryKey) STATE._recoveryKeyPrompted = true;
     await loadInit();
@@ -1302,7 +1302,7 @@ async function clearUserActivityNow() {
 
 window.addEventListener("pagehide", () => {
     if (STATE.user && STATE.user.save_data_enabled === false) {
-        try { localStorage.removeItem("nexus_user_prefs"); } catch (e) {}
+        try { localStorage.removeItem("aethel_user_prefs"); } catch (e) {}
         if (navigator.sendBeacon) {
             const blob = new Blob([JSON.stringify({ only_if_disabled: true, include_media: true })], { type: "application/json" });
             navigator.sendBeacon("/api/user/clear-activity", blob);

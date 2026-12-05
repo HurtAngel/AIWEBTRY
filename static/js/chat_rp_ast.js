@@ -1,4 +1,4 @@
-// NEXUS AI — AI Roleplay & AI Assistant (Workspace, VM, Session Files, Streaming)
+// Aethel — AI Roleplay & AI Assistant (Workspace, VM, Session Files, Streaming)
 function renderRpSidebar() {
     if (!STATE.user) return;
     const myChars = STATE.characters.filter(c => c.creator === STATE.user.username);

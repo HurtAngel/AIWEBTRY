@@ -58,15 +58,15 @@ def _register_utf8_fonts():
     mono_path = next((p for p in mono_candidates if os.path.exists(p)), None)
 
     if reg_path:
-        pdfmetrics.registerFont(TTFont("NexusSans", reg_path))
-        pdfmetrics.registerFont(TTFont("NexusSans-Bold", bold_path or reg_path))
-        pdfmetrics.registerFont(TTFont("NexusMono", mono_path or reg_path))
+        pdfmetrics.registerFont(TTFont("AethelSans", reg_path))
+        pdfmetrics.registerFont(TTFont("AethelSans-Bold", bold_path or reg_path))
+        pdfmetrics.registerFont(TTFont("AethelMono", mono_path or reg_path))
         pdfmetrics.registerFontFamily(
-            "NexusSans",
-            normal="NexusSans",
-            bold="NexusSans-Bold",
-            italic="NexusSans",
-            boldItalic="NexusSans-Bold",
+            "AethelSans",
+            normal="AethelSans",
+            bold="AethelSans-Bold",
+            italic="AethelSans",
+            boldItalic="AethelSans-Bold",
         )
         _FONTS_REGISTERED = True
 
@@ -83,7 +83,7 @@ def _xml_escape(text):
 def _format_inline_rl(text):
     """Convert markdown inline bold, italic, and inline code into safe ReportLab XML markup (UTF-8 preserved)."""
     escaped = _xml_escape(text)
-    escaped = re.sub(r"`([^`]+)`", r'<font name="NexusMono" color="#1d4ed8">\1</font>', escaped)
+    escaped = re.sub(r"`([^`]+)`", r'<font name="AethelMono" color="#1d4ed8">\1</font>', escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", escaped)
     escaped = re.sub(r"\*([^*]+)\*", r"<i>\1</i>", escaped)
     return escaped
@@ -128,7 +128,7 @@ class _NumberedCanvasMixin:
 def _make_numbered_canvas(brand_name="Aethel", doc_title=""):
     from reportlab.pdfgen import canvas as rl_canvas
 
-    class NexusCanvas(rl_canvas.Canvas):
+    class AethelCanvas(rl_canvas.Canvas):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._saved_page_states = []
@@ -149,8 +149,8 @@ def _make_numbered_canvas(brand_name="Aethel", doc_title=""):
             page_num = self._pageNumber
             width, height = A4
             self.saveState()
-            font_reg = "NexusSans" if _FONTS_REGISTERED else "Helvetica"
-            font_bold = "NexusSans-Bold" if _FONTS_REGISTERED else "Helvetica-Bold"
+            font_reg = "AethelSans" if _FONTS_REGISTERED else "Helvetica"
+            font_bold = "AethelSans-Bold" if _FONTS_REGISTERED else "Helvetica-Bold"
 
             # Subtle top running header on pages 2+
             if page_num > 1:
@@ -174,7 +174,7 @@ def _make_numbered_canvas(brand_name="Aethel", doc_title=""):
             self.drawRightString(width - 18 * mm, 10.5 * mm, f"Page {page_num} / {total_pages}")
             self.restoreState()
 
-    return NexusCanvas
+    return AethelCanvas
 
 
 def build_rich_pdf_bytes(title, markdown_content, image_map=None, brand_name="Aethel", subtitle=""):
@@ -194,8 +194,8 @@ def build_rich_pdf_bytes(title, markdown_content, image_map=None, brand_name="Ae
         raise RuntimeError("ReportLab is required for rich PDF generation (pip install reportlab Pillow).")
 
     _register_utf8_fonts()
-    font_reg = "NexusSans" if _FONTS_REGISTERED else "Helvetica"
-    font_bold = "NexusSans-Bold" if _FONTS_REGISTERED else "Helvetica-Bold"
+    font_reg = "AethelSans" if _FONTS_REGISTERED else "Helvetica"
+    font_bold = "AethelSans-Bold" if _FONTS_REGISTERED else "Helvetica-Bold"
 
     clean_title = (title or f"{brand_name} Document").strip()
     img_map = image_map or {}

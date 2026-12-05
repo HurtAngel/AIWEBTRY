@@ -32,7 +32,7 @@ load_dotenv()
 load_dotenv(".env.local", override=False)
 
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY", "nexus-ai-rp-studio-secret-key-2026")
+app.secret_key = os.getenv("SECRET_KEY", "aethel-rp-studio-secret-key-2026")
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -235,7 +235,7 @@ def sync_disk_media_to_db():
 
         mtype = "video" if ext == ".mp4" else "image"
         stem = os.path.splitext(fname)[0]
-        mid = stem.replace("nexus_", "") if stem.startswith("nexus_med_") else ("med_" + uuid.uuid4().hex[:8])
+        mid = stem.replace("aethel_", "").replace("nexus_", "") if stem.startswith(("aethel_med_", "nexus_med_")) else ("med_" + uuid.uuid4().hex[:8])
         if mid in DB["media"]:
             mid = "med_" + uuid.uuid4().hex[:8]
 
@@ -452,7 +452,7 @@ def get_current_user():
             session.clear()
             return None
         return u
-    dev_token = (request.headers.get("X-Device-Token") or request.cookies.get("nexus_device_token") or "").strip()
+    dev_token = (request.headers.get("X-Device-Token") or request.cookies.get("aethel_device_token") or "").strip()
     if dev_token:
         rec = DB.get("device_tokens", {}).get(dev_token)
         if isinstance(rec, dict):
@@ -735,7 +735,7 @@ def save_media_file_helper(data_url, media_type):
         elif "jpeg" in ctype or "jpg" in ctype:
             ext = "jpg"
 
-    filename = f"nexus_{media_id}.{ext}"
+    filename = f"aethel_{media_id}.{ext}"
     filepath = os.path.join(MEDIA_DIR, filename)
     with open(filepath, "wb") as f:
         f.write(raw_bytes)
@@ -1515,7 +1515,7 @@ def get_request_device_id(data=None):
     return (
         str(d.get("device_id") or "").strip()
         or str(request.headers.get("X-Device-Token") or "").strip()
-        or str(request.cookies.get("nexus_device_token") or "").strip()
+        or str(request.cookies.get("aethel_device_token") or "").strip()
     )
 
 
@@ -1664,7 +1664,7 @@ def api_verify_access_key():
     if not ok:
         return jsonify({"error": "Invalid or already used access key."}), 403
     resp = jsonify({"success": True, "device_token": dev_token})
-    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    resp.set_cookie("aethel_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
 
@@ -1703,7 +1703,7 @@ def api_login():
         "device_token": dev_token,
         "needs_recovery_key": not bool(user.get("recovery_key_hash"))
     })
-    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    resp.set_cookie("aethel_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
 
@@ -1761,7 +1761,7 @@ def api_register():
         "device_token": dev_token,
         "recovery_key": recovery_key
     })
-    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    resp.set_cookie("aethel_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
 
@@ -1834,7 +1834,7 @@ def api_device_login():
         "username": user["username"],
         "needs_recovery_key": not bool(user.get("recovery_key_hash"))
     })
-    resp.set_cookie("nexus_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
+    resp.set_cookie("aethel_device_token", dev_token, max_age=365 * 24 * 3600, httponly=True, samesite="Lax")
     return resp
 
 
@@ -1843,7 +1843,7 @@ def api_logout():
     data = request.json or {}
     dev_tokens = [
         (data.get("device_id") or "").strip(),
-        (request.cookies.get("nexus_device_token") or "").strip(),
+        (request.cookies.get("aethel_device_token") or "").strip(),
         (request.headers.get("X-Device-Token") or "").strip()
     ]
     changed = False
@@ -1855,7 +1855,7 @@ def api_logout():
         save_db()
     session.clear()
     resp = jsonify({"success": True})
-    resp.delete_cookie("nexus_device_token")
+    resp.delete_cookie("aethel_device_token")
     return resp
 
 
@@ -2874,7 +2874,7 @@ def api_assistant_run_code():
     else:
         return jsonify({"error": "Sanal makine yalnızca .py, .js, .mjs veya .sh dosyalarını çalıştırabilir (HTML için Canlı Önizleme kullanın)."}), 400
 
-    tmpdir = tempfile.mkdtemp(prefix="nexus_vm_")
+    tmpdir = tempfile.mkdtemp(prefix="aethel_vm_")
     start_ts = time.time()
     try:
         for rel_path, content in workspace_files.items():
@@ -2947,7 +2947,7 @@ def save_generic_attachment_file(raw_bytes, filename, mime):
     ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
     if not ext or len(ext) > 8 or not ext.isalnum():
         ext = "pdf" if "pdf" in (mime or "").lower() else "bin"
-    stored_name = f"nexus_{media_id}.{ext}"
+    stored_name = f"aethel_{media_id}.{ext}"
     filepath = os.path.join(MEDIA_DIR, stored_name)
     with open(filepath, "wb") as f:
         f.write(raw_bytes)
@@ -3534,7 +3534,7 @@ def save_generated_pdf_helper(user, chat, title, content, image_map=None):
         brand_name=brand_name
     )
     media_id = "med_" + uuid.uuid4().hex[:8]
-    filename = f"nexus_{media_id}.pdf"
+    filename = f"aethel_{media_id}.pdf"
     filepath = os.path.join(MEDIA_DIR, filename)
     with open(filepath, "wb") as f:
         f.write(pdf_bytes)
@@ -6089,7 +6089,7 @@ def api_admin_export_db():
         BytesIO(json_bytes),
         mimetype="application/json",
         as_attachment=True,
-        download_name=f"nexus_db_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        download_name=f"aethel_db_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
     )
 
 
@@ -6118,7 +6118,7 @@ def api_admin_import_db():
 @admin_required
 def api_admin_export_media():
     bundle = {
-        "bundle_type": "nexus_media_backup",
+        "bundle_type": "aethel_media_backup",
         "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "media": {}
     }
@@ -6138,7 +6138,7 @@ def api_admin_export_media():
         BytesIO(json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")),
         mimetype="application/json",
         as_attachment=True,
-        download_name=f"nexus_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        download_name=f"aethel_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
     )
 
 
@@ -6157,7 +6157,7 @@ def api_admin_import_media():
                 continue
             entry = dict(m)
             b64_str = entry.pop("file_b64", None)
-            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"nexus_{mid}.png")))
+            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"aethel_{mid}.png")))
             if b64_str:
                 try:
                     with open(os.path.join(MEDIA_DIR, fname), "wb") as wf:
@@ -6183,7 +6183,7 @@ def api_admin_export_db():
         BytesIO(json_bytes),
         mimetype="application/json",
         as_attachment=True,
-        download_name=f"nexus_db_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        download_name=f"aethel_db_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
     )
 
 
@@ -6212,7 +6212,7 @@ def api_admin_import_db():
 @admin_required
 def api_admin_export_media():
     bundle = {
-        "bundle_type": "nexus_media_backup",
+        "bundle_type": "aethel_media_backup",
         "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "media": {}
     }
@@ -6232,7 +6232,7 @@ def api_admin_export_media():
         BytesIO(json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")),
         mimetype="application/json",
         as_attachment=True,
-        download_name=f"nexus_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        download_name=f"aethel_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
     )
 
 
@@ -6251,7 +6251,7 @@ def api_admin_import_media():
                 continue
             entry = dict(m)
             b64_str = entry.pop("file_b64", None)
-            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"nexus_{mid}.png")))
+            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"aethel_{mid}.png")))
             if b64_str:
                 try:
                     with open(os.path.join(MEDIA_DIR, fname), "wb") as wf:

@@ -1,4 +1,4 @@
-// NEXUS AI — Messages (DM/Groups), Image/Video Studio, Characters & Lightbox
+// Aethel — Messages (DM/Groups), Image/Video Studio, Characters & Lightbox
 function filterDmContacts() {
     const q = (document.getElementById("dmSearchInput").value || "").toLowerCase();
     const filteredUsers = STATE.users_directory.filter(u => u.username.toLowerCase().includes(q) || (u.persona_name || "").toLowerCase().includes(q));
