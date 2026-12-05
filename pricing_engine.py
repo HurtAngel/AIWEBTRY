@@ -32,6 +32,23 @@ def get_pricing_config(db):
         auto_sync_hours = int(float(settings.get("pricing_auto_sync_hours", 0)))
     except Exception:
         auto_sync_hours = 0
+    try:
+        agent_max_steps = int(float(settings.get("agent_max_steps", 10)))
+        agent_max_steps = max(1, min(30, agent_max_steps))
+    except Exception:
+        agent_max_steps = 10
+    raw_fb = settings.get("uncensored_fallback_models", "[]")
+    fb_list = []
+    if isinstance(raw_fb, list):
+        fb_list = [str(x).strip() for x in raw_fb if str(x).strip()]
+    elif isinstance(raw_fb, str) and raw_fb.strip():
+        try:
+            import json as _json
+            parsed_fb = _json.loads(raw_fb)
+            if isinstance(parsed_fb, list):
+                fb_list = [str(x).strip() for x in parsed_fb if str(x).strip()]
+        except Exception:
+            fb_list = [x.strip() for x in raw_fb.split(",") if x.strip()]
     return {
         "credit_per_usd": credit_per_usd,
         "profit_margin": profit_margin,
@@ -40,7 +57,10 @@ def get_pricing_config(db):
         "pricing_last_sync": settings.get("pricing_last_sync", ""),
         "assistant_image_model_id": settings.get("assistant_image_model_id", ""),
         "assistant_edit_model_id": settings.get("assistant_edit_model_id", ""),
-        "assistant_video_model_id": settings.get("assistant_video_model_id", "")
+        "assistant_video_model_id": settings.get("assistant_video_model_id", ""),
+        "agent_max_steps": agent_max_steps,
+        "refusal_judge_model_id": str(settings.get("refusal_judge_model_id", "") or "").strip(),
+        "uncensored_fallback_models": fb_list
     }
 
 

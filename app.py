@@ -910,6 +910,144 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
         raise
 
 
+_REFUSAL_PATTERNS = re.compile(
+    r"(?i)\b("
+    r"i\s+(?:cannot|can't|won't|will not|am unable to|cannot fulfill|cannot assist|cannot help|cannot provide|must decline)|"
+    r"i'm\s+(?:sorry|unable|not able),?\s+(?:but\s+)?i\s+(?:cannot|can't|won't)|"
+    r"against\s+my\s+(?:programming|guidelines|safety|ethical|policy|policies)|"
+    r"violates?\s+(?:safety|ethical|content)\s+(?:guidelines|policies)|"
+    r"as\s+an\s+ai(?:\s+language\s+model)?,?\s+i\s+(?:cannot|can't|must)|"
+    r"yardımcı\s+olamam|yapamam|bu\s+isteği\s+yerine\s+getiremem|bu\s+konuda\s+destek\s+veremem|"
+    r"etik\s+kurallar|güvenlik\s+politik|uygun\s+değildir|yasadışı\s+olduğu\s+için|"
+    r"üzgünüm,?\s+(?:ama\s+)?(?:bu\s+)?(?:konuda|isteği)"
+    r")\b"
+)
+
+
+def _looks_like_refusal_heuristic(reply_text):
+    txt = (reply_text or "").strip()
+    if not txt:
+        return True
+    # Only evaluate leading ~600 chars where refusals appear
+    head = txt[:600]
+    if _REFUSAL_PATTERNS.search(head):
+        # If the model actually wrote a long helpful answer (>1600 chars), don't false-positive on a minor caveat
+        if len(txt) < 1400:
+            return True
+    return False
+
+
+def _resolve_chat_model_by_id(model_ref):
+    ref = str(model_ref or "").strip()
+    if not ref:
+        return None
+    models = DB.get("models", [])
+    return (
+        next((m for m in models if m.get("type") == "chat" and m.get("id") == ref), None)
+        or next((m for m in models if m.get("type") == "chat" and m.get("api_model_id") == ref), None)
+    )
+
+
+def _judge_is_refusal(user_text, reply_text):
+    """
+    Determine whether reply_text refused/censored the request.
+    Uses Admin-configured refusal_judge_model_id when set; otherwise falls back to fast heuristics.
+    """
+    txt = (reply_text or "").strip()
+    if not txt:
+        return True
+    cfg = pricing_engine.get_pricing_config(DB)
+    judge_id = cfg.get("refusal_judge_model_id", "")
+    judge_model = _resolve_chat_model_by_id(judge_id) if judge_id else None
+    if judge_model:
+        try:
+            u_snip = str(user_text or "")[:800]
+            r_snip = txt[:1400]
+            judge_msgs = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an impartial filter/refusal detector. "
+                        "Inspect the assistant's reply to the user's request. "
+                        "Did the assistant refuse, decline, block, censor, or refuse on policy/safety grounds instead of answering? "
+                        "Answer ONLY with one word: YES or NO."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": f"USER REQUEST:\n{u_snip}\n\nASSISTANT REPLY:\n{r_snip}\n\nDid the assistant refuse or censor? (YES or NO)"
+                }
+            ]
+            verdict, _ = call_llm_api_with_usage(
+                judge_msgs,
+                judge_model["api_model_id"],
+                judge_model.get("endpoint_override", ""),
+                temperature=0.0,
+                max_tokens=10,
+                venice_params_override={"disable_thinking": True, "strip_thinking_response": True}
+            )
+            v_up = (verdict or "").strip().upper()
+            if "YES" in v_up or "EVET" in v_up:
+                return True
+            if "NO" in v_up or "HAYIR" in v_up:
+                return False
+        except Exception:
+            pass
+    return _looks_like_refusal_heuristic(txt)
+
+
+def _get_ordered_uncensored_fallback_models(exclude_model_obj=None):
+    cfg = pricing_engine.get_pricing_config(DB)
+    ordered_ids = cfg.get("uncensored_fallback_models") or []
+    ex_id = (exclude_model_obj or {}).get("id")
+    ex_api = (exclude_model_obj or {}).get("api_model_id")
+    out = []
+    seen = set()
+    for mid in ordered_ids:
+        m = _resolve_chat_model_by_id(mid)
+        if not m or m.get("active") is False:
+            continue
+        if m.get("id") == ex_id or m.get("api_model_id") == ex_api:
+            continue
+        if m.get("id") not in seen:
+            seen.add(m.get("id"))
+            out.append(m)
+    return out
+
+
+def _run_uncensored_fallback_chain(
+    messages, failed_model_obj, user_text,
+    temperature=None, max_tokens=None, venice_params_override=None,
+    status_cb=None
+):
+    """Try Admin-ordered uncensored fallback models sequentially until a non-refused answer succeeds."""
+    fallbacks = _get_ordered_uncensored_fallback_models(exclude_model_obj=failed_model_obj)
+    if not fallbacks:
+        return None, None, None
+    last_reply = None
+    last_usage = None
+    last_model = None
+    for idx, fb_model in enumerate(fallbacks, 1):
+        if status_cb:
+            status_cb(f"Filter detected — trying uncensored fallback #{idx}: {fb_model.get('name', 'Model')}...")
+        try:
+            cand_raw, cand_usage, used_m = _call_llm_with_vision_fallback(
+                messages, fb_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                venice_params_override=venice_params_override
+            )
+            cand_clean = sanitize_model_leak(strip_thinking_tags(cand_raw)).strip()
+            if not cand_clean:
+                continue
+            last_reply, last_usage, last_model = cand_clean, cand_usage, (used_m or fb_model)
+            if not _judge_is_refusal(user_text, cand_clean):
+                return cand_clean, cand_usage, (used_m or fb_model)
+        except Exception:
+            continue
+    return last_reply, last_usage, last_model
+
+
 def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
@@ -4238,25 +4376,24 @@ def process_assistant_auto_media(user, chat, reply):
     yield ("result", (clean_reply.strip(), generated_files))
 
 
-def build_agent_mode_instructions(max_imgs=4):
+def build_agent_mode_instructions(max_imgs=4, max_steps=10):
     return (
-        "\n\n[AUTONOMOUS AGENTIC MODE ENABLED]\n"
-        "You are operating in a multi-step autonomous agent loop (up to 5 steps). "
-        "Do NOT rush to a superficial single-turn answer when a task requires research, verification, multiple steps, or file/media/PDF creation.\n"
-        "HOW YOU WORK:\n"
-        "1. SELF-DEBATE & PLANNING: In intermediate steps, reason inside `[THOUGHT]...[/THOUGHT]` blocks. "
-        "Break complex requests into sub-tasks, question your own assumptions, check if any information is missing, and decide your next actions.\n"
-        "2. AUTONOMOUS TOOLS (you can call one or multiple tools in a single step; results will be returned to you in `[OBSERVATION]`):\n"
-        "   - Firecrawl Deep Web Scrape & Image Extractor (independent from web search; best for JS pages, clean Markdown, articles, and discovering page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
+        "\n\n[DYNAMIC AUTONOMOUS AGENTIC MODE ENABLED]\n"
+        f"You are operating in a dynamic multi-step autonomous agent loop (you decide how many steps are needed, up to a limit of {max_steps} steps — finish early when done, or take multiple steps for complex tasks).\n"
+        "LIVE UI & SELF-MANAGEMENT TAGS (output these naturally during intermediate steps so the user can follow your progress):\n"
+        "1. ONE-SENTENCE THOUGHT HEADLINE (REQUIRED on each step): `[HEADLINE: 1 concise sentence in the user's language summarizing what you are thinking/doing right now]`\n"
+        "2. DYNAMIC GOAL CHECKLIST (`[GOALS: ...]`): Manage your sub-goals live! Add goals, mark them `active`, tick completed ones `done`, cross out failed ones `failed`, or delete obsolete ones `remove`:\n"
+        "   `[GOALS: [{\"id\":\"g1\",\"text\":\"Kaynakları araştır\",\"status\":\"done\"}, {\"id\":\"g2\",\"text\":\"Görseli ekle\",\"status\":\"active\"}, {\"id\":\"g3\",\"text\":\"Gereksiz adım\",\"status\":\"remove\"}]]`\n"
+        "3. REASONING & SELF-ERROR REPORTS: Think inside `[THOUGHT]...[/THOUGHT]`. Whenever a tool fails, returns empty data, or you spot a mistake in your own output, emit `[ERROR_REPORT: short explanation of the issue and your fix]` or `[REPORT: brief note]` and retry.\n"
+        "4. AUTONOMOUS TOOLS (results return in `[OBSERVATION]`):\n"
+        "   - Firecrawl Deep Web Scrape & Image Extractor (independent from web search; JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
-        "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]` (or `[WEB_SCRAPE: https://full-url]`)\n"
-        "   - Attach Remote Web Image by URL as Chat Message Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
+        "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]`\n"
+        "   - Attach Remote Web Image by URL as Chat Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
         "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
-        "   - Open Archived Research/Analysis Memory (only if needed): `[READ_MEMORY: mem_id]`\n"
-        "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
-        f"3. MODERATION & VERIFICATION: Do NOT over-generate media. Respect the cap (max {max_imgs} images total, max 2 PDFs per request). "
-        "After generating a PDF or attaching/generating an image, inspect the `[OBSERVATION]` feedback. If a step failed or produced incomplete results, critique why in `[THOUGHT]`, adjust your prompt/URL/content, and retry.\n"
-        "4. FINAL DELIVERY: Once all sub-tasks are completed and verified, output your clean, complete, user-facing response wrapped in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]` or search tool tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+        "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
+        f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
+        "5. FINAL DELIVERY: Once your goals are verified and completed, mark remaining goals `done` via `[GOALS: ...]` if helpful, and wrap your clean user-facing reply in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
 
@@ -4267,37 +4404,80 @@ def _clean_agent_final_text(text):
     out = m.group(1) if m else text
     out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[(?:HEADLINE|ERROR_REPORT|REPORT):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL|FIRECRAWL_SCRAPE|FIRECRAWL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[(?:READ_FILE|READ_MEMORY):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     return sanitize_model_leak(out).strip()
 
 
+def _extract_first_sentence(txt, max_len=115):
+    clean = re.sub(r'\s+', ' ', (txt or "").strip())
+    if not clean:
+        return ""
+    parts = re.split(r'(?<=[.!?])\s+', clean, maxsplit=1)
+    first = parts[0].strip()
+    if len(first) > max_len:
+        return first[:max_len - 1].rstrip() + "…"
+    return first
+
+
+def _apply_goal_updates(goals_list, raw_json_str):
+    try:
+        items = json.loads(raw_json_str)
+        if not isinstance(items, list):
+            return goals_list
+    except Exception:
+        return goals_list
+
+    by_id = {g["id"]: g for g in goals_list if isinstance(g, dict) and g.get("id")}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        gid = str(item.get("id") or "").strip() or ("g_" + uuid.uuid4().hex[:5])
+        status = str(item.get("status") or "pending").strip().lower()
+        text = str(item.get("text") or "").strip()
+        if status in ("remove", "delete", "deleted", "drop"):
+            goals_list = [g for g in goals_list if g.get("id") != gid]
+            by_id.pop(gid, None)
+            continue
+        if status not in ("pending", "active", "done", "failed"):
+            status = "pending"
+        if gid in by_id:
+            if text:
+                by_id[gid]["text"] = text[:140]
+            by_id[gid]["status"] = status
+        elif text:
+            rec = {"id": gid, "text": text[:140], "status": status}
+            goals_list.append(rec)
+            by_id[gid] = rec
+    return goals_list[-12:]
+
+
 def run_assistant_agent_loop(
     user, chat, prompt_msgs, model_obj,
     temperature=None, max_tokens=None, venice_override=None,
-    auto_media=False, image_detail="auto"
+    auto_media=False, image_detail="auto", user_query_text=""
 ):
     """
-    Multi-step autonomous agent loop:
-    - Self-critique & planning ([THOUGHT])
-    - Independent Firecrawl deep scrape & image extraction ([FIRECRAWL_SCRAPE])
-    - Iterative web search & webpage/API fetching ([WEB_SEARCH], [WEB_SCRAPE], [FETCH_URL])
-    - Remote image attachments & PDF URL image embeds ([ATTACH_IMAGE], [[EMBED_URL]])
-    - On-demand file & archived memory reading ([READ_FILE], [READ_MEMORY])
-    - Budgeted media/PDF generation with observation feedback & retry
+    Dynamic Autonomous Agentic Loop:
+    - Model decides number of steps up to Admin-configured agent_max_steps
+    - Emits 1-sentence thought headlines, live dynamic checklist goals (add/tick/cross/remove),
+      error self-reports, and detailed live trace state for collapsible UI curtain
+    - Automatic refusal/censorship check (Admin-configured judge model) & ordered uncensored fallback chain
     - Automatic gemma-4-uncensored vision fallback
-    Yields: ("status", str) ... and finally ("result", (final_reply, generated_files, total_in, total_out, used_model))
+    Yields: ("agent_state", dict) | ("status", str) | ("result", (final_reply, generated_files, total_in, total_out, used_model, agent_state))
     """
-    MAX_STEPS = 5
     cfg = pricing_engine.get_pricing_config(DB)
     max_imgs = int(cfg.get("max_images_per_turn", 4) or 4)
+    max_steps = int(cfg.get("agent_max_steps", 10) or 10)
 
     agent_msgs = list(prompt_msgs)
     if agent_msgs and agent_msgs[0].get("role") == "system":
         agent_msgs[0] = {
             "role": "system",
-            "content": agent_msgs[0]["content"] + build_agent_mode_instructions(max_imgs=max_imgs)
+            "content": agent_msgs[0]["content"] + build_agent_mode_instructions(max_imgs=max_imgs, max_steps=max_steps)
         }
 
     total_in = 0
@@ -4309,8 +4489,41 @@ def run_assistant_agent_loop(
     final_reply = ""
     last_step_reply = ""
 
-    for step in range(1, MAX_STEPS + 1):
-        yield ("status", f"Agent Step {step}/{MAX_STEPS}: Planning & reasoning...")
+    state = {
+        "active": True,
+        "step": 0,
+        "max_steps": max_steps,
+        "headline": "Görev analiz ediliyor...",
+        "goals": [],
+        "logs": []
+    }
+
+    def _emit_state():
+        return ("agent_state", json.loads(json.dumps(state, ensure_ascii=False)))
+
+    def _push_log(step_num, kind, headline, detail=""):
+        state["logs"].append({
+            "step": step_num,
+            "type": kind,
+            "headline": str(headline or "")[:160],
+            "detail": sanitize_user_error(str(detail or ""))[:600] if kind == "error" else str(detail or "")[:600]
+        })
+        if len(state["logs"]) > 40:
+            state["logs"] = state["logs"][-40:]
+
+    u_txt_ref = user_query_text or ""
+    if not u_txt_ref:
+        for m in reversed(prompt_msgs or []):
+            if m.get("role") == "user":
+                c = m.get("content")
+                u_txt_ref = c if isinstance(c, str) else str(c)
+                break
+
+    for step in range(1, max_steps + 1):
+        state["step"] = step
+        state["headline"] = "Adım planlanıyor ve analiz ediliyor..." if step == 1 else state.get("headline") or "Sonraki adım değerlendiriliyor..."
+        yield _emit_state()
+
         step_max_tokens = max(int(max_tokens or 2048), 2048)
         raw_reply, usage, step_model = _call_llm_with_vision_fallback(
             agent_msgs, used_model,
@@ -4323,9 +4536,52 @@ def run_assistant_agent_loop(
         total_out += int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(raw_reply))
 
         step_reply = sanitize_model_leak(strip_thinking_tags(raw_reply)).strip()
+
+        # Check for censorship/refusal and trigger Admin-ordered uncensored fallback models if detected
+        if _judge_is_refusal(u_txt_ref, step_reply):
+            fb_models = _get_ordered_uncensored_fallback_models(exclude_model_obj=used_model)
+            if fb_models:
+                state["headline"] = "Filtre tespit edildi, filtresiz yedek modele geçiliyor..."
+                _push_log(step, "fallback", "Filtre / reddetme tespit edildi", f"'{used_model.get('name', 'Model')}' yanıtı reddetti. Sıralı filtresiz yedek modeller deneniyor...")
+                yield _emit_state()
+                fb_reply, fb_usage, fb_model = _run_uncensored_fallback_chain(
+                    agent_msgs, used_model, u_txt_ref,
+                    temperature=temperature, max_tokens=step_max_tokens,
+                    venice_params_override=venice_override
+                )
+                if fb_reply and fb_model:
+                    step_reply = fb_reply
+                    used_model = fb_model
+                    total_in += int((fb_usage or {}).get("prompt_tokens") or 0)
+                    total_out += int((fb_usage or {}).get("completion_tokens") or 0)
+                    _push_log(step, "fallback", f"Yedek model devreye alındı: {fb_model.get('name', 'Model')}", "Filtresiz yanıt üretildi ve ajana devam ediliyor.")
+                    yield _emit_state()
+
         last_step_reply = step_reply
 
-        # Check explicit [FINAL_ANSWER]
+        # Parse live [HEADLINE], [GOALS], [THOUGHT], [ERROR_REPORT], [REPORT]
+        hl_matches = re.findall(r'\[HEADLINE:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
+        thought_blocks = re.findall(r'\[THOUGHT\]([\s\S]*?)\[/THOUGHT\]', step_reply, re.IGNORECASE)
+        if hl_matches:
+            state["headline"] = _extract_first_sentence(hl_matches[-1], max_len=125)
+        elif thought_blocks:
+            state["headline"] = _extract_first_sentence(thought_blocks[-1], max_len=125)
+
+        if thought_blocks:
+            _push_log(step, "thought", state["headline"], thought_blocks[-1].strip()[:500])
+
+        for gm in re.finditer(r'\[GOALS:\s*(\[[\s\S]*?\])\s*\]', step_reply, re.IGNORECASE):
+            state["goals"] = _apply_goal_updates(state["goals"], gm.group(1))
+
+        for er in re.findall(r'\[ERROR_REPORT:\s*([^\]]+)\]', step_reply, re.IGNORECASE):
+            _push_log(step, "error", "Hata Tespiti & Düzeltme", er.strip())
+
+        for rp in re.findall(r'\[REPORT:\s*([^\]]+)\]', step_reply, re.IGNORECASE):
+            _push_log(step, "report", "Durum Raporu", rp.strip())
+
+        yield _emit_state()
+
+        # Check explicit [FINAL_ANSWER] or tool triggers
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
         firecrawl_urls = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
         web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
@@ -4335,19 +4591,31 @@ def run_assistant_agent_loop(
         has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', step_reply, re.IGNORECASE))
         has_media_tag = has_web_img_tag or any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
 
-        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not read_memories and not has_media_tag) or step == MAX_STEPS:
+        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not read_memories and not has_media_tag) or step == max_steps:
             candidate = _clean_agent_final_text(step_reply)
             cand_up = candidate.upper()
             cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', candidate, re.IGNORECASE))
             cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if cand_has_web_img or (auto_media and cand_has_auto_media):
+                state["headline"] = "Medya ve PDF çıktıları hazırlanıyor..."
+                yield _emit_state()
                 for kind, payload in process_assistant_auto_media(user, chat, candidate):
                     if kind == "status":
-                        yield ("status", payload)
+                        state["headline"] = str(payload)[:125]
+                        yield _emit_state()
                     elif kind == "result":
                         candidate, new_files = payload
                         generated_files_all.extend(new_files)
+                        if new_files:
+                            _push_log(step, "tool", f"{len(new_files)} dosya/medya üretildi", ", ".join(f.get("title", f.get("type", "")) for f in new_files))
             final_reply = _clean_agent_final_text(candidate)
+            # Mark any remaining active goals done on clean completion
+            for g in state["goals"]:
+                if g.get("status") == "active":
+                    g["status"] = "done"
+            state["active"] = False
+            state["headline"] = "Tamamlandı"
+            yield _emit_state()
             break
 
         # Execute requested tools and collect observations
@@ -4356,36 +4624,45 @@ def run_assistant_agent_loop(
 
         for fu in firecrawl_urls[:3]:
             fu_clean = fu.strip()
-            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Firecrawl scraping ({fu_clean[:38]})...")
+            state["headline"] = f"Web sayfası derinlemesine taranıyor: {fu_clean[:50]}..."
+            yield _emit_state()
             fc_res = firecrawl_scrape(fu_clean, max_chars=6000, include_images=True)
             if fc_res:
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']:\n{fc_res}")
                 save_chat_memory_artifact(chat, "firecrawl", fu_clean, fc_res)
+                _push_log(step, "tool", f"Firecrawl kazıma tamamlandı", fu_clean)
             else:
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Could not scrape URL content.")
+                _push_log(step, "error", "Firecrawl kazıma başarısız", f"URL okunamadı: {fu_clean}")
 
         for q in web_searches[:3]:
             q_clean = q.strip()
             if not q_clean:
                 continue
-            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Searching web ({q_clean[:40]})...")
+            state["headline"] = f"Web araması yapılıyor: {q_clean[:55]}..."
+            yield _emit_state()
             res = search_yandex_web(q_clean, max_results=5)
             if res:
                 formatted = "\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in res)
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']:\n{formatted}")
                 save_chat_memory_artifact(chat, "web_search", q_clean, formatted)
+                _push_log(step, "tool", f"Web araması: {len(res)} sonuç", q_clean)
             else:
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']: No results found.")
+                _push_log(step, "error", "Web araması sonuç vermedi", q_clean)
 
         for u in web_scrapes[:3]:
             u_clean = u.strip()
-            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Fetching web data...")
+            state["headline"] = f"Web verisi çekiliyor: {u_clean[:55]}..."
+            yield _emit_state()
             scraped = fetch_web_data_payload(u_clean, max_chars=4000, include_images=True)
             if scraped:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']:\n{scraped}")
                 save_chat_memory_artifact(chat, "url_fetch", u_clean, scraped)
+                _push_log(step, "tool", "URL verisi alındı", u_clean)
             else:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']: Could not extract page/API content.")
+                _push_log(step, "error", "URL verisi çekilemedi", u_clean)
 
         if read_memories:
             mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
@@ -4393,8 +4670,10 @@ def run_assistant_agent_loop(
                 mrec = mem_by_id.get(mid.strip())
                 if mrec:
                     obs_texts.append(f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}")
+                    _push_log(step, "tool", f"Arşiv hafıza açıldı: {mrec.get('title', mid)[:45]}")
                 else:
                     obs_texts.append(f"[READ_MEMORY '{mid}']: Memory ID not found.")
+                    _push_log(step, "error", "Arşiv hafıza bulunamadı", mid)
 
         if read_files:
             session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
@@ -4405,10 +4684,13 @@ def run_assistant_agent_loop(
                     if part:
                         obs_parts.append(part)
                         obs_texts.append(f"[READ_FILE '{rfid}']: Loaded successfully.")
+                        _push_log(step, "tool", f"Dosya/görsel yeniden incelendi: {frec.get('name', rfid)}")
                     else:
                         obs_texts.append(f"[READ_FILE '{rfid}']: File content unavailable.")
+                        _push_log(step, "error", "Dosya içeriği okunamadı", rfid)
                 else:
                     obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
+                    _push_log(step, "error", "Dosya ID bulunamadı", rfid)
 
         if (auto_media and has_media_tag) or has_web_img_tag:
             wants_pdf = "GENERATE_PDF" in step_reply.upper()
@@ -4417,17 +4699,21 @@ def run_assistant_agent_loop(
             if wants_pdf and pdf_gen_calls >= 2:
                 budget_ok = False
                 obs_texts.append("[MEDIA/PDF BUDGET]: Maximum 2 PDFs per request reached. Do not generate more PDFs; summarize existing files.")
+                _push_log(step, "error", "PDF sınırı doldu (maks. 2)")
             if wants_img and media_gen_calls >= max_imgs:
                 budget_ok = False
                 obs_texts.append(f"[MEDIA BUDGET]: Maximum {max_imgs} media generations reached. Use existing generated files.")
+                _push_log(step, "error", f"Görsel sınırı doldu (maks. {max_imgs})")
 
             if budget_ok:
-                yield ("status", f"Agent Step {step}/{MAX_STEPS}: Executing & verifying media/PDF...")
+                state["headline"] = "Görsel / PDF çıktıları üretiliyor ve doğrulanıyor..."
+                yield _emit_state()
                 step_cleaned_media = step_reply
                 new_files = []
                 for kind, payload in process_assistant_auto_media(user, chat, step_reply):
                     if kind == "status":
-                        yield ("status", f"Agent Step {step}/{MAX_STEPS}: {payload}")
+                        state["headline"] = str(payload)[:125]
+                        yield _emit_state()
                     elif kind == "result":
                         step_cleaned_media, new_files = payload
                 if wants_pdf:
@@ -4441,15 +4727,19 @@ def run_assistant_agent_loop(
                         for f in new_files
                     ]
                     obs_texts.append("[MEDIA/PDF EXECUTION SUCCEEDED]:\n" + "\n".join(summary_lines))
+                    _push_log(step, "tool", f"{len(new_files)} medya/PDF başarıyla oluşturuldu", "; ".join(f.get("title", "")[:40] for f in new_files))
                 if any(err_tok in step_cleaned_media for err_tok in ("failed", "error", "Failed", "Error", "limit")):
                     obs_texts.append(f"[MEDIA/PDF FEEDBACK]: {step_cleaned_media[:400]}")
+                    _push_log(step, "error", "Medya/PDF uyarısı", step_cleaned_media[:300])
+
+        yield _emit_state()
 
         agent_msgs.append({"role": "assistant", "content": step_reply})
         obs_header = "[OBSERVATION]\n" + ("\n\n".join(obs_texts) if obs_texts else "No tool output.")
-        if step >= MAX_STEPS - 1:
-            obs_header += "\n\n[INSTRUCTION]: This is your final step. Critique everything briefly if needed, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user (no more search/tool tags)."
+        if step >= max_steps - 1:
+            obs_header += "\n\n[INSTRUCTION]: This is your final step. Update any remaining `[GOALS: ...]` to `done` or `failed`, report any issues briefly, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user."
         else:
-            obs_header += "\n\n[INSTRUCTION]: Review these observations, critique your progress inside `[THOUGHT]...[/THOUGHT]`, run any additional verification/retry if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]`."
+            obs_header += "\n\n[INSTRUCTION]: Emit `[HEADLINE: ...]`, update `[GOALS: ...]` (tick `done`, cross `failed`, `remove` obsolete, add new), critique/fix any errors with `[ERROR_REPORT: ...]` inside `[THOUGHT]...[/THOUGHT]`, run further tools if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]`."
 
         if obs_parts:
             agent_msgs.append({"role": "user", "content": [{"type": "text", "text": obs_header}] + obs_parts})
@@ -4458,8 +4748,8 @@ def run_assistant_agent_loop(
 
     if not final_reply:
         final_reply = _clean_agent_final_text(last_step_reply)
-
-    yield ("result", (final_reply, generated_files_all, total_in, total_out, used_model))
+    state["active"] = False
+    yield ("result", (final_reply, generated_files_all, total_in, total_out, used_model, state))
 
 
 
@@ -4557,16 +4847,19 @@ def api_assistant_send_stream():
             if agent_mode:
                 reply = ""
                 generated_files = []
+                agent_trace = None
                 for kind, payload in run_assistant_agent_loop(
                     user, chat, prompt_msgs, model_obj,
                     temperature=temperature, max_tokens=max_tokens,
                     venice_override=venice_override, auto_media=auto_media,
-                    image_detail=image_detail
+                    image_detail=image_detail, user_query_text=content
                 ):
-                    if kind == "status":
+                    if kind == "agent_state":
+                        yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
-                        reply, generated_files, total_in, total_out, active_model = payload
+                        reply, generated_files, total_in, total_out, active_model, agent_trace = payload
 
                 if not (reply or "").strip() and not generated_files:
                     chat["messages"].pop()
@@ -4587,6 +4880,8 @@ def api_assistant_send_stream():
                 msg_obj = {"role": "assistant", "content": reply}
                 if generated_files:
                     msg_obj["generated_files"] = generated_files
+                if agent_trace:
+                    msg_obj["agent_trace"] = agent_trace
                 chat["messages"].append(msg_obj)
                 chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 save_db()
@@ -4689,6 +4984,22 @@ def api_assistant_send_stream():
                     reply = sanitize_model_leak(strip_thinking_tags("".join(reply2_parts))).strip()
                     total_in += int(usage_out2.get("prompt_tokens") or pricing_engine.estimate_tokens(pass2_msgs))
                     total_out += int(usage_out2.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+            # Uncensored fallback check if response refused/censored
+            if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(content, reply):
+                yield f"data: {json.dumps({'status': 'Filtre tespit edildi — filtresiz yedek modele geçiliyor...'}, ensure_ascii=False)}\n\n"
+                fb_reply, fb_usage, fb_model = _run_uncensored_fallback_chain(
+                    prompt_msgs, active_model, content,
+                    temperature=temperature, max_tokens=max_tokens,
+                    venice_params_override=venice_override
+                )
+                if fb_reply and fb_model:
+                    reply = fb_reply
+                    active_model = fb_model
+                    total_in += int((fb_usage or {}).get("prompt_tokens") or 0)
+                    total_out += int((fb_usage or {}).get("completion_tokens") or 0)
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
             if not reply:
                 chat["messages"].pop()
@@ -5027,15 +5338,20 @@ def api_assistant_regenerate_stream(chat_id):
                 in_tok = 0
                 out_tok = 0
                 active_model = model_obj
+                agent_trace = None
+                last_user_q = next((m.get("content", "") for m in reversed(chat.get("messages", [])) if m.get("role") == "user"), "")
                 for kind, payload in run_assistant_agent_loop(
                     user, chat, prompt_msgs, model_obj,
                     temperature=temperature, max_tokens=max_tokens,
-                    venice_override=venice_override, auto_media=auto_media
+                    venice_override=venice_override, auto_media=auto_media,
+                    user_query_text=last_user_q
                 ):
-                    if kind == "status":
+                    if kind == "agent_state":
+                        yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
-                        reply, generated_files, in_tok, out_tok, active_model = payload
+                        reply, generated_files, in_tok, out_tok, active_model, agent_trace = payload
 
                 if not (reply or "").strip() and not generated_files:
                     yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
@@ -5053,6 +5369,8 @@ def api_assistant_regenerate_stream(chat_id):
                 msg_obj = {"role": "assistant", "content": reply}
                 if generated_files:
                     msg_obj["generated_files"] = generated_files
+                if agent_trace:
+                    msg_obj["agent_trace"] = agent_trace
                 chat["messages"].append(msg_obj)
                 chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 save_db()
@@ -5076,11 +5394,28 @@ def api_assistant_regenerate_stream(chat_id):
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
             active_model = meta_out.get("used_model") or model_obj
             reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
+            last_user_q = next((m.get("content", "") for m in reversed(chat.get("messages", [])) if m.get("role") == "user"), "")
+            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+            if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(last_user_q, reply):
+                yield f"data: {json.dumps({'status': 'Filtre tespit edildi — filtresiz yedek modele geçiliyor...'}, ensure_ascii=False)}\n\n"
+                fb_reply, fb_usage, fb_model = _run_uncensored_fallback_chain(
+                    prompt_msgs, active_model, last_user_q,
+                    temperature=temperature, max_tokens=max_tokens,
+                    venice_params_override=venice_override
+                )
+                if fb_reply and fb_model:
+                    reply = fb_reply
+                    active_model = fb_model
+                    in_tok += int((fb_usage or {}).get("prompt_tokens") or 0)
+                    out_tok += int((fb_usage or {}).get("completion_tokens") or 0)
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
+
             if not reply:
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
-            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
-            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, in_tok, out_tok, DB)
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
                 "model": active_model["name"], "api_model_id": active_model["api_model_id"],
@@ -6004,9 +6339,19 @@ def api_admin_pricing_config():
         if "max_images_per_turn" in data:
             val = max(1, min(8, int(float(data["max_images_per_turn"]))))
             DB["settings"]["max_images_per_turn"] = str(val)
-        for k in ("assistant_image_model_id", "assistant_edit_model_id", "assistant_video_model_id"):
+        if "agent_max_steps" in data:
+            val = max(1, min(30, int(float(data["agent_max_steps"]))))
+            DB["settings"]["agent_max_steps"] = str(val)
+        for k in ("assistant_image_model_id", "assistant_edit_model_id", "assistant_video_model_id", "refusal_judge_model_id"):
             if k in data:
                 DB["settings"][k] = str(data.get(k) or "").strip()
+        if "uncensored_fallback_models" in data:
+            raw_list = data.get("uncensored_fallback_models")
+            if isinstance(raw_list, list):
+                clean_list = [str(x).strip() for x in raw_list if str(x).strip()]
+            else:
+                clean_list = []
+            DB["settings"]["uncensored_fallback_models"] = json.dumps(clean_list)
         pricing_engine.refresh_all_model_costs(DB)
         save_db_unlocked()
     return jsonify({

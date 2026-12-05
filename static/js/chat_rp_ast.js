@@ -1063,7 +1063,8 @@ function formatAssistantContent(rawText) {
     rawText = String(rawText)
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
         .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|EMBED_URL)\s*:\s*(?:\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?/gi, "")
-        .replace(/`?\[{1,2}\s*(?:READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL)\s*:[^\]]+\]{1,2}`?/gi, "")
+        .replace(/`?\[{1,2}\s*(?:READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT)\s*:[^\]]+\]{1,2}`?/gi, "")
+        .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "")
         .trim();
     const regex = /```([^\n]*)\n([\s\S]*?)```/g;
     let lastIdx = 0;
@@ -1447,9 +1448,14 @@ function renderAssistantMessages() {
             genHtml = `<div class="space-y-3 pt-2">${parts.join("")}</div>`;
         }
 
+        const traceId = m._streamTarget ? "ast_trace_live" : `ast_trace_${idx}`;
+        const traceHtml = m._streamTarget
+            ? `<div id="astLiveTraceBox" class="mb-2">${renderAgentTraceHtml(m.agent_trace, traceId, true, !m.content)}</div>`
+            : (m.agent_trace ? `<div class="mb-2">${renderAgentTraceHtml(m.agent_trace, traceId, false, false)}</div>` : "");
+
         const bodyHtml = m._streamTarget
-            ? `<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
-            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : formatAssistantContent(m.content));
+            ? `${traceHtml}<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
+            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : `${traceHtml}${formatAssistantContent(m.content)}`);
         const canMutate = !m._streamTarget && !!STATE.activeAstChat.id;
 
         if (isUser) {
@@ -1485,6 +1491,100 @@ function renderAssistantMessages() {
     box.scrollTop = box.scrollHeight;
 }
 
+window._AST_CURTAIN_OPEN = window._AST_CURTAIN_OPEN || {};
+
+function toggleAgentCurtain(traceId) {
+    const el = document.getElementById(traceId + "_panel");
+    const lbl = document.getElementById(traceId + "_toggle_lbl");
+    const isOpen = !window._AST_CURTAIN_OPEN[traceId];
+    window._AST_CURTAIN_OPEN[traceId] = isOpen;
+    if (el) el.classList.toggle("hidden", !isOpen);
+    if (lbl) lbl.innerText = isOpen ? "Perdeyi Kapat" : "Detayları Aç";
+}
+
+function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAnim = false) {
+    if (!trace) {
+        if (!isStreaming || !showWaitingAnim) return "";
+        return `
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#16181d] border border-white/[0.08] text-xs text-[#9aa0a6]">
+            <span class="inline-flex items-center gap-1">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:0ms"></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:300ms"></span>
+            </span>
+            <span>Yanıt hazırlanıyor...</span>
+        </div>`;
+    }
+
+    const isOpen = Boolean(window._AST_CURTAIN_OPEN[traceId]);
+    const goals = Array.isArray(trace.goals) ? trace.goals : [];
+    const logs = Array.isArray(trace.logs) ? trace.logs : [];
+    const headline = trace.headline || (isStreaming ? "Çalışılıyor..." : "Ajan süreci tamamlandı");
+    const stepCount = trace.step || logs.length || 1;
+    const activePulse = isStreaming && trace.active !== false;
+
+    const goalsHtml = goals.length ? `
+    <div class="space-y-1.5 pb-2 border-b border-white/[0.07]">
+        <div class="text-[10.5px] uppercase tracking-wider font-semibold text-[#9aa0a6]">Hedefler (${goals.filter(g => g.status === "done").length}/${goals.length})</div>
+        <div class="space-y-1">
+            ${goals.map(g => {
+                if (g.status === "done") {
+                    return `<div class="flex items-start gap-2 text-xs text-emerald-300"><svg class="w-3.5 h-3.5 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span>${escapeHtml(g.text)}</span></div>`;
+                }
+                if (g.status === "failed") {
+                    return `<div class="flex items-start gap-2 text-xs text-rose-300 line-through opacity-80"><svg class="w-3.5 h-3.5 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span>${escapeHtml(g.text)}</span></div>`;
+                }
+                if (g.status === "active") {
+                    return `<div class="flex items-start gap-2 text-xs text-[#eceef1] font-medium"><span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse mt-1.5 ml-0.5 mr-1 shrink-0"></span><span>${escapeHtml(g.text)}</span></div>`;
+                }
+                return `<div class="flex items-start gap-2 text-xs text-[#9aa0a6]"><span class="w-2 h-2 rounded-full border border-[#6c727a] mt-1.5 ml-0.5 mr-1 shrink-0"></span><span>${escapeHtml(g.text)}</span></div>`;
+            }).join("")}
+        </div>
+    </div>` : "";
+
+    const logsHtml = logs.length ? `
+    <div class="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+        ${logs.map(l => {
+            const isErr = l.type === "error";
+            const isFb = l.type === "fallback";
+            const borderCls = isErr
+                ? "border-rose-400/25 bg-rose-500/[0.06]"
+                : (isFb ? "border-amber-400/25 bg-amber-500/[0.06]" : "border-white/[0.06] bg-[#111216]");
+            const tagCls = isErr
+                ? "text-rose-300"
+                : (isFb ? "text-amber-300" : "text-[#a8c7fa]");
+            return `
+            <div class="p-2 rounded-xl border ${borderCls} text-[11.5px] space-y-0.5">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold ${tagCls}">${escapeHtml(l.headline || l.type)}</span>
+                    <span class="text-[10px] font-mono text-[#6c727a] shrink-0">Adım ${escapeHtml(l.step)}</span>
+                </div>
+                ${l.detail ? `<div class="text-[#9aa0a6] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(l.detail)}</div>` : ""}
+            </div>`;
+        }).join("")}
+    </div>` : `<div class="text-[11px] text-[#6c727a]">Henüz detaylı kayıt yok.</div>`;
+
+    return `
+    <div class="rounded-2xl bg-[#15171c] border border-white/[0.08] overflow-hidden">
+        <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                ${activePulse
+                    ? `<span class="inline-flex items-center gap-1 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:0ms"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:300ms"></span></span>`
+                    : `<svg class="w-3.5 h-3.5 text-[#a8c7fa] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`}
+                <span class="text-xs text-[#eceef1] font-medium truncate">${escapeHtml(headline)}</span>
+                <span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-mono text-[#9aa0a6] shrink-0">Adım ${escapeHtml(stepCount)}</span>
+            </div>
+            <button type="button" onclick="toggleAgentCurtain('${escapeHtml(traceId)}')" class="px-2.5 py-1 rounded-lg bg-[#20232a] hover:bg-[#2a2e38] border border-white/[0.08] text-[11px] font-medium text-[#a8c7fa] shrink-0 transition cursor-pointer">
+                <span id="${escapeHtml(traceId)}_toggle_lbl">${isOpen ? "Perdeyi Kapat" : "Detayları Aç"}</span>
+            </button>
+        </div>
+        <div id="${escapeHtml(traceId)}_panel" class="${isOpen ? "" : "hidden"} px-3 pb-3 pt-2 border-t border-white/[0.07] space-y-2.5 bg-[#121318]">
+            ${goalsHtml}
+            ${logsHtml}
+        </div>
+    </div>`;
+}
+
 function getAstParamsPayload() {
     return {
         model_id: document.getElementById("astModelSelect").value,
@@ -1514,6 +1614,12 @@ async function runAstStreamFetch(url, bodyObj) {
         const targetEl = document.getElementById("astStreamTarget");
         if (targetEl) {
             targetEl.textContent = streamText;
+            if (streamText) {
+                const liveBox = document.getElementById("astLiveTraceBox");
+                const msgs = STATE.activeAstChat?.messages || [];
+                const lastM = msgs[msgs.length - 1];
+                if (liveBox && (!lastM || !lastM.agent_trace)) liveBox.innerHTML = "";
+            }
             if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
                 box.scrollTop = box.scrollHeight;
             }
@@ -1551,6 +1657,17 @@ async function runAstStreamFetch(url, bodyObj) {
                     const msgs = STATE.activeAstChat.messages;
                     if (msgs.length) msgs[msgs.length - 1].content = "";
                     flushAstStreamDom();
+                }
+                if (evt.agent_state) {
+                    const msgs = STATE.activeAstChat.messages;
+                    if (msgs.length) msgs[msgs.length - 1].agent_trace = evt.agent_state;
+                    const liveBox = document.getElementById("astLiveTraceBox");
+                    if (liveBox) {
+                        liveBox.innerHTML = renderAgentTraceHtml(evt.agent_state, "ast_trace_live", true, false);
+                        if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 180)) {
+                            box.scrollTop = box.scrollHeight;
+                        }
+                    }
                 }
                 if (evt.delta) {
                     streamText += evt.delta;
