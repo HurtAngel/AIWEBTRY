@@ -785,7 +785,7 @@
             const allModels = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
             const allImgs = allModels.filter(m => m.type === "image");
             const allVids = allModels.filter(m => m.type === "video");
-            const activeChats = allModels.filter(m => m.type === "chat" && m.active !== false);
+            const allChats = allModels.filter(m => m.type === "chat");
             const fillAstSel = (elId, list, selectedVal, defaultLabel = "Auto (First Active)") => {
                 const el = document.getElementById(elId);
                 if (!el) return;
@@ -796,8 +796,8 @@
             fillAstSel("cfgAstImageModel", allImgs, cfg.assistant_image_model_id || "");
             fillAstSel("cfgAstEditModel", allImgs, cfg.assistant_edit_model_id || "");
             fillAstSel("cfgAstVideoModel", allVids, cfg.assistant_video_model_id || "");
-            fillAstSel("cfgRefusalJudgeModel", activeChats, cfg.refusal_judge_model_id || "", "Auto Heuristic (No Extra LLM Call)");
-            fillAstSel("cfgAddUncensoredSel", activeChats, "", "Select Chat Model to Add...");
+            fillAstSel("cfgRefusalJudgeModel", allChats, cfg.refusal_judge_model_id || "", "Auto Heuristic (No Extra LLM Call)");
+            fillAstSel("cfgAddUncensoredSel", allChats, "", "Select Chat Model to Add...");
 
             UNCENSORED_CHAIN = Array.isArray(cfg.uncensored_fallback_models) ? cfg.uncensored_fallback_models.slice() : [];
             renderUncensoredChainList();
@@ -823,6 +823,7 @@
             const data = await res.json();
             if (!res.ok || data.error) return alert(data.error || "Failed to save pricing config.");
             await loadAdmin();
+            alert("Settings saved.");
         }
 
         async function auditVenicePricing(applyFixes = false) {
