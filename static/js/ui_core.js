@@ -1152,12 +1152,21 @@ function closeSettingsModal() {
 }
 
 function switchSettingsTab(tab) {
-    ["profile", "privacy", "prefs"].forEach(t => {
+    ["profile", "privacy", "prefs", "apps"].forEach(t => {
         const body = document.getElementById("setTab_" + t);
         const btn = document.getElementById("setTabBtn_" + t);
         if (body) body.classList.toggle("hidden", t !== tab);
         if (btn) btn.className = `py-1.5 rounded-xl text-xs transition ${t === tab ? 'font-semibold bg-[#23262d] text-white' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
     });
+}
+
+async function triggerSettingsPwaInstall() {
+    if (window.__aethelInstallPrompt) {
+        await window.installAethelApp();
+        return;
+    }
+    const hint = document.getElementById("setPwaHint");
+    if (hint) hint.classList.remove("hidden");
 }
 
 function handleSettingsAvatarUpload(input) {
