@@ -780,19 +780,19 @@
                 `$1.00 = ${Number(rate).toLocaleString()} cr · Margin ${Number(margin).toFixed(2)}x`;
 
             const allModels = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
-            const activeImgs = allModels.filter(m => m.type === "image" && m.active !== false);
-            const activeVids = allModels.filter(m => m.type === "video" && m.active !== false);
+            const allImgs = allModels.filter(m => m.type === "image");
+            const allVids = allModels.filter(m => m.type === "video");
             const activeChats = allModels.filter(m => m.type === "chat" && m.active !== false);
             const fillAstSel = (elId, list, selectedVal, defaultLabel = "Auto (First Active)") => {
                 const el = document.getElementById(elId);
                 if (!el) return;
                 el.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>` +
-                    list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+                    list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${m.active === false ? " (Inactive)" : ""}</option>`).join("");
                 if (selectedVal) el.value = selectedVal;
             };
-            fillAstSel("cfgAstImageModel", activeImgs, cfg.assistant_image_model_id || "");
-            fillAstSel("cfgAstEditModel", activeImgs, cfg.assistant_edit_model_id || "");
-            fillAstSel("cfgAstVideoModel", activeVids, cfg.assistant_video_model_id || "");
+            fillAstSel("cfgAstImageModel", allImgs, cfg.assistant_image_model_id || "");
+            fillAstSel("cfgAstEditModel", allImgs, cfg.assistant_edit_model_id || "");
+            fillAstSel("cfgAstVideoModel", allVids, cfg.assistant_video_model_id || "");
             fillAstSel("cfgRefusalJudgeModel", activeChats, cfg.refusal_judge_model_id || "", "Auto Heuristic (No Extra LLM Call)");
             fillAstSel("cfgAddUncensoredSel", activeChats, "", "Select Chat Model to Add...");
 
