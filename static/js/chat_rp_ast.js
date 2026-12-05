@@ -1063,7 +1063,7 @@ function formatAssistantContent(rawText) {
     rawText = String(rawText)
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
         .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|EMBED_URL)\s*:\s*(?:\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?/gi, "")
-        .replace(/`?\[{1,2}\s*(?:READ_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH)\s*:[^\]]+\]{1,2}`?/gi, "")
+        .replace(/`?\[{1,2}\s*(?:READ_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL)\s*:[^\]]+\]{1,2}`?/gi, "")
         .trim();
     const regex = /```([^\n]*)\n([\s\S]*?)```/g;
     let lastIdx = 0;

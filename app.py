@@ -2704,9 +2704,10 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         base += attachment_store.build_session_files_directory_prompt(chat)
 
     base += (
-        "\n\n[WEB DATA & URL IMAGE TOOLS ENABLED]\n"
-        "You can fetch live data (HTML, JSON, APIs, and page image URLs) from any public URL and attach remote images directly to your chat reply or inside PDFs:\n"
-        "- Fetch Live Web Data & Page Image URLs: [FETCH_URL: https://example.com/page-or-api]\n"
+        "\n\n[WEB DATA, FIRECRAWL SCRAPE & URL IMAGE TOOLS ENABLED]\n"
+        "These tools work independently of the Web Search toggle. You can extract full rendered content and images from any public URL, and attach remote images directly to your chat reply or inside PDFs:\n"
+        "- Firecrawl Deep Scrape (JS-rendered clean Markdown + extracted page images — prefer this for scraping websites, articles, docs, product pages, or pulling images from a webpage): [FIRECRAWL_SCRAPE: https://example.com/page]\n"
+        "- Lightweight URL/API Fetch (fast raw JSON/CSV/HTML fetch): [FETCH_URL: https://example.com/api-or-page]\n"
         "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
         "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
         "Never wrap tool tags in markdown code blocks or backticks."
@@ -3220,6 +3221,117 @@ def fetch_web_data_payload(url, max_chars=4000, include_images=True):
 
 def scrape_web_page(url, max_chars=3500):
     return fetch_web_data_payload(url, max_chars=max_chars, include_images=True)
+
+
+DEFAULT_FIRECRAWL_API_KEY = "fc-e97a31147c9840c3a399c38e394aecf8"
+
+
+def _extract_image_urls_from_markdown(md_text, base_url, max_images=8):
+    found = []
+    seen = set()
+    if not md_text:
+        return found
+    for m in re.finditer(r'!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)', md_text):
+        raw_u = (m.group(1) or "").strip()
+        if not raw_u or raw_u.startswith("data:") or raw_u.startswith("javascript:"):
+            continue
+        abs_u = urljoin(base_url, raw_u)
+        low = abs_u.lower()
+        if not low.startswith(("http://", "https://")):
+            continue
+        if any(skip in low for skip in ("favicon", "sprite", "pixel", "1x1", "spacer", ".svg")):
+            continue
+        if abs_u not in seen:
+            seen.add(abs_u)
+            found.append(abs_u)
+            if len(found) >= max_images:
+                break
+    return found
+
+
+def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content=True):
+    """
+    Independent Firecrawl web scraping & image extraction tool.
+    Renders JavaScript pages via Firecrawl /v1/scrape, extracts clean Markdown content,
+    page metadata, and discovered image URLs usable in [ATTACH_IMAGE] or [[EMBED_URL]].
+    """
+    clean_url = (url or "").strip()
+    if not _is_safe_public_url(clean_url):
+        return ""
+
+    fc_key = (
+        DB.get("settings", {}).get("firecrawl_api_key")
+        or os.getenv("FIRECRAWL_API_KEY")
+        or DEFAULT_FIRECRAWL_API_KEY
+    ).strip()
+
+    try:
+        formats = ["markdown", "html"] if include_images else ["markdown"]
+        resp = requests.post(
+            "https://api.firecrawl.dev/v1/scrape",
+            headers={
+                "Authorization": f"Bearer {fc_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "url": clean_url,
+                "formats": formats,
+                "onlyMainContent": bool(only_main_content),
+                "timeout": 25000,
+            },
+            timeout=30,
+        )
+        if resp.status_code == 200:
+            payload = resp.json() if resp.content else {}
+            if payload.get("success") and isinstance(payload.get("data"), dict):
+                data = payload["data"]
+                meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+                title = str(meta.get("title") or "").strip()
+                desc = str(meta.get("description") or "").strip()
+                md = str(data.get("markdown") or "").strip()
+                html = str(data.get("html") or "")
+
+                parts = []
+                if title:
+                    parts.append(f"Title: {title}")
+                if desc:
+                    parts.append(f"Description: {desc}")
+                parts.append(f"Source URL: {clean_url}")
+                if md:
+                    parts.append(f"\n[Scraped Content (Markdown)]:\n{md[:max_chars]}")
+
+                if include_images:
+                    imgs = []
+                    seen = set()
+                    for k in ("ogImage", "twitterImage", "og:image", "twitter:image"):
+                        val = meta.get(k)
+                        if isinstance(val, str) and val.strip():
+                            absu = urljoin(clean_url, val.strip())
+                            if absu.lower().startswith(("http://", "https://")) and absu not in seen:
+                                seen.add(absu)
+                                imgs.append(absu)
+                    for u in _extract_image_urls_from_markdown(md, clean_url, max_images=8):
+                        if u not in seen:
+                            seen.add(u)
+                            imgs.append(u)
+                    for u in _extract_image_urls_from_html(html, clean_url, max_images=8):
+                        if u not in seen:
+                            seen.add(u)
+                            imgs.append(u)
+                    if imgs:
+                        parts.append(
+                            "\n[Firecrawl Extracted Image URLs (usable in ATTACH_IMAGE or EMBED_URL)]:\n"
+                            + "\n".join(f"- {u}" for u in imgs[:10])
+                        )
+
+                out = "\n".join(parts).strip()
+                if out:
+                    return out
+    except Exception:
+        pass
+
+    # Fallback to lightweight direct HTTP scraper if Firecrawl endpoint fails/times out
+    return fetch_web_data_payload(clean_url, max_chars=max_chars, include_images=include_images)
 
 
 def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024):
@@ -3994,8 +4106,9 @@ def build_agent_mode_instructions(max_imgs=4):
         "1. SELF-DEBATE & PLANNING: In intermediate steps, reason inside `[THOUGHT]...[/THOUGHT]` blocks. "
         "Break complex requests into sub-tasks, question your own assumptions, check if any information is missing, and decide your next actions.\n"
         "2. AUTONOMOUS TOOLS (you can call one or multiple tools in a single step; results will be returned to you in `[OBSERVATION]`):\n"
+        "   - Firecrawl Deep Web Scrape & Image Extractor (independent from web search; best for JS pages, clean Markdown, articles, and discovering page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
-        "   - Fetch Live Web Data / JSON / Webpage + Page Image URLs: `[FETCH_URL: https://full-url]` (or `[WEB_SCRAPE: https://full-url]`)\n"
+        "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]` (or `[WEB_SCRAPE: https://full-url]`)\n"
         "   - Attach Remote Web Image by URL as Chat Message Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
         "   - Inspect Session File: `[READ_FILE: file_id]`\n"
         "   - Media & Rich PDF Tools (when Auto Media is enabled): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
@@ -4013,7 +4126,7 @@ def _clean_agent_final_text(text):
     out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL|FIRECRAWL_SCRAPE|FIRECRAWL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[READ_FILE:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     return sanitize_model_leak(out).strip()
 
@@ -4026,6 +4139,7 @@ def run_assistant_agent_loop(
     """
     Multi-step autonomous agent loop:
     - Self-critique & planning ([THOUGHT])
+    - Independent Firecrawl deep scrape & image extraction ([FIRECRAWL_SCRAPE])
     - Iterative web search & webpage/API fetching ([WEB_SEARCH], [WEB_SCRAPE], [FETCH_URL])
     - Remote image attachments & PDF URL image embeds ([ATTACH_IMAGE], [[EMBED_URL]])
     - On-demand file reading ([READ_FILE])
@@ -4071,13 +4185,14 @@ def run_assistant_agent_loop(
 
         # Check explicit [FINAL_ANSWER]
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
+        firecrawl_urls = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
         web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
         web_scrapes = re.findall(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
         read_files = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
         has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
         has_media_tag = has_web_img_tag or any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
 
-        if has_final_tag or (not web_searches and not web_scrapes and not read_files and not has_media_tag) or step == MAX_STEPS:
+        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not has_media_tag) or step == MAX_STEPS:
             candidate = _clean_agent_final_text(step_reply)
             cand_up = candidate.upper()
             cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE"))
@@ -4095,6 +4210,15 @@ def run_assistant_agent_loop(
         # Execute requested tools and collect observations
         obs_texts = []
         obs_parts = []
+
+        for fu in firecrawl_urls[:3]:
+            fu_clean = fu.strip()
+            yield ("status", f"Agent Step {step}/{MAX_STEPS}: Firecrawl scraping ({fu_clean[:38]})...")
+            fc_res = firecrawl_scrape(fu_clean, max_chars=6000, include_images=True)
+            if fc_res:
+                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']:\n{fc_res}")
+            else:
+                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Could not scrape URL content.")
 
         for q in web_searches[:3]:
             q_clean = q.strip()
@@ -4328,12 +4452,13 @@ def api_assistant_send_stream():
             total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
-            # Module 3: On-demand [READ_FILE: file_id] and [FETCH_URL: https://...] tool pass
+            # Module 3: On-demand [READ_FILE: file_id], [FIRECRAWL_SCRAPE: https://...], and [FETCH_URL: https://...] tool pass
             read_matches = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
+            firecrawl_matches = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
             fetch_matches = re.findall(r'\[(?:FETCH_URL|WEB_SCRAPE):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
-            if read_matches or fetch_matches:
+            if read_matches or firecrawl_matches or fetch_matches:
                 session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
-                tool_parts = [{"type": "text", "text": "Here are the requested session file(s) and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE or FETCH_URL again):"}]
+                tool_parts = [{"type": "text", "text": "Here are the requested session file(s), Firecrawl scraped content/images, and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE, FIRECRAWL_SCRAPE, or FETCH_URL again):"}]
                 loaded_any = False
                 for rfid in read_matches[:3]:
                     frec = session_by_id.get(rfid.strip())
@@ -4342,6 +4467,15 @@ def api_assistant_send_stream():
                         if part:
                             tool_parts.append(part)
                             loaded_any = True
+                for fcu in firecrawl_matches[:3]:
+                    fcu_clean = fcu.strip()
+                    yield f"data: {json.dumps({'status': f'Firecrawl scraping ({fcu_clean[:40]})...'}, ensure_ascii=False)}\n\n"
+                    fc_res = firecrawl_scrape(fcu_clean, max_chars=6000, include_images=True)
+                    if fc_res:
+                        tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']:\n{fc_res}"})
+                    else:
+                        tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']: Could not scrape content."})
+                    loaded_any = True
                 for fu in fetch_matches[:3]:
                     fu_clean = fu.strip()
                     yield f"data: {json.dumps({'status': f'Fetching web data ({fu_clean[:42]})...'}, ensure_ascii=False)}\n\n"
@@ -4353,7 +4487,7 @@ def api_assistant_send_stream():
                         tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']: Could not fetch content."})
                         loaded_any = True
                 if loaded_any:
-                    if read_matches and not fetch_matches:
+                    if read_matches and not fetch_matches and not firecrawl_matches:
                         yield f"data: {json.dumps({'status': 'Reading session file...'}, ensure_ascii=False)}\n\n"
                     pass2_msgs = list(prompt_msgs) + [
                         {"role": "assistant", "content": reply},
@@ -5946,6 +6080,100 @@ def api_admin_ram_delete():
 
 @app.route("/api/admin/db/export", methods=["GET"])
 @admin_required
+def api_admin_export_db():
+    # Ensure zero plain-text passwords or recovery keys exist in backup export
+    export_copy = json.loads(json.dumps(DB, ensure_ascii=False))
+    security_utils.migrate_users_security(export_copy)
+    json_bytes = json.dumps(export_copy, ensure_ascii=False, indent=2).encode("utf-8")
+    return send_file(
+        BytesIO(json_bytes),
+        mimetype="application/json",
+        as_attachment=True,
+        download_name=f"nexus_db_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+    )
+
+
+@app.route("/api/admin/db/import", methods=["POST"])
+@admin_required
+def api_admin_import_db():
+    global DB
+    loaded = json.load(request.files["file"]) if "file" in request.files else request.json
+    if not isinstance(loaded, dict) or "settings" not in loaded:
+        return jsonify({"error": "Geçersiz JSON formatı!"}), 400
+
+    existing_media = DB.get("media", {})
+    loaded = ensure_db_compatibility(loaded)
+    if existing_media:
+        for mid, m in existing_media.items():
+            loaded.setdefault("media", {}).setdefault(mid, m)
+
+    with db_lock:
+        DB = loaded
+        sync_disk_media_to_db()
+        save_db_unlocked()
+    return jsonify({"success": True})
+
+
+@app.route("/api/admin/media/export", methods=["GET"])
+@admin_required
+def api_admin_export_media():
+    bundle = {
+        "bundle_type": "nexus_media_backup",
+        "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "media": {}
+    }
+    for mid, m in DB.get("media", {}).items():
+        entry = dict(m)
+        fname = os.path.basename(clean_media_path(m.get("file_path", "")))
+        fpath = os.path.join(MEDIA_DIR, fname)
+        if os.path.exists(fpath):
+            try:
+                with open(fpath, "rb") as f:
+                    entry["file_b64"] = base64.b64encode(f.read()).decode("utf-8")
+                    entry["filename"] = fname
+            except Exception:
+                pass
+        bundle["media"][mid] = entry
+    return send_file(
+        BytesIO(json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")),
+        mimetype="application/json",
+        as_attachment=True,
+        download_name=f"nexus_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+    )
+
+
+@app.route("/api/admin/media/import", methods=["POST"])
+@admin_required
+def api_admin_import_media():
+    loaded = json.load(request.files["file"]) if "file" in request.files else request.json
+    m_dict = loaded.get("media") if isinstance(loaded, dict) and "media" in loaded else loaded
+    if not isinstance(m_dict, dict):
+        return jsonify({"error": "Medya verisi bulunamadı!"}), 400
+    c = 0
+    with db_lock:
+        DB.setdefault("media", {})
+        for mid, m in m_dict.items():
+            if not isinstance(m, dict) or "type" not in m:
+                continue
+            entry = dict(m)
+            b64_str = entry.pop("file_b64", None)
+            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"nexus_{mid}.png")))
+            if b64_str:
+                try:
+                    with open(os.path.join(MEDIA_DIR, fname), "wb") as wf:
+                        wf.write(base64.b64decode(b64_str))
+                except Exception as e:
+                    print(f"[MEDYA YAZMA HATASI]: {e}")
+            entry["file_path"] = f"/static/media/{fname}"
+            DB["media"][mid] = entry
+            c += 1
+        save_db_unlocked()
+    return jsonify({"success": True, "restored_count": c})
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
+dmin_required
 def api_admin_export_db():
     # Ensure zero plain-text passwords or recovery keys exist in backup export
     export_copy = json.loads(json.dumps(DB, ensure_ascii=False))
