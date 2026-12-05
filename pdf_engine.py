@@ -125,7 +125,7 @@ class _NumberedCanvasMixin:
     pass
 
 
-def _make_numbered_canvas(brand_name="NEXUS AI", doc_title=""):
+def _make_numbered_canvas(brand_name="Aethel", doc_title=""):
     from reportlab.pdfgen import canvas as rl_canvas
 
     class NexusCanvas(rl_canvas.Canvas):
@@ -162,7 +162,7 @@ def _make_numbered_canvas(brand_name="NEXUS AI", doc_title=""):
                 self.drawString(18 * mm, height - 11.5 * mm, (doc_title or brand_name)[:68])
                 self.drawRightString(width - 18 * mm, height - 11.5 * mm, brand_name)
 
-            # Footer rule & NEXUS AI branding on every page
+            # Footer rule & Aethel branding on every page
             self.setStrokeColor(colors.HexColor("#cbd5e1"))
             self.setLineWidth(0.6)
             self.line(18 * mm, 15 * mm, width - 18 * mm, 15 * mm)
@@ -177,7 +177,7 @@ def _make_numbered_canvas(brand_name="NEXUS AI", doc_title=""):
     return NexusCanvas
 
 
-def build_rich_pdf_bytes(title, markdown_content, image_map=None, brand_name="NEXUS AI", subtitle=""):
+def build_rich_pdf_bytes(title, markdown_content, image_map=None, brand_name="Aethel", subtitle=""):
     """
     Build a visually rich, UTF-8 Turkish-capable modern PDF document using ReportLab.
 

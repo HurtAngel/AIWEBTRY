@@ -59,7 +59,7 @@ def get_default_db():
         "settings": {
             "site_title": "Aethel",
             "site_subtitle": "Next-Gen Roleplay & Creative Studio",
-            "welcome_message": "Welcome to NEXUS AI! Pick a character or create a new world.",
+            "welcome_message": "Welcome to Aethel! Pick a character or create a new world.",
             "api_base_url": "https://api.venice.ai/api/v1",
             "chat_endpoint": "https://api.venice.ai/api/v1/chat/completions",
             "image_endpoint": "https://api.venice.ai/api/v1/image/generate",
@@ -160,7 +160,7 @@ def ensure_db_compatibility(loaded):
         if sk not in loaded["settings"]:
             loaded["settings"][sk] = sv
 
-    # Clean up legacy AETHER branding back to NEXUS AI
+    # Clean up legacy AETHER branding back to Aethel
     if str(loaded["settings"].get("site_title", "")).strip().upper() == "AETHER":
         loaded["settings"]["site_title"] = "Aethel"
     if "AETHER" in str(loaded["settings"].get("welcome_message", "")):
@@ -3689,7 +3689,7 @@ def process_assistant_auto_media(user, chat, reply):
     # 1. Visually Rich PDF blocks: [[GENERATE_PDF: Title]] ... [[/GENERATE_PDF]]
     pdf_block_pat = re.compile(r'\[\[GENERATE_PDF(?::\s*([^\]]*))?\]\]([\s\S]*?)\[\[/GENERATE_PDF\]\]', re.IGNORECASE)
     for m in list(pdf_block_pat.finditer(clean_reply)):
-        title = (m.group(1) or "NEXUS AI Document").strip()
+        title = (m.group(1) or "Aethel Document").strip()
         body = (m.group(2) or "").strip()
         image_map = {}
 
@@ -3855,7 +3855,7 @@ def process_assistant_auto_media(user, chat, reply):
     pdf_inline_pat = re.compile(r'\[GENERATE_PDF:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
     for m in list(pdf_inline_pat.finditer(clean_reply)):
         payload = _parse_tag_payload(m.group(1))
-        title = str(payload.get("title") or "NEXUS AI Document").strip()
+        title = str(payload.get("title") or "Aethel Document").strip()
         body = str(payload.get("content") or payload.get("prompt") or "").strip()
         yield ("status", f"Compiling PDF: {title}...")
         try:
@@ -4981,7 +4981,7 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
         model_obj = next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
         ok, _ = preflight_check_credit(user, model_obj, min_credits=1) if model_obj else (False, None)
         if ok and model_obj:
-            ctx = [{"role": "system", "content": "You are NEXUS AI in a chat room. Participants speak as [Name]: message."}]
+            ctx = [{"role": "system", "content": "You are Aethel in a chat room. Participants speak as [Name]: message."}]
             for m in room_list[-15:]:
                 if m.get("type") == "text" or "content" in m:
                     u_name = m.get("user") or m.get("sender")
