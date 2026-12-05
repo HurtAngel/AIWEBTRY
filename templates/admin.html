@@ -637,6 +637,9 @@
                 document.getElementById("admSec_" + s)?.classList.toggle("hidden", s !== sec);
                 document.getElementById("admTab_" + s)?.classList.toggle("active", s === sec);
             });
+            if (sec === "agent" && ADMIN_DATA) {
+                renderPricingConfig();
+            }
         }
 
         async function sendAdminAssistantCommand(presetText = "") {
