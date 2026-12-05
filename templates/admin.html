@@ -264,48 +264,6 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.07]">
-                    <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Image Model</label>
-                        <select id="cfgAstImageModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
-                    </div>
-                    <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Img2Img Model</label>
-                        <select id="cfgAstEditModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
-                    </div>
-                    <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Assistant Video Model</label>
-                        <select id="cfgAstVideoModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
-                    </div>
-                </div>
-
-                <!-- Agentic Limit & Uncensoring / Refusal Fallback Chain -->
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-3 border-t border-white/[0.07]">
-                    <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Agent Max Steps Limit (Model Decides Up To)</label>
-                        <input id="cfgAgentMaxSteps" type="number" min="1" max="30" value="10" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
-                    </div>
-                    <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Refusal / Censorship Judge Model</label>
-                        <select id="cfgRefusalJudgeModel" class="w-full rounded-xl px-3 py-2 text-xs"></select>
-                    </div>
-                    <div class="space-y-1.5">
-                        <label class="text-[11px] text-[#9aa0a6] block">Add Uncensored Fallback Model (Ordered Chain)</label>
-                        <div class="flex gap-2">
-                            <select id="cfgAddUncensoredSel" class="flex-1 rounded-xl px-3 py-2 text-xs min-w-0"></select>
-                            <button type="button" onclick="addUncensoredFallback()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-semibold shrink-0">+ Add</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="rounded-2xl bg-[#131417] border border-white/[0.07] p-3.5 space-y-2">
-                    <div class="flex items-center justify-between text-[11px] text-[#9aa0a6]">
-                        <span class="font-semibold text-[#eceef1]">Ordered Uncensored Fallback Sequence (Tried #1, #2, ... on Filter Detection)</span>
-                        <span>Click Apply Pricing Config to save changes</span>
-                    </div>
-                    <div id="cfgUncensoredChainList" class="flex flex-wrap gap-2"></div>
-                </div>
-
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] px-1">
                     <div id="pricingAuditBox" class="hidden rounded-2xl bg-[#131417] border border-white/[0.08] p-3.5 space-y-2.5 text-xs"></div>
                 <span id="pricingSyncStatus">Last Sync: Never</span>
