@@ -1035,6 +1035,98 @@ function applyLinePatchBlock(idx, btnEl) {
     }
 }
 
+window.handleInlineImgError = function (imgEl) {
+    try {
+        const a = imgEl && imgEl.parentElement;
+        if (!a) return;
+        const alt = (imgEl.dataset && imgEl.dataset.alt) || "Image";
+        const u = (imgEl.dataset && imgEl.dataset.url) || imgEl.getAttribute("src") || "";
+        a.className = "text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all";
+        a.textContent = u ? `${alt} (${u})` : alt;
+    } catch (_) {}
+};
+
+function stripAstInternalTags(rawText, hideIncompleteTail = false) {
+    if (!rawText) return "";
+    let out = String(rawText)
+        .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
+        .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "");
+
+    const tagNames = (
+        "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|" +
+        "IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|" +
+        "READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
+        "FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT"
+    );
+    const openRe = new RegExp("`?(\\[{1,2})\\s*(?:" + tagNames + ")\\s*:", "ig");
+    let result = "";
+    let cursor = 0;
+    let m;
+    while ((m = openRe.exec(out)) !== null) {
+        result += out.slice(cursor, m.index);
+        const openCount = m[1].length;
+        let i = openRe.lastIndex;
+        let braceDepth = 0;
+        let bracketDepth = 0;
+        let inStr = false;
+        let strCh = "";
+        let esc = false;
+        let endIdx = -1;
+        while (i < out.length) {
+            const ch = out[i];
+            if (inStr) {
+                if (esc) esc = false;
+                else if (ch === "\\") esc = true;
+                else if (ch === strCh) inStr = false;
+            } else {
+                if (ch === '"' || ch === "'") {
+                    inStr = true;
+                    strCh = ch;
+                } else if (ch === "{") {
+                    braceDepth++;
+                } else if (ch === "}") {
+                    if (braceDepth > 0) braceDepth--;
+                } else if (ch === "[") {
+                    bracketDepth++;
+                } else if (ch === "]") {
+                    if (braceDepth === 0 && bracketDepth === 0) {
+                        if (openCount === 2 && i + 1 < out.length && out[i + 1] === "]") {
+                            endIdx = i + 2;
+                        } else {
+                            endIdx = i + 1;
+                        }
+                        if (endIdx < out.length && out[endIdx] === "`") endIdx++;
+                        break;
+                    } else if (bracketDepth > 0) {
+                        bracketDepth--;
+                    }
+                }
+            }
+            i++;
+        }
+        if (endIdx !== -1) {
+            cursor = endIdx;
+            openRe.lastIndex = endIdx;
+        } else {
+            if (hideIncompleteTail) {
+                cursor = out.length;
+                break;
+            }
+            result += out.slice(m.index, openRe.lastIndex);
+            cursor = openRe.lastIndex;
+        }
+    }
+    if (cursor < out.length) result += out.slice(cursor);
+
+    if (hideIncompleteTail) {
+        result = result
+            .replace(/`?\[\[\s*GENERATE_PDF\s*:[\s\S]*$/i, "")
+            .replace(/`?\[GOALS\s*:[\s\S]*$/i, "")
+            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT)\b[\s\S]*$/i, "");
+    }
+    return result.trim();
+}
+
 function formatInlineMarkdown(text) {
     if (!text) return "";
     const codeSlots = [];
@@ -1048,11 +1140,11 @@ function formatInlineMarkdown(text) {
         }
         return `\u0000CODE${idx}\u0000`;
     });
-    safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi, (_, alt, url) => {
+    safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)(?:\s+(?:&quot;[^&]*&quot;|"[^"]*"))?\)/gi, (_, alt, url) => {
         const idx = codeSlots.length;
         const cleanAlt = alt || "Image";
         codeSlots.push(
-            `<div class="my-2"><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${cleanAlt}" loading="lazy" class="max-w-full max-h-[380px] rounded-xl border border-white/10 object-contain bg-black/20" onerror="const a=this.parentElement;if(a){a.className='text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all';a.textContent='${cleanAlt.replace(/'/g, "")} (${url.replace(/'/g, "")})';}"></a></div>`
+            `<div class="my-2"><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${cleanAlt}" data-alt="${cleanAlt}" data-url="${url}" loading="lazy" class="max-w-full max-h-[380px] rounded-xl border border-white/10 object-contain bg-black/20" onerror="handleInlineImgError(this)"></a></div>`
         );
         return `\u0000CODE${idx}\u0000`;
     });
@@ -1068,12 +1160,7 @@ function formatInlineMarkdown(text) {
 
 function formatAssistantContent(rawText) {
     if (!rawText) return "";
-    rawText = String(rawText)
-        .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
-        .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|EMBED_URL)\s*:\s*(?:\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?/gi, "")
-        .replace(/`?\[{1,2}\s*(?:READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT)\s*:[^\]]+\]{1,2}`?/gi, "")
-        .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "")
-        .trim();
+    rawText = stripAstInternalTags(rawText, false);
     const regex = /```([^\n]*)\n([\s\S]*?)```/g;
     let lastIdx = 0;
     let out = "";
@@ -1621,12 +1708,20 @@ async function runAstStreamFetch(url, bodyObj) {
         rafScheduled = false;
         const targetEl = document.getElementById("astStreamTarget");
         if (targetEl) {
-            targetEl.textContent = streamText;
-            if (streamText) {
+            const visibleText = stripAstInternalTags(streamText, true);
+            targetEl.textContent = visibleText;
+            if (visibleText) {
                 const liveBox = document.getElementById("astLiveTraceBox");
                 const msgs = STATE.activeAstChat?.messages || [];
                 const lastM = msgs[msgs.length - 1];
                 if (liveBox && (!lastM || !lastM.agent_trace)) liveBox.innerHTML = "";
+            } else if (streamText) {
+                const stEl = document.getElementById("astStreamStatus");
+                if (stEl && stEl.classList.contains("hidden")) {
+                    stEl.classList.remove("hidden");
+                    stEl.classList.add("flex");
+                    stEl.innerHTML = `${ICON.spinner}<span>Araç çalıştırılıyor...</span>`;
+                }
             }
             if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
                 box.scrollTop = box.scrollHeight;

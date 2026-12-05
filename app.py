@@ -2,6 +2,8 @@ import os
 import re
 import sys
 import json
+import ast
+import html
 import math
 import uuid
 import time
@@ -14,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, parse_qs
 from flask import Flask, render_template, request, jsonify, session, send_file, send_from_directory, Response, make_response
 from dotenv import load_dotenv
 
@@ -2843,14 +2845,17 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         base += build_chat_memory_context(chat)
 
     base += (
-        "\n\n[WEB DATA, FIRECRAWL SCRAPE & URL IMAGE TOOLS ENABLED]\n"
-        "These tools work independently of the Web Search toggle. You can extract full rendered content and images from any public URL, and attach remote images directly to your chat reply or inside PDFs:\n"
-        "- Firecrawl Deep Scrape (JS-rendered clean Markdown + extracted page images — prefer this for scraping websites, articles, docs, product pages, or pulling images from a webpage): [FIRECRAWL_SCRAPE: https://example.com/page]\n"
-        "- Lightweight URL/API Fetch (fast raw JSON/CSV/HTML fetch): [FETCH_URL: https://example.com/api-or-page]\n"
-        "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
-        "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
-        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, PROACTIVELY find them using `[FIRECRAWL_SCRAPE: https://...]` or `[WEB_SEARCH: ...]` and IMMEDIATELY emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` (1–4 best direct image URLs, skipping tiny icons/logos) so the actual images render directly in chat. NEVER just paste raw image links saying 'I found them' without attaching them. If you found image URLs during a general search where the user didn't explicitly ask for photos, either attach 1–2 best images directly with `[ATTACH_IMAGE: ...]` or explicitly ask: 'Görselleri doğrudan sohbete atmamı ister misin?' (in the user's language).\n"
-        "Never wrap tool tags in markdown code blocks or backticks."
+        "\n\n[WEB SEARCH, FIRECRAWL SCRAPE & IMAGE TOOLS ENABLED]\n"
+        "These tools work at all times (even when the Web Search toggle is off). Emit exact literal tags without wrapping them in code blocks or backticks:\n"
+        "- Search Real Photos / Images: [IMAGE_SEARCH: concise search query]\n"
+        "- Live Web Search: [WEB_SEARCH: concise search query]\n"
+        "- Firecrawl Deep Page Scrape (JS-rendered clean Markdown + extracted page images): [FIRECRAWL_SCRAPE: https://full-url]\n"
+        "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): [FETCH_URL: https://full-url]\n"
+        "- Attach Real Web Image directly into Chat: [ATTACH_IMAGE: https://exact-image-url | Short Caption]\n"
+        "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}] is also accepted.)\n"
+        "TWO-STEP TOOL RULE: When you need to search the web/images or scrape a page first, output ONLY the search/scrape tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] in your response.\n"
+        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, ALWAYS use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given) and then immediately attach 1–4 best direct image URLs via [ATTACH_IMAGE: https://... | caption] so images render directly in chat. NEVER just paste raw links saying 'I found them'.\n"
+        "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask: 'Görselleri doğrudan sohbete atmamı ister misin?' (in the user's language)."
     )
 
     if auto_media:
@@ -3363,6 +3368,65 @@ def _strip_html_tags(raw_html):
     return text
 
 
+DEFAULT_FIRECRAWL_API_KEY = "fc-e97a31147c9840c3a399c38e394aecf8"
+
+
+def _get_firecrawl_api_key():
+    return (
+        DB.get("settings", {}).get("firecrawl_api_key")
+        or os.getenv("FIRECRAWL_API_KEY")
+        or DEFAULT_FIRECRAWL_API_KEY
+    ).strip()
+
+
+def _clean_extracted_url(raw_u):
+    s = html.unescape((raw_u or "").strip()).strip("<>\"'`")
+    if not s:
+        return ""
+    md_m = re.match(r'^!?\[[^\]]*\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)$', s)
+    if md_m:
+        s = (md_m.group(1) or "").strip().strip("<>\"'`")
+    s = s.replace("\\_", "_").strip()
+    if s.startswith("//"):
+        s = "https:" + s
+    elif not re.match(r'^https?://', s, re.IGNORECASE) and re.match(r'^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}(?:[/:?#].*)?$', s, re.IGNORECASE):
+        s = "https://" + s
+    try:
+        pu = urlparse(s)
+        if "duckduckgo.com" in (pu.netloc or "").lower() and "/l/" in (pu.path or ""):
+            uddg = parse_qs(pu.query).get("uddg")
+            if uddg and uddg[0]:
+                s = _clean_extracted_url(uddg[0])
+    except Exception:
+        pass
+    s = re.sub(r'[.,;\'"`]+$', '', s)
+    while s.endswith(")") and s.count(")") > s.count("("):
+        s = s[:-1]
+    return s.strip()
+
+
+def _is_likely_content_image_url(u):
+    s = (u or "").strip()
+    if not s:
+        return False
+    low = s.lower()
+    if low.startswith(("data:", "javascript:", "blob:")):
+        return False
+    if not low.startswith(("http://", "https://")):
+        return False
+    bad_substrings = (
+        "favicon", "sprite", "pixel", "1x1", "spacer", "blank.", "transparent.",
+        "logo-small", "gravatar", "emoji", "/icons/", "doubleclick",
+        "google-analytics", "adservice"
+    )
+    if any(b in low for b in bad_substrings):
+        return False
+    path_low = urlparse(s).path.lower()
+    if path_low.endswith((".svg", ".ico")):
+        return False
+    return True
+
+
 def _is_safe_public_url(url):
     """Validate URL is http(s) and does not resolve to private/loopback/link-local/reserved IPs."""
     try:
@@ -3392,46 +3456,118 @@ def _is_safe_public_url(url):
         return False
 
 
-def _extract_image_urls_from_html(raw_html, base_url, max_images=6):
+def _pick_best_srcset_url(srcset_val):
+    best_u = ""
+    best_score = -1.0
+    for part in (srcset_val or "").split(","):
+        toks = part.strip().split()
+        if not toks:
+            continue
+        cand = toks[0].strip()
+        score = 0.0
+        if len(toks) > 1:
+            desc = toks[1].strip().lower()
+            if desc.endswith("w"):
+                try:
+                    score = float(desc[:-1])
+                except Exception:
+                    pass
+            elif desc.endswith("x"):
+                try:
+                    score = float(desc[:-1]) * 1000.0
+                except Exception:
+                    pass
+        if score >= best_score:
+            best_score = score
+            best_u = cand
+    return best_u
+
+
+def _extract_image_urls_from_html(raw_html, base_url, max_images=12):
     found = []
     seen = set()
     if not raw_html:
         return found
 
     def _add(raw_u):
-        u = (raw_u or "").strip()
-        if not u or u.startswith("data:") or u.startswith("javascript:"):
+        u_clean = _clean_extracted_url(raw_u)
+        if not u_clean or u_clean.lower().startswith(("data:", "javascript:")):
             return
-        abs_u = urljoin(base_url, u)
-        if not abs_u.lower().startswith(("http://", "https://")):
-            return
-        low = abs_u.lower()
-        if any(skip in low for skip in ("favicon", "sprite", "pixel", "1x1", "spacer", ".svg", "logo-small")):
+        abs_u = _clean_extracted_url(urljoin(base_url, u_clean))
+        if not _is_likely_content_image_url(abs_u):
             return
         if abs_u not in seen:
             seen.add(abs_u)
             found.append(abs_u)
 
     # 1. OpenGraph / Twitter meta images first (usually highest quality hero images)
-    for m in re.finditer(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', raw_html, re.IGNORECASE):
+    for m in re.finditer(r'<meta[^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', raw_html, re.IGNORECASE):
         _add(m.group(1))
-    for m in re.finditer(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']', raw_html, re.IGNORECASE):
+    for m in re.finditer(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\']', raw_html, re.IGNORECASE):
         _add(m.group(1))
 
-    # 2. Standard <img> src / data-src
-    for m in re.finditer(r'<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']', raw_html, re.IGNORECASE):
-        _add(m.group(1))
+    # 2. Standard <img> tags (inspect full tag for dimensions, lazy attributes, srcset, src)
+    for img_m in re.finditer(r'<img\b([^>]*)>', raw_html, re.IGNORECASE | re.DOTALL):
         if len(found) >= max_images:
             break
+        attrs = img_m.group(1) or ""
+        skip_tiny = False
+        for dim_m in re.finditer(r'\b(?:width|height)\s*=\s*["\']?(\d+)(?:px)?["\']?', attrs, re.IGNORECASE):
+            try:
+                if int(dim_m.group(1)) < 60:
+                    skip_tiny = True
+                    break
+            except Exception:
+                pass
+        if skip_tiny:
+            continue
+
+        cand_u = ""
+        for attr_name in ("data-original", "data-lazy-src", "data-src"):
+            am = re.search(rf'\b{attr_name}\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', attrs, re.IGNORECASE)
+            if am:
+                cand_u = (am.group(1) or am.group(2) or "").strip()
+                if cand_u and not cand_u.startswith("data:"):
+                    break
+        if not cand_u or cand_u.startswith("data:"):
+            ss_m = re.search(r'\b(?:data-srcset|srcset)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', attrs, re.IGNORECASE)
+            if ss_m:
+                cand_u = _pick_best_srcset_url(ss_m.group(1) or ss_m.group(2) or "")
+        if not cand_u or cand_u.startswith("data:"):
+            src_m = re.search(r'\bsrc\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', attrs, re.IGNORECASE)
+            if src_m:
+                cand_u = (src_m.group(1) or src_m.group(2) or "").strip()
+        if cand_u:
+            _add(cand_u)
 
     return found[:max_images]
 
 
-def fetch_web_data_payload(url, max_chars=4000, include_images=True):
-    """Fetch web page or JSON/text API data safely; returns text summary (with discovered image URLs for HTML)."""
-    clean_url = (url or "").strip()
+def _extract_image_urls_from_markdown(md_text, base_url, max_images=12):
+    found = []
+    seen = set()
+    if not md_text:
+        return found
+    for m in re.finditer(r'!\[[^\]]*\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)', md_text):
+        raw_u = _clean_extracted_url(m.group(1) or "")
+        if not raw_u or raw_u.lower().startswith(("data:", "javascript:")):
+            continue
+        abs_u = _clean_extracted_url(urljoin(base_url, raw_u))
+        if not _is_likely_content_image_url(abs_u):
+            continue
+        if abs_u not in seen:
+            seen.add(abs_u)
+            found.append(abs_u)
+            if len(found) >= max_images:
+                break
+    return found
+
+
+def _fetch_web_data_with_images(url, max_chars=4000, include_images=True):
+    """Fetch web page or JSON/text API data safely; returns (text_summary, image_urls)."""
+    clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
-        return ""
+        return "", []
     try:
         resp = requests.get(
             clean_url,
@@ -3439,12 +3575,12 @@ def fetch_web_data_payload(url, max_chars=4000, include_images=True):
             stream=True,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-                "Accept": "text/html,application/json,text/plain,application/xml,*/*;q=0.8"
+                "Accept": "text/html,application/json,text/plain,application/xml,*/*;q=0.8",
+                "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
             }
         )
         if resp.status_code != 200:
-            return ""
-        # Cap downloaded body to 512 KB
+            return "", []
         chunks = []
         total = 0
         for ch in resp.iter_content(chunk_size=16384):
@@ -3460,147 +3596,359 @@ def fetch_web_data_payload(url, max_chars=4000, include_images=True):
         text_raw = raw_bytes.decode(encoding, errors="replace")
 
         if "json" in ctype or text_raw.lstrip().startswith(("{", "[")):
-            return text_raw[:max_chars]
+            return text_raw[:max_chars], []
         if "text/plain" in ctype or "csv" in ctype or "xml" in ctype:
-            return text_raw[:max_chars]
+            return text_raw[:max_chars], []
 
         body_txt = _strip_html_tags(text_raw)[:max_chars]
+        imgs = []
         if include_images:
-            imgs = _extract_image_urls_from_html(text_raw, clean_url, max_images=6)
+            imgs = _extract_image_urls_from_html(text_raw, resp.url or clean_url, max_images=12)
             if imgs:
-                body_txt += "\n\n[Discovered Page Image URLs (usable in ATTACH_IMAGE or EMBED_URL)]:\n" + "\n".join(f"- {u}" for u in imgs)
-        return body_txt
+                body_txt += "\n\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE or EMBED_URL)]:\n" + "\n".join(f"- {u}" for u in imgs)
+        return body_txt, imgs
     except Exception:
-        return ""
+        return "", []
+
+
+def fetch_web_data_payload(url, max_chars=4000, include_images=True):
+    """Fetch web page or JSON/text API data safely; returns text summary (with discovered image URLs for HTML)."""
+    txt, _ = _fetch_web_data_with_images(url, max_chars=max_chars, include_images=include_images)
+    return txt
 
 
 def scrape_web_page(url, max_chars=3500):
     return fetch_web_data_payload(url, max_chars=max_chars, include_images=True)
 
 
-DEFAULT_FIRECRAWL_API_KEY = "fc-e97a31147c9840c3a399c38e394aecf8"
+def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_images=True, source="firecrawl_v2"):
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    title = str(meta.get("title") or "").strip()
+    desc = str(meta.get("description") or "").strip()
+    md = str(data.get("markdown") or "").strip()
+    html_str = str(data.get("html") or data.get("rawHtml") or "")
+
+    parts = []
+    if title:
+        parts.append(f"Title: {title}")
+    if desc:
+        parts.append(f"Description: {desc}")
+    parts.append(f"Source URL: {clean_url}")
+    if md:
+        parts.append(f"\n[Scraped Content (Markdown)]:\n{md[:max_chars]}")
+
+    imgs = []
+    if include_images:
+        seen = set()
+
+        def _add_img(raw_candidate):
+            u = _clean_extracted_url(urljoin(clean_url, _clean_extracted_url(raw_candidate)))
+            if _is_likely_content_image_url(u) and u not in seen:
+                seen.add(u)
+                imgs.append(u)
+
+        for k in ("ogImage", "twitterImage", "og:image", "og:image:secure_url", "twitter:image"):
+            val = meta.get(k)
+            if isinstance(val, str) and val.strip():
+                _add_img(val)
+        native_imgs = data.get("images")
+        if isinstance(native_imgs, list):
+            for entry in native_imgs:
+                if isinstance(entry, str):
+                    _add_img(entry)
+                elif isinstance(entry, dict):
+                    _add_img(entry.get("url") or entry.get("src") or entry.get("imageUrl") or "")
+        for u in _extract_image_urls_from_markdown(md, clean_url, max_images=12):
+            _add_img(u)
+        for u in _extract_image_urls_from_html(html_str, clean_url, max_images=12):
+            _add_img(u)
+
+        imgs = imgs[:12]
+        if imgs:
+            parts.append(
+                "\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE)]:\n"
+                + "\n".join(f"- {u}" for u in imgs)
+            )
+
+    text_out = "\n".join(parts).strip()
+    return {"text": text_out, "images": imgs, "source": source, "error": ""}
 
 
-def _extract_image_urls_from_markdown(md_text, base_url, max_images=8):
-    found = []
-    seen = set()
-    if not md_text:
-        return found
-    for m in re.finditer(r'!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)', md_text):
-        raw_u = (m.group(1) or "").strip()
-        if not raw_u or raw_u.startswith("data:") or raw_u.startswith("javascript:"):
-            continue
-        abs_u = urljoin(base_url, raw_u)
-        low = abs_u.lower()
-        if not low.startswith(("http://", "https://")):
-            continue
-        if any(skip in low for skip in ("favicon", "sprite", "pixel", "1x1", "spacer", ".svg")):
-            continue
-        if abs_u not in seen:
-            seen.add(abs_u)
-            found.append(abs_u)
-            if len(found) >= max_images:
-                break
-    return found
-
-
-def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content=True):
+def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True):
     """
     Independent Firecrawl web scraping & image extraction tool.
-    Renders JavaScript pages via Firecrawl /v1/scrape, extracts clean Markdown content,
-    page metadata, and discovered image URLs usable in [ATTACH_IMAGE] or [[EMBED_URL]].
+    Tries Firecrawl /v2/scrape (with markdown + images + html), falls back to /v1/scrape,
+    and finally falls back to direct HTTP scraping.
+    Returns dict: {"text", "images", "source", "error"}.
     """
-    clean_url = (url or "").strip()
+    clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
-        return ""
+        return {"text": "", "images": [], "source": "invalid", "error": "Invalid or restricted URL."}
 
-    fc_key = (
-        DB.get("settings", {}).get("firecrawl_api_key")
-        or os.getenv("FIRECRAWL_API_KEY")
-        or DEFAULT_FIRECRAWL_API_KEY
-    ).strip()
+    fc_key = _get_firecrawl_api_key()
+    fc_headers = {
+        "Authorization": f"Bearer {fc_key}",
+        "Content-Type": "application/json",
+    }
+    last_err = ""
 
+    # Attempt 1: Firecrawl v2 /scrape
     try:
-        formats = ["markdown", "html"] if include_images else ["markdown"]
-        resp = requests.post(
-            "https://api.firecrawl.dev/v1/scrape",
-            headers={
-                "Authorization": f"Bearer {fc_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "url": clean_url,
-                "formats": formats,
-                "onlyMainContent": bool(only_main_content),
-                "timeout": 25000,
-            },
-            timeout=30,
-        )
+        v2_body = {
+            "url": clean_url,
+            "formats": ["markdown", "images", "html"] if include_images else ["markdown"],
+            "onlyMainContent": bool(only_main_content),
+            "removeBase64Images": True,
+            "blockAds": True,
+            "timeout": 25000,
+        }
+        resp = requests.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=30)
         if resp.status_code == 200:
             payload = resp.json() if resp.content else {}
             if payload.get("success") and isinstance(payload.get("data"), dict):
-                data = payload["data"]
-                meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
-                title = str(meta.get("title") or "").strip()
-                desc = str(meta.get("description") or "").strip()
-                md = str(data.get("markdown") or "").strip()
-                html = str(data.get("html") or "")
+                res = _format_firecrawl_scrape_result(payload["data"], clean_url, max_chars=max_chars, include_images=include_images, source="firecrawl_v2")
+                if res["text"]:
+                    return res
+            else:
+                last_err = str(payload.get("error") or "Firecrawl v2 returned empty data.")
+        else:
+            last_err = f"HTTP {resp.status_code}"
+            print(f"[FIRECRAWL v2->v1 fallback]: {clean_url} -> {last_err}")
+    except Exception as e:
+        last_err = str(e)
+        print(f"[FIRECRAWL v2->v1 fallback]: {clean_url} -> {last_err}")
 
-                parts = []
-                if title:
-                    parts.append(f"Title: {title}")
-                if desc:
-                    parts.append(f"Description: {desc}")
-                parts.append(f"Source URL: {clean_url}")
-                if md:
-                    parts.append(f"\n[Scraped Content (Markdown)]:\n{md[:max_chars]}")
+    # Attempt 2: Firecrawl v1 /scrape fallback
+    try:
+        v1_body = {
+            "url": clean_url,
+            "formats": ["markdown", "html"] if include_images else ["markdown"],
+            "onlyMainContent": bool(only_main_content),
+            "timeout": 25000,
+        }
+        resp1 = requests.post("https://api.firecrawl.dev/v1/scrape", headers=fc_headers, json=v1_body, timeout=30)
+        if resp1.status_code == 200:
+            payload1 = resp1.json() if resp1.content else {}
+            if payload1.get("success") and isinstance(payload1.get("data"), dict):
+                res1 = _format_firecrawl_scrape_result(payload1["data"], clean_url, max_chars=max_chars, include_images=include_images, source="firecrawl_v1")
+                if res1["text"]:
+                    return res1
+        else:
+            last_err = f"v1 HTTP {resp1.status_code}"
+    except Exception as e:
+        last_err = str(e)
 
-                if include_images:
-                    imgs = []
-                    seen = set()
-                    for k in ("ogImage", "twitterImage", "og:image", "twitter:image"):
-                        val = meta.get(k)
-                        if isinstance(val, str) and val.strip():
-                            absu = urljoin(clean_url, val.strip())
-                            if absu.lower().startswith(("http://", "https://")) and absu not in seen:
-                                seen.add(absu)
-                                imgs.append(absu)
-                    for u in _extract_image_urls_from_markdown(md, clean_url, max_images=8):
-                        if u not in seen:
-                            seen.add(u)
-                            imgs.append(u)
-                    for u in _extract_image_urls_from_html(html, clean_url, max_images=8):
-                        if u not in seen:
-                            seen.add(u)
-                            imgs.append(u)
-                    if imgs:
-                        parts.append(
-                            "\n[Firecrawl Extracted Image URLs (usable in ATTACH_IMAGE or EMBED_URL)]:\n"
-                            + "\n".join(f"- {u}" for u in imgs[:10])
-                        )
+    # Attempt 3: Direct HTTP fallback
+    txt_fb, imgs_fb = _fetch_web_data_with_images(clean_url, max_chars=max_chars, include_images=include_images)
+    if txt_fb or imgs_fb:
+        return {"text": txt_fb, "images": imgs_fb, "source": "http_fallback", "error": ""}
+    return {"text": "", "images": [], "source": "failed", "error": last_err or "Could not scrape URL."}
 
-                out = "\n".join(parts).strip()
-                if out:
-                    return out
+
+def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content=True):
+    """Backward-compatible wrapper returning formatted scrape text."""
+    return firecrawl_scrape_rich(
+        url, max_chars=max_chars, include_images=include_images, only_main_content=only_main_content
+    ).get("text", "")
+
+
+def firecrawl_search(query, sources=None, limit=6):
+    """
+    Search the web and/or images via Firecrawl /v2/search.
+    Returns {"web": [...], "images": [...], "error": "..."}.
+    """
+    q = (query or "").strip()
+    if not q:
+        return {"web": [], "images": [], "error": "Empty query."}
+    fc_key = _get_firecrawl_api_key()
+    src_objs = [{"type": s} if isinstance(s, str) else s for s in (sources or ["web", "images"])]
+    payload = {
+        "query": q[:480],
+        "sources": src_objs,
+        "limit": max(1, min(int(limit or 6), 20)),
+        "timeout": 25000,
+    }
+    web_out = []
+    img_out = []
+    seen_web = set()
+    seen_imgs = set()
+    try:
+        resp = requests.post(
+            "https://api.firecrawl.dev/v2/search",
+            headers={"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            err_msg = f"Firecrawl search HTTP {resp.status_code}"
+            print(f"[FIRECRAWL SEARCH WARN]: {q[:60]} -> {err_msg}")
+            return {"web": [], "images": [], "error": err_msg}
+        body = resp.json() if resp.content else {}
+        data = body.get("data")
+        if isinstance(data, dict):
+            for it in (data.get("web") or []):
+                if not isinstance(it, dict):
+                    continue
+                u = _clean_extracted_url(it.get("url") or "")
+                if not u or u in seen_web:
+                    continue
+                seen_web.add(u)
+                snip = str(it.get("description") or it.get("snippet") or (it.get("markdown") or "")[:300]).strip()
+                web_out.append({
+                    "title": str(it.get("title") or u)[:160],
+                    "url": u,
+                    "snippet": snip[:350],
+                })
+            for it in (data.get("images") or []):
+                if not isinstance(it, dict):
+                    continue
+                iu = _clean_extracted_url(it.get("imageUrl") or it.get("url") or "")
+                if not _is_likely_content_image_url(iu) or iu in seen_imgs:
+                    continue
+                w_dim = it.get("imageWidth") or it.get("width")
+                h_dim = it.get("imageHeight") or it.get("height")
+                try:
+                    if (w_dim is not None and int(w_dim) < 120) or (h_dim is not None and int(h_dim) < 120):
+                        continue
+                except Exception:
+                    pass
+                seen_imgs.add(iu)
+                img_out.append({
+                    "url": iu,
+                    "title": str(it.get("title") or "")[:100],
+                    "source_url": _clean_extracted_url(it.get("url") or ""),
+                    "width": w_dim,
+                    "height": h_dim,
+                })
+        elif isinstance(data, list):
+            for it in data:
+                if not isinstance(it, dict):
+                    continue
+                u = _clean_extracted_url(it.get("url") or "")
+                if not u or u in seen_web:
+                    continue
+                seen_web.add(u)
+                snip = str(it.get("description") or (it.get("markdown") or "")[:300]).strip()
+                web_out.append({"title": str(it.get("title") or u)[:160], "url": u, "snippet": snip[:350]})
+        return {"web": web_out, "images": img_out, "error": ""}
+    except Exception as e:
+        print(f"[FIRECRAWL SEARCH ERR]: {e}")
+        return {"web": [], "images": [], "error": sanitize_user_error(e)}
+
+
+def search_wikimedia_images(query, limit=6):
+    """Search Wikimedia Commons API for verified free real photos."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    out = []
+    try:
+        resp = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrnamespace": 6,
+                "gsrsearch": q,
+                "gsrlimit": min(max(int(limit or 6) * 3, 6), 18),
+                "prop": "imageinfo",
+                "iiprop": "url|mime|size",
+                "iiurlwidth": 1280,
+                "format": "json",
+            },
+            headers={"User-Agent": "AethelStudio/1.0 (https://aethel.app)"},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return []
+        pages = ((resp.json() or {}).get("query") or {}).get("pages") or {}
+        for _, page in pages.items():
+            iis = page.get("imageinfo") or []
+            if not iis:
+                continue
+            ii = iis[0]
+            mime = (ii.get("mime") or "").lower()
+            if mime not in ("image/jpeg", "image/png", "image/webp"):
+                continue
+            width = int(ii.get("width") or 0)
+            if width and width < 200:
+                continue
+            iu = _clean_extracted_url(ii.get("thumburl") or ii.get("url") or "")
+            if not _is_likely_content_image_url(iu):
+                continue
+            title_clean = re.sub(r'^File:', '', str(page.get("title") or ""), flags=re.IGNORECASE)
+            title_clean = re.sub(r'\.[a-z0-9]{2,5}$', '', title_clean, flags=re.IGNORECASE).replace("_", " ").strip()
+            out.append({
+                "url": iu,
+                "title": title_clean[:100] or "Wikimedia Photo",
+                "source_url": _clean_extracted_url(ii.get("descriptionurl") or ""),
+            })
+            if len(out) >= limit:
+                break
     except Exception:
         pass
-
-    # Fallback to lightweight direct HTTP scraper if Firecrawl endpoint fails/times out
-    return fetch_web_data_payload(clean_url, max_chars=max_chars, include_images=include_images)
+    return out
 
 
-def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, _depth=0):
+def search_images_web(query, limit=6):
+    """
+    Search for verified direct real image URLs across Firecrawl Image Search,
+    Wikimedia Commons fallback, and scraped top search results.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    combined = []
+    seen = set()
+
+    def _add_items(items):
+        for it in items:
+            iu = _clean_extracted_url(it.get("url") or "")
+            if not _is_likely_content_image_url(iu) or iu in seen:
+                continue
+            seen.add(iu)
+            combined.append({
+                "url": iu,
+                "title": str(it.get("title") or "").strip()[:100],
+                "source_url": str(it.get("source_url") or "").strip(),
+            })
+            if len(combined) >= limit:
+                return True
+        return False
+
+    # Step 1: Firecrawl /v2/search images
+    fc_res = firecrawl_search(q, sources=["images"], limit=max(limit * 2, 10))
+    if _add_items(fc_res.get("images") or []):
+        return combined[:limit]
+
+    # Step 2: Wikimedia Commons if fewer than 2 images found
+    if len(combined) < 2:
+        wiki_res = search_wikimedia_images(q, limit=limit)
+        if _add_items(wiki_res):
+            return combined[:limit]
+
+    # Step 3: If still empty, search web pages and extract og:image / HTML images from top 2
+    if not combined:
+        web_res = search_yandex_web(q, max_results=3)
+        for wr in web_res[:2]:
+            pg_url = _clean_extracted_url(wr.get("url") or "")
+            if not pg_url:
+                continue
+            _, page_imgs = _fetch_web_data_with_images(pg_url, max_chars=1500, include_images=True)
+            wrapped = [{"url": u, "title": wr.get("title", ""), "source_url": pg_url} for u in page_imgs]
+            if _add_items(wrapped):
+                break
+
+    return combined[:limit]
+
+
+def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0):
     """
     Safely download an image from a public http(s) URL, validate with Pillow,
     and return (raw_bytes, mime, data_url, error_str).
     Includes Referer header retries and og:image extraction if the URL is an HTML page.
     """
-    import html as _html
-    clean_url = _html.unescape((url or "").strip()).strip("<>\"'`")
-    clean_url = clean_url.replace("\\_", "_")
-    if clean_url.startswith("//"):
-        clean_url = "https:" + clean_url
-    clean_url = re.sub(r'[),.;]+$', '', clean_url)
+    clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
         return None, "", "", "Invalid or restricted image URL."
 
@@ -3608,9 +3956,9 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, _depth=0):
     origin_ref = f"{parsed_u.scheme}://{parsed_u.netloc}/" if parsed_u.netloc else ""
     ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     header_attempts = [
-        {"User-Agent": ua, "Accept": "image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8", "Referer": origin_ref},
-        {"User-Agent": ua, "Accept": "image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8"},
-        {"User-Agent": ua, "Accept": "image/*,*/*;q=0.8", "Referer": "https://www.google.com/"},
+        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8", "Referer": origin_ref},
+        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8"},
+        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Referer": "https://www.google.com/"},
     ]
 
     last_err = "Could not fetch image."
@@ -3643,8 +3991,8 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, _depth=0):
                 if not og_m:
                     og_m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\']', html_txt, re.IGNORECASE)
                 if og_m:
-                    og_url = urljoin(resp.url or clean_url, _html.unescape(og_m.group(1).strip()))
-                    return fetch_web_image_bytes(og_url, max_bytes=max_bytes, _depth=_depth + 1)
+                    og_url = _clean_extracted_url(urljoin(resp.url or clean_url, html.unescape(og_m.group(1).strip())))
+                    return fetch_web_image_bytes(og_url, max_bytes=max_bytes, min_dim=min_dim, _depth=_depth + 1)
                 last_err = "URL returned an HTML page without an og:image."
                 continue
 
@@ -3666,6 +4014,8 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, _depth=0):
             ImageFile.LOAD_TRUNCATED_IMAGES = True
             im = Image.open(BytesIO(raw))
             im.load()
+            if im.size[0] < min_dim or im.size[1] < min_dim:
+                return None, "", "", "Image dimensions too small (tracking pixel)."
             if im.mode not in ("RGB", "RGBA"):
                 im = im.convert("RGBA" if "A" in im.mode else "RGB")
             if max(im.size) > 2048:
@@ -3690,6 +4040,12 @@ def search_yandex_web(query, max_results=6):
     q = (query or "").strip()
     if not q:
         return []
+
+    # Step 1: Firecrawl /v2/search (reliable & avoids datacenter CAPTCHAs)
+    fc = firecrawl_search(q, sources=["web"], limit=max_results)
+    if fc.get("web"):
+        return fc["web"][:max_results]
+
     results = []
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -3700,15 +4056,14 @@ def search_yandex_web(query, max_results=6):
             r = requests.get(domain, params={"text": q, "lr": "11508"}, headers=headers, timeout=8)
             if r.status_code != 200:
                 continue
-            html = r.text
-            # Parse Yandex organic result blocks
-            blocks = re.findall(r'<li[^>]*class="[^"]*serp-item[^"]*"[^>]*>(.*?)</li>', html, re.S)
+            html_body = r.text
+            blocks = re.findall(r'<li[^>]*class="[^"]*serp-item[^"]*"[^>]*>(.*?)</li>', html_body, re.S)
             for blk in blocks:
                 link_m = re.search(r'<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>', blk, re.S)
                 if not link_m:
                     continue
-                href = link_m.group(1)
-                if "yandex." in href and "/clck/" not in href:
+                href = _clean_extracted_url(link_m.group(1))
+                if not href or ("yandex." in href and "/clck/" not in href):
                     continue
                 title = _strip_html_tags(link_m.group(2))
                 snip_m = re.search(r'class="[^"]*(?:OrganicTextContentSpan|text-container|extended-text)[^"]*"[^>]*>(.*?)</div>', blk, re.S)
@@ -3729,8 +4084,11 @@ def search_yandex_web(query, max_results=6):
             links = re.findall(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
             snips = re.findall(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
             for idx, (href, t_html) in enumerate(links[:max_results]):
+                clean_href = _clean_extracted_url(href)
+                if not clean_href:
+                    continue
                 snip = _strip_html_tags(snips[idx]) if idx < len(snips) else ""
-                results.append({"title": _strip_html_tags(t_html)[:160], "url": href, "snippet": snip[:350]})
+                results.append({"title": _strip_html_tags(t_html)[:160], "url": clean_href, "snippet": snip[:350]})
     except Exception:
         pass
     return results
@@ -3740,20 +4098,32 @@ def build_web_search_context(query_text):
     q = (query_text or "").strip()
     if not q:
         return ""
-    lines = ["\n\n[WEB ARAMA MOTORU: YANDEX — CANLI SONUÇLAR]"]
+    lines = ["\n\n[WEB ARAMA & FIRECRAWL — CANLI SONUÇLAR]"]
     urls = re.findall(r'https?://[^\s<>"\']+', q)
     for u in urls[:2]:
-        scraped = scrape_web_page(u)
+        scraped = firecrawl_scrape(u, max_chars=3500, include_images=True)
         if scraped:
             lines.append(f"Sayfa İçeriği ({u}):\n{scraped}")
 
-    results = search_yandex_web(q, max_results=6)
+    fc = firecrawl_search(q, sources=["web", "images"], limit=5)
+    results = fc.get("web") or []
+    imgs = fc.get("images") or []
+    if not results:
+        results = search_yandex_web(q, max_results=6)
+
     if results:
         for i, item in enumerate(results, 1):
             lines.append(f"{i}. {item['title']}\n   URL: {item['url']}\n   Özet: {item['snippet']}")
     else:
         lines.append("Arama sonucu bulunamadı; mevcut bilginle yanıtla ancak asla 'web araması yapamıyorum' deme.")
-    lines.append("Talimat: Yukarıdaki Yandex arama sonuçlarını kullanarak güncel ve doğru yanıt ver. Asla 'I cannot perform web searches' veya 'web araması yapamıyorum' deme.")
+
+    if imgs:
+        lines.append("\n[Discovered Web Image URLs (usable directly in ATTACH_IMAGE)]:")
+        for im in imgs[:6]:
+            cap = f" ({im['title']})" if im.get("title") else ""
+            lines.append(f"- {im['url']}{cap}")
+
+    lines.append("Talimat: Yukarıdaki canlı arama sonuçlarını kullanarak güncel ve doğru yanıt ver. Asla 'I cannot perform web searches' veya 'web araması yapamıyorum' deme.")
     return "\n".join(lines)
 
 
@@ -3876,7 +4246,273 @@ def _parse_tag_payload(raw):
                 return obj
         except Exception:
             pass
+        # Fix trailing commas before } or ] and retry JSON
+        fixed = re.sub(r',\s*([}\]])', r'\1', raw)
+        try:
+            obj = json.loads(fixed)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        # Fallback for Python-style single-quoted dict literals
+        try:
+            obj = ast.literal_eval(raw)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
     return {"prompt": raw}
+
+
+def _iter_tool_tag_matches(text, tag_names):
+    """
+    Scan text for `[TAG: payload]`, `[[TAG: payload]]`, or backtick-wrapped variants,
+    properly handling nested `{...}` and `[...]` brackets inside payloads.
+    Yields (full_match, tag_name_upper, inner_payload).
+    """
+    if not text or not tag_names:
+        return
+    names_alt = "|".join(re.escape(t) for t in tag_names)
+    open_pat = re.compile(rf'`?(\[{{1,2}})\s*({names_alt})\s*:', re.IGNORECASE)
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = open_pat.search(text, pos)
+        if not m:
+            break
+        start_idx = m.start()
+        open_brackets = len(m.group(1))
+        tag_up = m.group(2).upper()
+        i = m.end()
+        brace_depth = 0
+        bracket_depth = 0
+        in_str = False
+        str_ch = ""
+        esc = False
+        found_end = -1
+        inner_end = -1
+
+        while i < n:
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == str_ch:
+                    in_str = False
+            else:
+                if ch in ('"', "'"):
+                    in_str = True
+                    str_ch = ch
+                elif ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    if brace_depth > 0:
+                        brace_depth -= 1
+                elif ch == "[":
+                    bracket_depth += 1
+                elif ch == "]":
+                    if brace_depth == 0 and bracket_depth == 0:
+                        inner_end = i
+                        if open_brackets == 2 and i + 1 < n and text[i + 1] == "]":
+                            found_end = i + 2
+                        else:
+                            found_end = i + 1
+                        if found_end < n and text[found_end] == "`":
+                            found_end += 1
+                        break
+                    elif bracket_depth > 0:
+                        bracket_depth -= 1
+            i += 1
+
+        if found_end != -1:
+            yield (text[start_idx:found_end], tag_up, text[m.end():inner_end].strip())
+            pos = found_end
+        else:
+            pos = m.end()
+
+
+def _extract_urls_from_attach_inner(raw_inner):
+    """
+    Extract [(clean_url, caption), ...] from an ATTACH_IMAGE / FETCH_IMAGE payload.
+    Handles JSON dicts, single-quoted dicts, pipe-separated `url | caption`,
+    Markdown links `[cap](url)`, and malformed JSON with unescaped quotes.
+    """
+    raw = (raw_inner or "").strip()
+    if not raw:
+        return []
+    out = []
+    seen = set()
+
+    def _add(u, cap=""):
+        cu = _clean_extracted_url(u)
+        if cu and cu.lower().startswith(("http://", "https://")) and cu not in seen:
+            seen.add(cu)
+            out.append((cu, str(cap or "").strip()))
+
+    if raw.startswith("{"):
+        pl = _parse_tag_payload(raw)
+        if isinstance(pl, dict) and set(pl.keys()) != {"prompt"}:
+            cap = str(pl.get("caption") or pl.get("title") or pl.get("alt") or pl.get("label") or "").strip()
+            for list_k in ("urls", "image_urls", "images"):
+                val_l = pl.get(list_k)
+                if isinstance(val_l, list):
+                    for item in val_l:
+                        if isinstance(item, str):
+                            _add(item, cap)
+                        elif isinstance(item, dict):
+                            _add(
+                                item.get("url") or item.get("image_url") or item.get("src") or item.get("href") or item.get("link") or "",
+                                item.get("caption") or item.get("title") or cap,
+                            )
+            for single_k in ("url", "image_url", "src", "href", "link"):
+                if isinstance(pl.get(single_k), str):
+                    _add(pl.get(single_k), cap)
+
+    if not out and not raw.startswith("{"):
+        parts = raw.split("|", 1)
+        left = parts[0].strip()
+        cap = parts[1].strip().strip('"').strip("'") if len(parts) > 1 else ""
+        if not cap:
+            md_l = re.match(r'^!?\[([^\]]*)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)$', left)
+            if md_l:
+                cap = (md_l.group(1) or "").strip()
+        _add(left, cap)
+
+    # Crucial fallback: broken JSON (e.g. unescaped Turkish quotes inside caption) or mixed text
+    if not out:
+        cap_m = re.search(r'"(?:caption|title|alt|label)"\s*:\s*"([^"\n]{0,160})"', raw, re.IGNORECASE)
+        fallback_cap = cap_m.group(1).strip() if cap_m else ""
+        for u_raw in re.findall(r'https?://[^\s"\'<>\]}]+', raw, re.IGNORECASE):
+            _add(u_raw, fallback_cap)
+
+    return out
+
+
+def _extract_value_from_tool_inner(raw_inner, prefer_url=False):
+    raw = (raw_inner or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("{"):
+        pl = _parse_tag_payload(raw)
+        if isinstance(pl, dict):
+            keys = ("url", "href", "link", "query", "q", "prompt", "file_id", "mem_id", "id") if prefer_url else ("query", "q", "url", "file_id", "mem_id", "id", "prompt")
+            for k in keys:
+                v = pl.get(k)
+                if isinstance(v, str) and v.strip():
+                    return _clean_extracted_url(v) if prefer_url else v.strip().strip('"').strip("'")
+            if prefer_url and isinstance(pl.get("urls"), list) and pl["urls"]:
+                return _clean_extracted_url(str(pl["urls"][0]))
+    if prefer_url:
+        cleaned = _clean_extracted_url(raw.split("|", 1)[0])
+        if cleaned:
+            return cleaned
+    return raw.strip().strip('"').strip("'")
+
+
+def _extract_tool_tags(text):
+    """
+    Tolerant parser for autonomous tool tags (single/double brackets, optional backticks, JSON or plain).
+    Returns dict with lists: image_searches, web_searches, firecrawl_urls, fetch_urls, read_files, read_memories.
+    """
+    res = {
+        "image_searches": [],
+        "web_searches": [],
+        "firecrawl_urls": [],
+        "fetch_urls": [],
+        "read_files": [],
+        "read_memories": [],
+    }
+    if not text:
+        return res
+    seen = {k: set() for k in res}
+
+    def _push(bucket, val):
+        v = (val or "").strip()
+        if v and v not in seen[bucket]:
+            seen[bucket].add(v)
+            res[bucket].append(v)
+
+    tag_list = (
+        "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
+        "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
+        "FIRECRAWL_SCRAPE", "FIRECRAWL",
+        "FETCH_URL", "WEB_SCRAPE",
+        "READ_FILE", "READ_MEMORY",
+    )
+    for _, tag_up, inner in _iter_tool_tag_matches(text, tag_list):
+        if tag_up in ("IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES"):
+            _push("image_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
+        elif tag_up in ("WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB"):
+            _push("web_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
+        elif tag_up in ("FIRECRAWL_SCRAPE", "FIRECRAWL"):
+            # Handle JSON with "urls": [...] too
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                if isinstance(pl.get("urls"), list):
+                    for u_item in pl["urls"]:
+                        cu = _clean_extracted_url(str(u_item))
+                        if cu.lower().startswith(("http://", "https://")):
+                            _push("firecrawl_urls", cu)
+                    continue
+            cand = _extract_value_from_tool_inner(inner, prefer_url=True)
+            if cand.lower().startswith(("http://", "https://")):
+                _push("firecrawl_urls", cand)
+            else:
+                q_fallback = _extract_value_from_tool_inner(inner, prefer_url=False)
+                if q_fallback:
+                    _push("web_searches", q_fallback)
+        elif tag_up in ("FETCH_URL", "WEB_SCRAPE"):
+            cand = _extract_value_from_tool_inner(inner, prefer_url=True)
+            if cand.lower().startswith(("http://", "https://")):
+                _push("fetch_urls", cand)
+        elif tag_up == "READ_FILE":
+            fid = _extract_value_from_tool_inner(inner, prefer_url=False)
+            if re.match(r'^[a-zA-Z0-9_\-]+$', fid):
+                _push("read_files", fid)
+        elif tag_up == "READ_MEMORY":
+            mid = _extract_value_from_tool_inner(inner, prefer_url=False)
+            if re.match(r'^[a-zA-Z0-9_\-]+$', mid):
+                _push("read_memories", mid)
+    return res
+
+
+def _user_explicitly_requested_web_photos(user_text):
+    ut = (user_text or "").strip().lower()
+    if not ut:
+        return False
+    # Do not treat explicit AI art creation prompts as real web photo requests
+    ai_create_words = (
+        "çiz", "ciz", "oluştur", "olustur", "üret", "uret",
+        "generate ", "create ", "draw ", "paint ", "render ", "ai art", "illustration"
+    )
+    if any(w in ut for w in ai_create_words):
+        return False
+    photo_nouns = (
+        "fotoğraf", "fotograf", "foto ", "fotolar", "fotoğraflar", "fotograflar",
+        "resim", "resimler", "resmi", "görsel", "gorsel", "görseller", "gorseller",
+        "photo", "photos", "picture", "pictures", "pic ", "pics", "image", "images"
+    )
+    return any(n in ut for n in photo_nouns) or bool(re.search(r'\b(foto|pic|pics|photo|image|resim|görsel|gorsel)\b', ut))
+
+
+def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_query=""):
+    if not reply and not discovered_image_urls:
+        return False
+    reply_upper = (reply or "").upper()
+    if any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")):
+        return True
+    if re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply or "", re.IGNORECASE):
+        return True
+    if discovered_image_urls:
+        clean_rep = (reply or "")
+        for du in discovered_image_urls:
+            if du and du in clean_rep:
+                return True
+        if _user_explicitly_requested_web_photos(user_query):
+            return True
+    return False
 
 
 def _resolve_session_image_url(chat, file_id="", source_url=""):
@@ -3953,7 +4589,7 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
     return (cleaned + "\n\n" + tag).strip() if cleaned else tag
 
 
-def process_assistant_auto_media(user, chat, reply):
+def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query=""):
     """
     Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
     parallel multi-image generation (default singular, capped at max_images_per_turn),
@@ -4339,26 +4975,28 @@ def process_assistant_auto_media(user, chat, reply):
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
-    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: {...}], [FETCH_IMAGE: ...], ![alt](https://...), or direct image URLs
-    attach_img_pat = re.compile(r'`?\[{1,2}\s*(?:ATTACH_IMAGE|FETCH_IMAGE)\s*:\s*(\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?', re.IGNORECASE)
-    attach_matches = list(attach_img_pat.finditer(clean_reply))
-    md_img_pat = re.compile(r'!\[([^\]]*)\]\((https?://[^)\s]+)(?:\s+"[^"]*")?\)', re.IGNORECASE)
+    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: ...], ![alt](https://...), direct URLs, or discovered image fallback
+    attach_matches = list(_iter_tool_tag_matches(clean_reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
+    md_img_pat = re.compile(r'!\[([^\]]*)\]\((https?://(?:[^\s()]+|\([^\s()]*\))+)(?:\s+"[^"]*")?\)', re.IGNORECASE)
     md_img_matches = list(md_img_pat.finditer(clean_reply))
     direct_img_pat = re.compile(r'(https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?)', re.IGNORECASE)
     direct_img_matches = list(direct_img_pat.finditer(clean_reply))
+    discovered_list = [_clean_extracted_url(u) for u in (discovered_image_urls or []) if _clean_extracted_url(u)]
+    has_ai_image = any(g.get("type") == "image" for g in generated_files)
 
-    if attach_matches or md_img_matches or direct_img_matches:
+    if attach_matches or md_img_matches or direct_img_matches or discovered_list:
         fetched_count = 0
         seen_urls = set()
         max_web_attach = max(4, int(max_imgs or 4))
+        failed_attaches = []
 
         def _attach_one_remote(img_url, cap):
             nonlocal fetched_count
             if fetched_count >= max_web_attach:
-                return
-            clean_u = (img_url or "").strip()
+                return False, "Limit reached."
+            clean_u = _clean_extracted_url(img_url)
             if not clean_u.lower().startswith(("http://", "https://")) or clean_u in seen_urls:
-                return
+                return False, "Duplicate or invalid URL."
             seen_urls.add(clean_u)
             w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(clean_u)
             if w_bytes and w_data_url:
@@ -4380,58 +5018,68 @@ def process_assistant_auto_media(user, chat, reply):
                     "url": public_url, "title": title_lbl, "size_kb": size_kb
                 })
                 fetched_count += 1
+                return True, ""
+            err_str = w_err or "Could not fetch image."
+            failed_attaches.append({"url": clean_u, "error": err_str})
+            return False, err_str
 
-        for am in attach_matches:
-            raw_inner = (am.group(1) or "").strip()
-            items_to_fetch = []
-            if raw_inner.startswith("{"):
-                pl = _parse_tag_payload(raw_inner)
-                if isinstance(pl.get("urls"), list):
-                    for u in pl["urls"]:
-                        if isinstance(u, str) and u.strip():
-                            items_to_fetch.append((u.strip(), str(pl.get("caption") or pl.get("title") or "").strip()))
-                elif pl.get("url"):
-                    items_to_fetch.append((str(pl.get("url")).strip(), str(pl.get("caption") or pl.get("title") or "").strip()))
-            else:
-                parts = raw_inner.split("|", 1)
-                u_str = parts[0].strip().strip('"').strip("'")
-                cap_str = parts[1].strip() if len(parts) > 1 else ""
-                if u_str:
-                    items_to_fetch.append((u_str, cap_str))
-
+        for full_tag, _, raw_inner in attach_matches:
+            items_to_fetch = _extract_urls_from_attach_inner(raw_inner)
             failed_fallbacks = []
             for img_url, cap in items_to_fetch:
                 if fetched_count >= max_web_attach:
                     break
                 yield ("status", "Fetching image from URL...")
-                before_cnt = fetched_count
-                _attach_one_remote(img_url, cap)
-                if fetched_count == before_cnt and img_url.lower().startswith(("http://", "https://")):
+                ok_att, _ = _attach_one_remote(img_url, cap)
+                if not ok_att and img_url.lower().startswith(("http://", "https://")):
                     lbl = (cap or "Image").replace("[", "").replace("]", "")
                     failed_fallbacks.append(f"![{lbl}]({img_url})")
 
             replacement_txt = "\n".join(failed_fallbacks) if failed_fallbacks else ""
-            clean_reply = clean_reply.replace(am.group(0), replacement_txt, 1)
+            clean_reply = clean_reply.replace(full_tag, replacement_txt, 1)
 
         for mm in md_img_matches:
             if fetched_count >= max_web_attach:
                 break
             cap = (mm.group(1) or "").strip()
-            img_url = (mm.group(2) or "").strip()
+            img_url = _clean_extracted_url(mm.group(2) or "")
+            if not img_url or img_url in seen_urls:
+                continue
             yield ("status", "Attaching web image...")
-            before_cnt = fetched_count
-            _attach_one_remote(img_url, cap)
-            if fetched_count > before_cnt:
+            ok_att, _ = _attach_one_remote(img_url, cap)
+            if ok_att:
                 clean_reply = clean_reply.replace(mm.group(0), "", 1)
 
         for dm in direct_img_matches:
             if fetched_count >= max_web_attach:
                 break
-            img_url = (dm.group(1) or "").strip()
-            if img_url in seen_urls:
+            img_url = _clean_extracted_url(dm.group(1) or "")
+            if not img_url or img_url in seen_urls:
                 continue
             yield ("status", "Attaching web image...")
             _attach_one_remote(img_url, "")
+
+        # Discovered URLs match pass (catches extensionless CDN URLs like Unsplash/Pexels/Wikimedia mentioned in reply)
+        for du in discovered_list:
+            if fetched_count >= max_web_attach:
+                break
+            if du in seen_urls or du not in clean_reply:
+                continue
+            yield ("status", "Attaching web image...")
+            _attach_one_remote(du, "")
+
+        # Auto-attach safety net when user explicitly requested real photos and discovered URLs exist
+        if fetched_count == 0 and not has_ai_image and discovered_list and _user_explicitly_requested_web_photos(user_query):
+            for du in discovered_list:
+                if fetched_count >= min(3, max_web_attach):
+                    break
+                if du in seen_urls:
+                    continue
+                yield ("status", "Attaching web photo...")
+                _attach_one_remote(du, "")
+
+        if attach_matches or failed_attaches:
+            yield ("attach_report", {"attached": fetched_count, "failed": failed_attaches})
 
     yield ("result", (clean_reply.strip(), generated_files))
 
@@ -4445,15 +5093,16 @@ def build_agent_mode_instructions(max_imgs=4, max_steps=10):
         "2. DYNAMIC GOAL CHECKLIST (`[GOALS: ...]`): Manage your sub-goals live! Add goals, mark them `active`, tick completed ones `done`, cross out failed ones `failed`, or delete obsolete ones `remove`:\n"
         "   `[GOALS: [{\"id\":\"g1\",\"text\":\"Kaynakları araştır\",\"status\":\"done\"}, {\"id\":\"g2\",\"text\":\"Görseli ekle\",\"status\":\"active\"}, {\"id\":\"g3\",\"text\":\"Gereksiz adım\",\"status\":\"remove\"}]]`\n"
         "3. REASONING & SELF-ERROR REPORTS: Think inside `[THOUGHT]...[/THOUGHT]`. Whenever a tool fails, returns empty data, or you spot a mistake in your own output, emit `[ERROR_REPORT: short explanation of the issue and your fix]` or `[REPORT: brief note]` and retry.\n"
-        "4. AUTONOMOUS TOOLS (results return in `[OBSERVATION]`):\n"
-        "   - Firecrawl Deep Web Scrape & Image Extractor (independent from web search; JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
+        "4. AUTONOMOUS TOOLS (results return in `[OBSERVATION]` — NEVER emit `[FINAL_ANSWER]` on the same step as a search/scrape/read tool!):\n"
+        "   - Search Real Photos / Images (returns verified direct image URLs): `[IMAGE_SEARCH: concise search query]`\n"
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
+        "   - Firecrawl Deep Web Scrape & Image Extractor (JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
         "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]`\n"
-        "   - Attach Remote Web Image by URL as Chat Attachment: `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Optional title\"}]`\n"
+        "   - Attach Remote Web Image by URL directly as Chat Attachment: `[ATTACH_IMAGE: https://exact-url | Short Caption]`\n"
         "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
         "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
         f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
-        "5. FINAL DELIVERY: Once your goals are verified and completed, mark remaining goals `done` via `[GOALS: ...]` if helpful, and wrap your clean user-facing reply in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+        "5. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include any `[ATTACH_IMAGE: https://exact-url | Short Caption]` needed inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
 
@@ -4464,11 +5113,15 @@ def _clean_agent_final_text(text):
     out = m.group(1) if m else text
     out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[(?:HEADLINE|ERROR_REPORT|REPORT):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
+    for full_tag, _, _ in list(_iter_tool_tag_matches(out, (
+        "HEADLINE", "ERROR_REPORT", "REPORT",
+        "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
+        "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
+        "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL",
+        "READ_FILE", "READ_MEMORY"
+    ))):
+        out = out.replace(full_tag, "")
     out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[WEB_SEARCH:\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[(?:WEB_SCRAPE|FETCH_URL|FIRECRAWL_SCRAPE|FIRECRAWL):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
-    out = re.sub(r'\[(?:READ_FILE|READ_MEMORY):\s*[^\]]+\]', '', out, flags=re.IGNORECASE)
     return sanitize_model_leak(out).strip()
 
 
@@ -4544,10 +5197,19 @@ def run_assistant_agent_loop(
     total_out = 0
     used_model = model_obj
     generated_files_all = []
+    discovered_image_urls = []
+    discovered_seen = set()
     media_gen_calls = 0
     pdf_gen_calls = 0
     final_reply = ""
     last_step_reply = ""
+
+    def _remember_discovered_imgs(urls):
+        for u in (urls or []):
+            cu = _clean_extracted_url(u)
+            if _is_likely_content_image_url(cu) and cu not in discovered_seen:
+                discovered_seen.add(cu)
+                discovered_image_urls.append(cu)
 
     state = {
         "active": True,
@@ -4641,25 +5303,38 @@ def run_assistant_agent_loop(
 
         yield _emit_state()
 
-        # Check explicit [FINAL_ANSWER] or tool triggers
+        # Check explicit [FINAL_ANSWER] or tolerant autonomous tool triggers
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
-        firecrawl_urls = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
-        web_searches = re.findall(r'\[WEB_SEARCH:\s*([^\]]+)\]', step_reply, re.IGNORECASE)
-        web_scrapes = re.findall(r'\[(?:WEB_SCRAPE|FETCH_URL):\s*(https?://[^\s\]]+)\]', step_reply, re.IGNORECASE)
-        read_files = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
-        read_memories = re.findall(r'\[READ_MEMORY:\s*([a-zA-Z0-9_\-]+)\]', step_reply, re.IGNORECASE)
-        has_web_img_tag = any(tag in step_reply.upper() for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', step_reply, re.IGNORECASE))
-        has_media_tag = has_web_img_tag or any(tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+        tags = _extract_tool_tags(step_reply)
+        image_searches = tags["image_searches"]
+        firecrawl_urls = tags["firecrawl_urls"]
+        web_searches = tags["web_searches"]
+        web_scrapes = tags["fetch_urls"]
+        read_files = tags["read_files"]
+        read_memories = tags["read_memories"]
+        has_discovery_tools = bool(
+            image_searches or firecrawl_urls or web_searches or web_scrapes or read_files or read_memories
+        )
+        has_web_img_tag = _reply_needs_web_image_processing(
+            step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref
+        )
+        has_media_tag = has_web_img_tag or any(
+            tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")
+        )
 
-        if has_final_tag or (not firecrawl_urls and not web_searches and not web_scrapes and not read_files and not read_memories and not has_media_tag) or step == max_steps:
+        if (has_final_tag and not has_discovery_tools) or (not has_discovery_tools and not has_media_tag) or step == max_steps:
             candidate = _clean_agent_final_text(step_reply)
             cand_up = candidate.upper()
-            cand_has_web_img = any(tag in cand_up for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)', candidate, re.IGNORECASE))
+            cand_has_web_img = _reply_needs_web_image_processing(candidate, discovered_image_urls, u_txt_ref)
             cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if cand_has_web_img or (auto_media and cand_has_auto_media):
                 state["headline"] = "Medya ve PDF çıktıları hazırlanıyor..."
                 yield _emit_state()
-                for kind, payload in process_assistant_auto_media(user, chat, candidate):
+                for kind, payload in process_assistant_auto_media(
+                    user, chat, candidate,
+                    discovered_image_urls=discovered_image_urls,
+                    user_query=u_txt_ref
+                ):
                     if kind == "status":
                         state["headline"] = str(payload)[:125]
                         yield _emit_state()
@@ -4669,7 +5344,6 @@ def run_assistant_agent_loop(
                         if new_files:
                             _push_log(step, "tool", f"{len(new_files)} dosya/medya üretildi", ", ".join(f.get("title", f.get("type", "")) for f in new_files))
             final_reply = _clean_agent_final_text(candidate)
-            # Mark any remaining active goals done on clean completion
             for g in state["goals"]:
                 if g.get("status") == "active":
                     g["status"] = "done"
@@ -4682,18 +5356,43 @@ def run_assistant_agent_loop(
         obs_texts = []
         obs_parts = []
 
+        for iq in image_searches[:3]:
+            iq_clean = iq.strip()
+            if not iq_clean:
+                continue
+            state["headline"] = f"Görseller aranıyor: {iq_clean[:50]}..."
+            yield _emit_state()
+            img_hits = search_images_web(iq_clean, limit=6)
+            if img_hits:
+                _remember_discovered_imgs([x["url"] for x in img_hits])
+                formatted_imgs = "\n".join(
+                    f"  {idx+1}. {x['url']}" + (f" | {x['title']}" if x.get("title") else "")
+                    for idx, x in enumerate(img_hits)
+                )
+                obs_texts.append(
+                    f"[IMAGE_SEARCH '{iq_clean}'] (Direct verified image URLs — emit [ATTACH_IMAGE: https://exact-url | Short Caption] in your answer):\n{formatted_imgs}"
+                )
+                save_chat_memory_artifact(chat, "image_search", iq_clean, formatted_imgs)
+                _push_log(step, "tool", f"Görsel araması: {len(img_hits)} görsel bulundu", iq_clean)
+            else:
+                obs_texts.append(f"[IMAGE_SEARCH '{iq_clean}']: No direct image URLs found.")
+                _push_log(step, "error", "Görsel araması sonuç vermedi", iq_clean)
+
         for fu in firecrawl_urls[:3]:
             fu_clean = fu.strip()
             state["headline"] = f"Web sayfası derinlemesine taranıyor: {fu_clean[:50]}..."
             yield _emit_state()
-            fc_res = firecrawl_scrape(fu_clean, max_chars=6000, include_images=True)
+            fc_rich = firecrawl_scrape_rich(fu_clean, max_chars=6000, include_images=True)
+            fc_res = fc_rich.get("text") or ""
+            _remember_discovered_imgs(fc_rich.get("images"))
             if fc_res:
-                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']:\n{fc_res}")
+                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}'] ({fc_rich.get('source', 'firecrawl')}):\n{fc_res}")
                 save_chat_memory_artifact(chat, "firecrawl", fu_clean, fc_res)
-                _push_log(step, "tool", f"Firecrawl kazıma tamamlandı", fu_clean)
+                _push_log(step, "tool", f"Firecrawl kazıma tamamlandı ({len(fc_rich.get('images') or [])} görsel)", fu_clean)
             else:
-                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Could not scrape URL content.")
-                _push_log(step, "error", "Firecrawl kazıma başarısız", f"URL okunamadı: {fu_clean}")
+                err_note = fc_rich.get("error") or "Could not scrape URL content."
+                obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Failed — {err_note}")
+                _push_log(step, "error", "Firecrawl kazıma başarısız", f"{fu_clean} ({err_note})")
 
         for q in web_searches[:3]:
             q_clean = q.strip()
@@ -4701,12 +5400,21 @@ def run_assistant_agent_loop(
                 continue
             state["headline"] = f"Web araması yapılıyor: {q_clean[:55]}..."
             yield _emit_state()
-            res = search_yandex_web(q_clean, max_results=5)
-            if res:
-                formatted = "\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in res)
+            fc_s = firecrawl_search(q_clean, sources=["web", "images"], limit=5)
+            res = fc_s.get("web") or search_yandex_web(q_clean, max_results=5)
+            fc_imgs = fc_s.get("images") or []
+            if fc_imgs:
+                _remember_discovered_imgs([x["url"] for x in fc_imgs])
+            if res or fc_imgs:
+                chunk_lines = []
+                if res:
+                    chunk_lines.append("\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in res))
+                if fc_imgs:
+                    chunk_lines.append("  [Extracted Image URLs (usable in ATTACH_IMAGE)]:\n" + "\n".join(f"  - {im['url']}" for im in fc_imgs[:5]))
+                formatted = "\n".join(chunk_lines)
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']:\n{formatted}")
                 save_chat_memory_artifact(chat, "web_search", q_clean, formatted)
-                _push_log(step, "tool", f"Web araması: {len(res)} sonuç", q_clean)
+                _push_log(step, "tool", f"Web araması: {len(res)} web, {len(fc_imgs)} görsel", q_clean)
             else:
                 obs_texts.append(f"[WEB_SEARCH '{q_clean}']: No results found.")
                 _push_log(step, "error", "Web araması sonuç vermedi", q_clean)
@@ -4715,7 +5423,8 @@ def run_assistant_agent_loop(
             u_clean = u.strip()
             state["headline"] = f"Web verisi çekiliyor: {u_clean[:55]}..."
             yield _emit_state()
-            scraped = fetch_web_data_payload(u_clean, max_chars=4000, include_images=True)
+            scraped, scraped_imgs = _fetch_web_data_with_images(u_clean, max_chars=4000, include_images=True)
+            _remember_discovered_imgs(scraped_imgs)
             if scraped:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']:\n{scraped}")
                 save_chat_memory_artifact(chat, "url_fetch", u_clean, scraped)
@@ -4752,7 +5461,7 @@ def run_assistant_agent_loop(
                     obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
                     _push_log(step, "error", "Dosya ID bulunamadı", rfid)
 
-        if (auto_media and has_media_tag) or has_web_img_tag:
+        if (auto_media and has_media_tag) or _reply_needs_web_image_processing(step_reply, None, ""):
             wants_pdf = "GENERATE_PDF" in step_reply.upper()
             wants_img = any(t in step_reply.upper() for t in ("GENERATE_IMAGE", "EDIT_IMAGE", "GENERATE_VIDEO"))
             budget_ok = True
@@ -4770,10 +5479,13 @@ def run_assistant_agent_loop(
                 yield _emit_state()
                 step_cleaned_media = step_reply
                 new_files = []
+                attach_rep = {}
                 for kind, payload in process_assistant_auto_media(user, chat, step_reply):
                     if kind == "status":
                         state["headline"] = str(payload)[:125]
                         yield _emit_state()
+                    elif kind == "attach_report":
+                        attach_rep = payload or {}
                     elif kind == "result":
                         step_cleaned_media, new_files = payload
                 if wants_pdf:
@@ -4788,6 +5500,10 @@ def run_assistant_agent_loop(
                     ]
                     obs_texts.append("[MEDIA/PDF EXECUTION SUCCEEDED]:\n" + "\n".join(summary_lines))
                     _push_log(step, "tool", f"{len(new_files)} medya/PDF başarıyla oluşturuldu", "; ".join(f.get("title", "")[:40] for f in new_files))
+                if attach_rep.get("failed") and not new_files:
+                    fail_lines = "; ".join(f"{x.get('url', '')[:60]} ({x.get('error', '')})" for x in attach_rep["failed"][:3])
+                    obs_texts.append(f"[ATTACH_IMAGE FAILED]: Could not download remote image(s): {fail_lines}. Try different image URLs from your search/scrape results or run [IMAGE_SEARCH: ...].")
+                    _push_log(step, "error", "Görsel URL indirilemedi", fail_lines[:300])
                 if any(err_tok in step_cleaned_media for err_tok in ("failed", "error", "Failed", "Error", "limit")):
                     obs_texts.append(f"[MEDIA/PDF FEEDBACK]: {step_cleaned_media[:400]}")
                     _push_log(step, "error", "Medya/PDF uyarısı", step_cleaned_media[:300])
@@ -4797,9 +5513,9 @@ def run_assistant_agent_loop(
         agent_msgs.append({"role": "assistant", "content": step_reply})
         obs_header = "[OBSERVATION]\n" + ("\n\n".join(obs_texts) if obs_texts else "No tool output.")
         if step >= max_steps - 1:
-            obs_header += "\n\n[INSTRUCTION]: This is your final step. Update any remaining `[GOALS: ...]` to `done` or `failed`, report any issues briefly, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user."
+            obs_header += "\n\n[INSTRUCTION]: This is your final step. Update any remaining `[GOALS: ...]` to `done` or `failed`, report any issues briefly, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user (and include `[ATTACH_IMAGE: https://exact-url | Short Caption]` if you want images attached)."
         else:
-            obs_header += "\n\n[INSTRUCTION]: Emit `[HEADLINE: ...]`, update `[GOALS: ...]` (tick `done`, cross `failed`, `remove` obsolete, add new), critique/fix any errors with `[ERROR_REPORT: ...]` inside `[THOUGHT]...[/THOUGHT]`, run further tools if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]`."
+            obs_header += "\n\n[INSTRUCTION]: Emit `[HEADLINE: ...]`, update `[GOALS: ...]` (tick `done`, cross `failed`, `remove` obsolete, add new), critique/fix any errors with `[ERROR_REPORT: ...]` inside `[THOUGHT]...[/THOUGHT]`, run further tools if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]` (include `[ATTACH_IMAGE: https://exact-url | Short Caption]` inside `[FINAL_ANSWER]` if images should attach now)."
 
         if obs_parts:
             agent_msgs.append({"role": "user", "content": [{"type": "text", "text": obs_header}] + obs_parts})
@@ -4808,8 +5524,203 @@ def run_assistant_agent_loop(
 
     if not final_reply:
         final_reply = _clean_agent_final_text(last_step_reply)
+        if _reply_needs_web_image_processing(final_reply, discovered_image_urls, u_txt_ref):
+            for kind, payload in process_assistant_auto_media(
+                user, chat, final_reply,
+                discovered_image_urls=discovered_image_urls,
+                user_query=u_txt_ref
+            ):
+                if kind == "result":
+                    final_reply, extra_files = payload
+                    generated_files_all.extend(extra_files)
+            final_reply = _clean_agent_final_text(final_reply)
     state["active"] = False
     yield ("result", (final_reply, generated_files_all, total_in, total_out, used_model, state))
+
+
+def _run_non_agent_tool_passes(
+    user, chat, prompt_msgs, initial_reply, active_model,
+    temperature=None, max_tokens=None, venice_override=None,
+    image_detail="auto", max_passes=3
+):
+    """
+    Multi-pass autonomous tool executor for Normal Mode and Regenerate.
+    Supports chained [IMAGE_SEARCH], [WEB_SEARCH], [FIRECRAWL_SCRAPE], [FETCH_URL], [READ_FILE], [READ_MEMORY].
+    Yields: ("status", str) | ("reset_stream", True) | ("delta", str)
+         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls))
+    """
+    reply = initial_reply
+    add_in = 0
+    add_out = 0
+    conv_msgs = list(prompt_msgs)
+    session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+    mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
+    executed_keys = set()
+    discovered_image_urls = []
+    discovered_seen = set()
+
+    def _remember_imgs(urls):
+        for u in (urls or []):
+            cu = _clean_extracted_url(u)
+            if _is_likely_content_image_url(cu) and cu not in discovered_seen:
+                discovered_seen.add(cu)
+                discovered_image_urls.append(cu)
+
+    for pass_idx in range(max_passes):
+        tags = _extract_tool_tags(reply)
+        if not any(tags.values()):
+            break
+
+        tool_parts = []
+        loaded_any = False
+
+        for iq in tags["image_searches"][:2]:
+            key = ("img", iq.lower())
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", f"Görseller aranıyor ({iq[:40]})...")
+            img_hits = search_images_web(iq, limit=6)
+            if img_hits:
+                _remember_imgs([x["url"] for x in img_hits])
+                formatted = "\n".join(
+                    f"  {idx+1}. {x['url']}" + (f" | {x['title']}" if x.get("title") else "")
+                    for idx, x in enumerate(img_hits)
+                )
+                tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}'] (Verified direct image URLs):\n{formatted}"})
+                save_chat_memory_artifact(chat, "image_search", iq, formatted)
+            else:
+                tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}']: No direct image URLs found."})
+            loaded_any = True
+
+        for wq in tags["web_searches"][:2]:
+            key = ("web", wq.lower())
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", f"Web araması yapılıyor ({wq[:40]})...")
+            fc_s = firecrawl_search(wq, sources=["web", "images"], limit=5)
+            w_res = fc_s.get("web") or search_yandex_web(wq, max_results=5)
+            w_imgs = fc_s.get("images") or []
+            if w_imgs:
+                _remember_imgs([x["url"] for x in w_imgs])
+            lines_w = []
+            if w_res:
+                lines_w.append("\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in w_res))
+            if w_imgs:
+                lines_w.append("  [Extracted Image URLs (usable in ATTACH_IMAGE)]:\n" + "\n".join(f"  - {im['url']}" for im in w_imgs[:5]))
+            if lines_w:
+                txt_w = "\n".join(lines_w)
+                tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}']:\n{txt_w}"})
+                save_chat_memory_artifact(chat, "web_search", wq, txt_w)
+            else:
+                tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}']: No results found."})
+            loaded_any = True
+
+        for fcu in tags["firecrawl_urls"][:3]:
+            key = ("fc", fcu)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", f"Firecrawl ile sayfa taranıyor ({fcu[:40]})...")
+            fc_rich = firecrawl_scrape_rich(fcu, max_chars=6000, include_images=True)
+            _remember_imgs(fc_rich.get("images"))
+            if fc_rich.get("text"):
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}']:\n{fc_rich['text']}"})
+                save_chat_memory_artifact(chat, "firecrawl", fcu, fc_rich["text"])
+            else:
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}']: Could not scrape content ({fc_rich.get('error') or 'unavailable'})."})
+            loaded_any = True
+
+        for fu in tags["fetch_urls"][:3]:
+            key = ("fetch", fu)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", f"Web verisi çekiliyor ({fu[:42]})...")
+            scraped, scraped_imgs = _fetch_web_data_with_images(fu, max_chars=4000, include_images=True)
+            _remember_imgs(scraped_imgs)
+            if scraped:
+                tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']:\n{scraped}"})
+                save_chat_memory_artifact(chat, "url_fetch", fu, scraped)
+            else:
+                tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']: Could not fetch content."})
+            loaded_any = True
+
+        for rfid in tags["read_files"][:3]:
+            key = ("rf", rfid)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            frec = session_by_id.get(rfid.strip())
+            if frec:
+                part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
+                if part:
+                    if frec.get("kind") == "image":
+                        tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {rfid} — {frec.get('name')}]"})
+                    tool_parts.append(part)
+                    loaded_any = True
+
+        for mid in tags["read_memories"][:3]:
+            key = ("rm", mid)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            mrec = mem_by_id.get(mid.strip())
+            if mrec:
+                tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
+                loaded_any = True
+
+        if not loaded_any:
+            break
+
+        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"]):
+            yield ("status", "Reading memory / session file...")
+
+        if pass_idx == max_passes - 1:
+            hdr_txt = (
+                "Here are the fetched results and direct image URLs above. "
+                "Do NOT emit IMAGE_SEARCH, WEB_SEARCH, FIRECRAWL_SCRAPE, FETCH_URL, READ_FILE, or READ_MEMORY again. "
+                "Now give your complete final answer to the user, and immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] "
+                "for 1-4 best verified image URLs if showing photos."
+            )
+        else:
+            hdr_txt = (
+                "Here are the requested results and verified image URLs. "
+                "If you need to inspect one of the found page URLs, you may emit [FIRECRAWL_SCRAPE: https://...]; "
+                "otherwise answer the user completely now and immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] "
+                "for 1-4 best verified image URLs you want rendered in chat."
+            )
+
+        conv_msgs = conv_msgs + [
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": [{"type": "text", "text": hdr_txt}] + tool_parts}
+        ]
+        usage_p = {}
+        meta_p = {"used_model": active_model}
+        parts_p = []
+        yield ("reset_stream", True)
+        for delta_p in _stream_llm_with_vision_fallback(
+            conv_msgs,
+            active_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            venice_params_override=venice_override,
+            usage_out=usage_p,
+            meta_out=meta_p
+        ):
+            if meta_p.get("needs_reset"):
+                meta_p["needs_reset"] = False
+                parts_p.clear()
+                yield ("reset_stream", True)
+            parts_p.append(delta_p)
+            yield ("delta", delta_p)
+        active_model = meta_p.get("used_model") or active_model
+        reply = sanitize_model_leak(strip_thinking_tags("".join(parts_p))).strip()
+        add_in += int(usage_p.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
+        add_out += int(usage_p.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+    yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls))
 
 
 
@@ -4969,81 +5880,23 @@ def api_assistant_send_stream():
             total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
-            # Module 3: On-demand [READ_FILE: file_id], [READ_MEMORY: mem_id], [FIRECRAWL_SCRAPE: https://...], and [FETCH_URL: https://...] tool pass
-            read_matches = re.findall(r'\[READ_FILE:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
-            read_mem_matches = re.findall(r'\[READ_MEMORY:\s*([a-zA-Z0-9_\-]+)\]', reply, re.IGNORECASE)
-            firecrawl_matches = re.findall(r'\[(?:FIRECRAWL_SCRAPE|FIRECRAWL):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
-            fetch_matches = re.findall(r'\[(?:FETCH_URL|WEB_SCRAPE):\s*(https?://[^\s\]]+)\]', reply, re.IGNORECASE)
-            if read_matches or read_mem_matches or firecrawl_matches or fetch_matches:
-                session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
-                mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
-                tool_parts = [{"type": "text", "text": "Here are the requested session file(s), archived memory, Firecrawl scraped content/images, and/or live web data. Now answer the user's request completely (you may also use [ATTACH_IMAGE: {\"url\": \"...\", \"caption\": \"...\"}] or [[EMBED_URL: ...]] inside PDFs if needed, without emitting READ_FILE, READ_MEMORY, FIRECRAWL_SCRAPE, or FETCH_URL again):"}]
-                loaded_any = False
-                for rfid in read_matches[:3]:
-                    frec = session_by_id.get(rfid.strip())
-                    if frec:
-                        part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
-                        if part:
-                            if frec.get("kind") == "image":
-                                tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {rfid} — {frec.get('name')}]"})
-                            tool_parts.append(part)
-                            loaded_any = True
-                for mid in read_mem_matches[:3]:
-                    mrec = mem_by_id.get(mid.strip())
-                    if mrec:
-                        tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
-                        loaded_any = True
-                for fcu in firecrawl_matches[:3]:
-                    fcu_clean = fcu.strip()
-                    yield f"data: {json.dumps({'status': f'Firecrawl scraping ({fcu_clean[:40]})...'}, ensure_ascii=False)}\n\n"
-                    fc_res = firecrawl_scrape(fcu_clean, max_chars=6000, include_images=True)
-                    if fc_res:
-                        tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']:\n{fc_res}"})
-                        save_chat_memory_artifact(chat, "firecrawl", fcu_clean, fc_res)
-                    else:
-                        tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu_clean}']: Could not scrape content."})
-                    loaded_any = True
-                for fu in fetch_matches[:3]:
-                    fu_clean = fu.strip()
-                    yield f"data: {json.dumps({'status': f'Fetching web data ({fu_clean[:42]})...'}, ensure_ascii=False)}\n\n"
-                    scraped = fetch_web_data_payload(fu_clean, max_chars=4000, include_images=True)
-                    if scraped:
-                        tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']:\n{scraped}"})
-                        save_chat_memory_artifact(chat, "url_fetch", fu_clean, scraped)
-                        loaded_any = True
-                    else:
-                        tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu_clean}']: Could not fetch content."})
-                        loaded_any = True
-                if loaded_any:
-                    if (read_matches or read_mem_matches) and not fetch_matches and not firecrawl_matches:
-                        yield f"data: {json.dumps({'status': 'Reading memory / session file...'}, ensure_ascii=False)}\n\n"
-                    pass2_msgs = list(prompt_msgs) + [
-                        {"role": "assistant", "content": reply},
-                        {"role": "user", "content": tool_parts}
-                    ]
-                    usage_out2 = {}
-                    meta_out2 = {"used_model": active_model}
-                    reply2_parts = []
+            discovered_image_urls = []
+            for kind, payload in _run_non_agent_tool_passes(
+                user, chat, prompt_msgs, reply, active_model,
+                temperature=temperature, max_tokens=max_tokens,
+                venice_override=venice_override, image_detail=image_detail,
+                max_passes=3
+            ):
+                if kind == "status":
+                    yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                    for delta2 in _stream_llm_with_vision_fallback(
-                        pass2_msgs,
-                        active_model,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        venice_params_override=venice_override,
-                        usage_out=usage_out2,
-                        meta_out=meta_out2
-                    ):
-                        if meta_out2.get("needs_reset"):
-                            meta_out2["needs_reset"] = False
-                            reply2_parts.clear()
-                            yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                        reply2_parts.append(delta2)
-                        yield f"data: {json.dumps({'delta': delta2}, ensure_ascii=False)}\n\n"
-                    active_model = meta_out2.get("used_model") or active_model
-                    reply = sanitize_model_leak(strip_thinking_tags("".join(reply2_parts))).strip()
-                    total_in += int(usage_out2.get("prompt_tokens") or pricing_engine.estimate_tokens(pass2_msgs))
-                    total_out += int(usage_out2.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+                elif kind == "delta":
+                    yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "result":
+                    reply, active_model, add_in, add_out, discovered_image_urls = payload
+                    total_in += add_in
+                    total_out += add_out
 
             # Uncensored fallback check if response refused/censored
             if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(content, reply):
@@ -5076,7 +5929,7 @@ def api_assistant_send_stream():
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE))
+            has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, content)
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
@@ -5084,7 +5937,11 @@ def api_assistant_send_stream():
                     reply = recovered
                     has_media_tag = True
             if has_web_img_tag or (auto_media and has_media_tag):
-                for kind, payload in process_assistant_auto_media(user, chat, reply):
+                for kind, payload in process_assistant_auto_media(
+                    user, chat, reply,
+                    discovered_image_urls=discovered_image_urls,
+                    user_query=content
+                ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
@@ -5345,6 +6202,7 @@ def api_assistant_regenerate_stream(chat_id):
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
     agent_mode = bool(data.get("agent_mode", False))
+    image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     custom_system = (data.get("system_prompt") or "").strip()
@@ -5458,6 +6316,24 @@ def api_assistant_regenerate_stream(chat_id):
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
+            discovered_image_urls = []
+            for kind, payload in _run_non_agent_tool_passes(
+                user, chat, prompt_msgs, reply, active_model,
+                temperature=temperature, max_tokens=max_tokens,
+                venice_override=venice_override, image_detail=image_detail,
+                max_passes=3
+            ):
+                if kind == "status":
+                    yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "reset_stream":
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                elif kind == "delta":
+                    yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "result":
+                    reply, active_model, add_in, add_out, discovered_image_urls = payload
+                    in_tok += add_in
+                    out_tok += add_out
+
             if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(last_user_q, reply):
                 yield f"data: {json.dumps({'status': 'Filtre tespit edildi — filtresiz yedek modele geçiliyor...'}, ensure_ascii=False)}\n\n"
                 fb_reply, fb_usage, fb_model = _run_uncensored_fallback_chain(
@@ -5485,7 +6361,7 @@ def api_assistant_regenerate_stream(chat_id):
 
             generated_files = []
             reply_upper = reply.upper()
-            has_web_img_tag = any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE")) or bool(re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE))
+            has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, last_user_q)
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag:
                 last_user_txt = ""
@@ -5498,7 +6374,11 @@ def api_assistant_regenerate_stream(chat_id):
                     reply = recovered
                     has_media_tag = True
             if has_web_img_tag or (auto_media and has_media_tag):
-                for kind, payload in process_assistant_auto_media(user, chat, reply):
+                for kind, payload in process_assistant_auto_media(
+                    user, chat, reply,
+                    discovered_image_urls=discovered_image_urls,
+                    user_query=last_user_q
+                ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
