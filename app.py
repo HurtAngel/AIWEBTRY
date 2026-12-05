@@ -2849,7 +2849,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Lightweight URL/API Fetch (fast raw JSON/CSV/HTML fetch): [FETCH_URL: https://example.com/api-or-page]\n"
         "- Attach Remote Image by URL directly as a Chat Message Attachment (never use fake Markdown `![alt](url)`): "
         "[ATTACH_IMAGE: {\"url\": \"https://example.com/photo.jpg\", \"caption\": \"Optional title\"}]\n"
-        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, PROACTIVELY find them using `[FIRECRAWL_SCRAPE: https://...]` (if a URL is given or found) and immediately emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` so the actual images render directly in chat. NEVER ask the user to name a tool or just list text links.\n"
+        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, PROACTIVELY find them using `[FIRECRAWL_SCRAPE: https://...]` or `[WEB_SEARCH: ...]` and IMMEDIATELY emit `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}]` (1–4 best direct image URLs, skipping tiny icons/logos) so the actual images render directly in chat. NEVER just paste raw image links saying 'I found them' without attaching them. If you found image URLs during a general search where the user didn't explicitly ask for photos, either attach 1–2 best images directly with `[ATTACH_IMAGE: ...]` or explicitly ask: 'Görselleri doğrudan sohbete atmamı ister misin?' (in the user's language).\n"
         "Never wrap tool tags in markdown code blocks or backticks."
     )
 
@@ -3589,60 +3589,101 @@ def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content
     return fetch_web_data_payload(clean_url, max_chars=max_chars, include_images=include_images)
 
 
-def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024):
+def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, _depth=0):
     """
     Safely download an image from a public http(s) URL, validate with Pillow,
     and return (raw_bytes, mime, data_url, error_str).
+    Includes Referer header retries and og:image extraction if the URL is an HTML page.
     """
-    clean_url = (url or "").strip()
+    import html as _html
+    clean_url = _html.unescape((url or "").strip()).strip("<>\"'`")
+    clean_url = clean_url.replace("\\_", "_")
+    if clean_url.startswith("//"):
+        clean_url = "https:" + clean_url
+    clean_url = re.sub(r'[),.;]+$', '', clean_url)
     if not _is_safe_public_url(clean_url):
         return None, "", "", "Invalid or restricted image URL."
-    try:
-        resp = requests.get(
-            clean_url,
-            timeout=12,
-            stream=True,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
-            }
-        )
-        if resp.status_code != 200:
-            return None, "", "", f"Image URL returned HTTP {resp.status_code}."
-        chunks = []
-        total = 0
-        for ch in resp.iter_content(chunk_size=32768):
-            if not ch:
-                continue
-            chunks.append(ch)
-            total += len(ch)
-            if total > max_bytes:
-                return None, "", "", "Remote image exceeds 10 MB limit."
-        raw = b"".join(chunks)
-        if not raw:
-            return None, "", "", "Empty image response."
 
-        from PIL import Image
-        im = Image.open(BytesIO(raw))
-        im.load()
-        if im.mode not in ("RGB", "RGBA"):
-            im = im.convert("RGBA" if "A" in im.mode else "RGB")
-        # Cap huge dimensions for fast chat & PDF rendering
-        if max(im.size) > 2048:
-            im.thumbnail((2048, 2048))
-        out_buf = BytesIO()
-        if im.mode == "RGBA":
-            im.save(out_buf, format="PNG")
-            mime = "image/png"
-        else:
-            im.save(out_buf, format="JPEG", quality=90)
-            mime = "image/jpeg"
-        clean_bytes = out_buf.getvalue()
-        b64 = base64.b64encode(clean_bytes).decode("ascii")
-        data_url = f"data:{mime};base64,{b64}"
-        return clean_bytes, mime, data_url, None
-    except Exception as e:
-        return None, "", "", sanitize_user_error(f"Could not fetch image: {e}")
+    parsed_u = urlparse(clean_url)
+    origin_ref = f"{parsed_u.scheme}://{parsed_u.netloc}/" if parsed_u.netloc else ""
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    header_attempts = [
+        {"User-Agent": ua, "Accept": "image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8", "Referer": origin_ref},
+        {"User-Agent": ua, "Accept": "image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8"},
+        {"User-Agent": ua, "Accept": "image/*,*/*;q=0.8", "Referer": "https://www.google.com/"},
+    ]
+
+    last_err = "Could not fetch image."
+    for hdrs in header_attempts:
+        try:
+            resp = requests.get(clean_url, timeout=14, stream=True, headers=hdrs, allow_redirects=True)
+            if resp.status_code != 200:
+                last_err = f"Image URL returned HTTP {resp.status_code}."
+                continue
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "image/svg" in ctype:
+                return None, "", "", "SVG vector images cannot be rasterized directly."
+
+            # If server returned an HTML page (e.g. webpage link or Wikimedia File: page), extract og:image / twitter:image once
+            if "text/html" in ctype or "application/xhtml" in ctype:
+                if _depth >= 1:
+                    last_err = "URL points to an HTML page, not a direct image."
+                    continue
+                html_chunks = []
+                html_tot = 0
+                for ch in resp.iter_content(chunk_size=16384):
+                    if not ch:
+                        continue
+                    html_chunks.append(ch)
+                    html_tot += len(ch)
+                    if html_tot >= 262144:
+                        break
+                html_txt = b"".join(html_chunks).decode("utf-8", errors="ignore")
+                og_m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', html_txt, re.IGNORECASE)
+                if not og_m:
+                    og_m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\']', html_txt, re.IGNORECASE)
+                if og_m:
+                    og_url = urljoin(resp.url or clean_url, _html.unescape(og_m.group(1).strip()))
+                    return fetch_web_image_bytes(og_url, max_bytes=max_bytes, _depth=_depth + 1)
+                last_err = "URL returned an HTML page without an og:image."
+                continue
+
+            chunks = []
+            total = 0
+            for ch in resp.iter_content(chunk_size=32768):
+                if not ch:
+                    continue
+                chunks.append(ch)
+                total += len(ch)
+                if total > max_bytes:
+                    return None, "", "", "Remote image exceeds 10 MB limit."
+            raw = b"".join(chunks)
+            if not raw:
+                last_err = "Empty image response."
+                continue
+
+            from PIL import Image, ImageFile
+            ImageFile.LOAD_TRUNCATED_IMAGES = True
+            im = Image.open(BytesIO(raw))
+            im.load()
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGBA" if "A" in im.mode else "RGB")
+            if max(im.size) > 2048:
+                im.thumbnail((2048, 2048))
+            out_buf = BytesIO()
+            if im.mode == "RGBA":
+                im.save(out_buf, format="PNG")
+                mime = "image/png"
+            else:
+                im.save(out_buf, format="JPEG", quality=90)
+                mime = "image/jpeg"
+            clean_bytes = out_buf.getvalue()
+            b64 = base64.b64encode(clean_bytes).decode("ascii")
+            data_url = f"data:{mime};base64,{b64}"
+            return clean_bytes, mime, data_url, None
+        except Exception as e:
+            last_err = sanitize_user_error(f"Could not fetch image: {e}")
+    return None, "", "", last_err
 
 
 def search_yandex_web(query, max_results=6):
@@ -4342,7 +4383,6 @@ def process_assistant_auto_media(user, chat, reply):
 
         for am in attach_matches:
             raw_inner = (am.group(1) or "").strip()
-            clean_reply = clean_reply.replace(am.group(0), "", 1)
             items_to_fetch = []
             if raw_inner.startswith("{"):
                 pl = _parse_tag_payload(raw_inner)
@@ -4359,11 +4399,19 @@ def process_assistant_auto_media(user, chat, reply):
                 if u_str:
                     items_to_fetch.append((u_str, cap_str))
 
+            failed_fallbacks = []
             for img_url, cap in items_to_fetch:
                 if fetched_count >= max_web_attach:
                     break
                 yield ("status", "Fetching image from URL...")
+                before_cnt = fetched_count
                 _attach_one_remote(img_url, cap)
+                if fetched_count == before_cnt and img_url.lower().startswith(("http://", "https://")):
+                    lbl = (cap or "Image").replace("[", "").replace("]", "")
+                    failed_fallbacks.append(f"![{lbl}]({img_url})")
+
+            replacement_txt = "\n".join(failed_fallbacks) if failed_fallbacks else ""
+            clean_reply = clean_reply.replace(am.group(0), replacement_txt, 1)
 
         for mm in md_img_matches:
             if fetched_count >= max_web_attach:

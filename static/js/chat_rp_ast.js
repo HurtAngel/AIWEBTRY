@@ -1048,6 +1048,14 @@ function formatInlineMarkdown(text) {
         }
         return `\u0000CODE${idx}\u0000`;
     });
+    safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi, (_, alt, url) => {
+        const idx = codeSlots.length;
+        const cleanAlt = alt || "Image";
+        codeSlots.push(
+            `<div class="my-2"><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${cleanAlt}" loading="lazy" class="max-w-full max-h-[380px] rounded-xl border border-white/10 object-contain bg-black/20" onerror="const a=this.parentElement;if(a){a.className='text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all';a.textContent='${cleanAlt.replace(/'/g, "")} (${url.replace(/'/g, "")})';}"></a></div>`
+        );
+        return `\u0000CODE${idx}\u0000`;
+    });
     safe = safe.replace(/^### (.+)$/gm, '<div class="text-[15px] font-semibold text-white mt-3 mb-1">$1</div>');
     safe = safe.replace(/^## (.+)$/gm, '<div class="text-base font-semibold text-white mt-3.5 mb-1.5">$1</div>');
     safe = safe.replace(/^# (.+)$/gm, '<div class="text-lg font-semibold text-white mt-4 mb-2">$1</div>');
