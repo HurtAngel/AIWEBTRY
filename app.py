@@ -6830,7 +6830,7 @@ def api_admin_import_media():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
-dmin_required
+@admin_required
 def api_admin_export_db():
     # Ensure zero plain-text passwords or recovery keys exist in backup export
     export_copy = json.loads(json.dumps(DB, ensure_ascii=False))
