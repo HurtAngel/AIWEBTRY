@@ -2853,7 +2853,9 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): [FETCH_URL: https://full-url]\n"
         "- Attach Real Web Image directly into Chat: [ATTACH_IMAGE: https://exact-image-url | Short Caption]\n"
         "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}] is also accepted.)\n"
-        "TWO-STEP TOOL RULE: When you need to search the web/images or scrape a page first, output ONLY the search/scrape tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] in your response.\n"
+        "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
+        "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
+        "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, either answer/comment on them or emit [ATTACH_IMAGE: https://exact-url | Short Caption] if the user wants the image sent.\n"
         "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, ALWAYS use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given) and then immediately attach 1–4 best direct image URLs via [ATTACH_IMAGE: https://... | caption] so images render directly in chat. NEVER just paste raw links saying 'I found them'.\n"
         "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask: 'Görselleri doğrudan sohbete atmamı ister misin?' (in the user's language)."
     )
@@ -4421,6 +4423,7 @@ def _extract_tool_tags(text):
         "web_searches": [],
         "firecrawl_urls": [],
         "fetch_urls": [],
+        "inspect_images": [],
         "read_files": [],
         "read_memories": [],
     }
@@ -4439,6 +4442,7 @@ def _extract_tool_tags(text):
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "FIRECRAWL_SCRAPE", "FIRECRAWL",
         "FETCH_URL", "WEB_SCRAPE",
+        "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
         "READ_FILE", "READ_MEMORY",
     )
     for _, tag_up, inner in _iter_tool_tag_matches(text, tag_list):
@@ -4467,6 +4471,18 @@ def _extract_tool_tags(text):
             cand = _extract_value_from_tool_inner(inner, prefer_url=True)
             if cand.lower().startswith(("http://", "https://")):
                 _push("fetch_urls", cand)
+        elif tag_up in ("INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE"):
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                if isinstance(pl.get("urls"), list):
+                    for u_item in pl["urls"]:
+                        cu = _clean_extracted_url(str(u_item))
+                        if cu.lower().startswith(("http://", "https://")):
+                            _push("inspect_images", cu)
+                    continue
+            cand = _extract_value_from_tool_inner(inner, prefer_url=True)
+            if cand.lower().startswith(("http://", "https://")):
+                _push("inspect_images", cand)
         elif tag_up == "READ_FILE":
             fid = _extract_value_from_tool_inner(inner, prefer_url=False)
             if re.match(r'^[a-zA-Z0-9_\-]+$', fid):
@@ -5099,6 +5115,7 @@ def build_agent_mode_instructions(max_imgs=4, max_steps=10):
         "   - Firecrawl Deep Web Scrape & Image Extractor (JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
         "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]`\n"
         "   - Attach Remote Web Image by URL directly as Chat Attachment: `[ATTACH_IMAGE: https://exact-url | Short Caption]`\n"
+        "   - Visually Inspect / Compare Web Image WITHOUT attaching it to chat: `[INSPECT_IMAGE: https://exact-url]`\n"
         "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
         "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
         f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
@@ -5118,6 +5135,7 @@ def _clean_agent_final_text(text):
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL",
+        "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
         "READ_FILE", "READ_MEMORY"
     ))):
         out = out.replace(full_tag, "")
@@ -5310,10 +5328,11 @@ def run_assistant_agent_loop(
         firecrawl_urls = tags["firecrawl_urls"]
         web_searches = tags["web_searches"]
         web_scrapes = tags["fetch_urls"]
+        inspect_images = tags["inspect_images"]
         read_files = tags["read_files"]
         read_memories = tags["read_memories"]
         has_discovery_tools = bool(
-            image_searches or firecrawl_urls or web_searches or web_scrapes or read_files or read_memories
+            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images or read_files or read_memories
         )
         has_web_img_tag = _reply_needs_web_image_processing(
             step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref
@@ -5432,6 +5451,24 @@ def run_assistant_agent_loop(
             else:
                 obs_texts.append(f"[FETCH_URL '{u_clean}']: Could not extract page/API content.")
                 _push_log(step, "error", "URL verisi çekilemedi", u_clean)
+
+        if inspect_images:
+            for iu in inspect_images[:4]:
+                iu_clean = _clean_extracted_url(iu)
+                if not iu_clean:
+                    continue
+                state["headline"] = f"Görsel inceleniyor: {iu_clean[:50]}..."
+                yield _emit_state()
+                _, _, w_data_url, w_err = fetch_web_image_bytes(iu_clean)
+                if w_data_url:
+                    _remember_discovered_imgs([iu_clean])
+                    obs_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu_clean}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
+                    obs_parts.append({"type": "image_url", "image_url": {"url": w_data_url, "detail": image_detail}})
+                    obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Loaded visually.")
+                    _push_log(step, "tool", "Görsel analiz için yüklendi", iu_clean)
+                else:
+                    obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Could not load image ({w_err or 'unavailable'}).")
+                    _push_log(step, "error", "Görsel yüklenemedi", f"{iu_clean} ({w_err or ''})")
 
         if read_memories:
             mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
@@ -5645,6 +5682,21 @@ def _run_non_agent_tool_passes(
                 save_chat_memory_artifact(chat, "url_fetch", fu, scraped)
             else:
                 tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']: Could not fetch content."})
+            loaded_any = True
+
+        for iu in tags["inspect_images"][:4]:
+            key = ("ins", iu)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", f"Görsel inceleniyor ({iu[:42]})...")
+            _, _, w_data_url, w_err = fetch_web_image_bytes(iu)
+            if w_data_url:
+                _remember_imgs([iu])
+                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
+                tool_parts.append({"type": "image_url", "image_url": {"url": w_data_url, "detail": image_detail}})
+            else:
+                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}']: Could not load image ({w_err or 'unavailable'})."})
             loaded_any = True
 
         for rfid in tags["read_files"][:3]:
