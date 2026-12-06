@@ -7,6 +7,7 @@ import html
 import math
 import uuid
 import time
+import zlib
 import base64
 import socket
 import ipaddress
@@ -16,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
-from urllib.parse import urlparse, urljoin, parse_qs
+from urllib.parse import urlparse, urljoin, parse_qs, urlencode, urlunparse
 from flask import Flask, render_template, request, jsonify, session, send_file, send_from_directory, Response, make_response, stream_with_context
 from dotenv import load_dotenv
 
@@ -25,6 +26,7 @@ import pricing_engine
 import attachment_store
 import pdf_engine
 import local_fs_tools
+import web_media_engine
 
 try:
     import psycopg2
@@ -261,15 +263,58 @@ def sync_disk_media_to_db():
 
 _pg_initialized = False
 _pg_last_updated_at = None
+_pg_last_sync_check_at = 0.0
+_pg_effective_dsn = None
+_PG_SYNC_MIN_INTERVAL = 5.0
+
+
+def _strip_channel_binding(dsn):
+    try:
+        p = urlparse(dsn or "")
+        qs = parse_qs(p.query, keep_blank_values=True)
+        if "channel_binding" not in qs:
+            return dsn
+        qs.pop("channel_binding", None)
+        return urlunparse((p.scheme, p.netloc, p.path, p.params, urlencode(qs, doseq=True), p.fragment))
+    except Exception:
+        return dsn
+
+
+def _encode_pg_state(compact_json_str):
+    if not isinstance(compact_json_str, str):
+        compact_json_str = json.dumps(compact_json_str, ensure_ascii=False, separators=(",", ":"))
+    try:
+        compressed = zlib.compress(compact_json_str.encode("utf-8"), level=6)
+        encoded = "gz:" + base64.b64encode(compressed).decode("ascii")
+        if len(encoded) < len(compact_json_str):
+            return encoded
+    except Exception:
+        pass
+    return compact_json_str
+
+
+def _decode_pg_state(raw_text):
+    if not raw_text:
+        return {}
+    if isinstance(raw_text, (dict, list)):
+        return raw_text
+    txt = str(raw_text).strip()
+    if txt.startswith("gz:"):
+        compressed = base64.b64decode(txt[3:].encode("ascii"))
+        plain_str = zlib.decompress(compressed).decode("utf-8")
+        return json.loads(plain_str)
+    return json.loads(txt)
 
 
 def get_pg_conn(retries=2):
-    global _pg_initialized
+    global _pg_initialized, _pg_effective_dsn
     if not DATABASE_URL or psycopg2 is None:
         return None
+    dsn = _pg_effective_dsn or DATABASE_URL
     for attempt in range(retries + 1):
         try:
-            conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
+            conn = psycopg2.connect(dsn, connect_timeout=10)
+            _pg_effective_dsn = dsn
             if not _pg_initialized:
                 with conn.cursor() as cur:
                     cur.execute("""
@@ -291,7 +336,37 @@ def get_pg_conn(retries=2):
                 _pg_initialized = True
             return conn
         except Exception as e:
-            print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e}")
+            err_low = str(e).lower()
+            stripped = _strip_channel_binding(dsn)
+            if stripped != dsn and ("channel_binding" in err_low or "channel binding" in err_low or "scram" in err_low):
+                try:
+                    conn = psycopg2.connect(stripped, connect_timeout=10)
+                    _pg_effective_dsn = stripped
+                    dsn = stripped
+                    if not _pg_initialized:
+                        with conn.cursor() as cur:
+                            cur.execute("""
+                                CREATE TABLE IF NOT EXISTS app_state (
+                                    id TEXT PRIMARY KEY,
+                                    data TEXT NOT NULL,
+                                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                                );
+                            """)
+                            cur.execute("""
+                                CREATE TABLE IF NOT EXISTS media_blobs (
+                                    filename TEXT PRIMARY KEY,
+                                    mime_type TEXT NOT NULL,
+                                    data BYTEA NOT NULL,
+                                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                                );
+                            """)
+                        conn.commit()
+                        _pg_initialized = True
+                    return conn
+                except Exception as e2:
+                    print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e2}")
+            else:
+                print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e}")
             if attempt < retries:
                 time.sleep(1.0)
     return None
@@ -338,12 +413,12 @@ def get_media_blob_from_pg(filename):
 
 
 def save_db_unlocked():
-    global _pg_last_updated_at
-    payload_str = json.dumps(DB, ensure_ascii=False, indent=2)
+    global _pg_last_updated_at, _pg_last_sync_check_at
+    compact_str = json.dumps(DB, ensure_ascii=False, separators=(",", ":"))
     try:
         tmp_file = DB_FILE + ".tmp"
         with open(tmp_file, "w", encoding="utf-8") as f:
-            f.write(payload_str)
+            f.write(compact_str)
         os.replace(tmp_file, DB_FILE)
     except Exception as e:
         print(f"[DB KAYIT HATASI]: {e}")
@@ -351,6 +426,7 @@ def save_db_unlocked():
     conn = get_pg_conn(retries=1)
     if conn:
         try:
+            pg_payload = _encode_pg_state(compact_str)
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -361,11 +437,12 @@ def save_db_unlocked():
                         updated_at = CURRENT_TIMESTAMP
                     RETURNING updated_at;
                     """,
-                    (payload_str,)
+                    (pg_payload,)
                 )
                 r = cur.fetchone()
                 if r:
                     _pg_last_updated_at = r[0]
+                    _pg_last_sync_check_at = time.time()
             conn.commit()
         except Exception as e:
             print(f"[PG DB KAYIT HATASI]: {e}")
@@ -378,10 +455,14 @@ def save_db():
         save_db_unlocked()
 
 
-def sync_db_from_pg_if_stale():
-    global DB, _pg_last_updated_at
+def sync_db_from_pg_if_stale(force=False):
+    global DB, _pg_last_updated_at, _pg_last_sync_check_at
     if not DATABASE_URL or psycopg2 is None:
         return
+    now = time.time()
+    if not force and (now - _pg_last_sync_check_at) < _PG_SYNC_MIN_INTERVAL:
+        return
+    _pg_last_sync_check_at = now
     conn = get_pg_conn(retries=0)
     if not conn:
         return
@@ -393,8 +474,9 @@ def sync_db_from_pg_if_stale():
                 cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
                 full_row = cur.fetchone()
                 if full_row and full_row[0]:
+                    decoded = _decode_pg_state(full_row[0])
                     with db_lock:
-                        DB = ensure_db_compatibility(json.loads(full_row[0]))
+                        DB = ensure_db_compatibility(decoded)
                         _pg_last_updated_at = full_row[1]
     except Exception as e:
         print(f"[PG SYNC HATASI]: {e}")
@@ -404,12 +486,12 @@ def sync_db_from_pg_if_stale():
 
 @app.before_request
 def before_request_sync_pg():
-    if request.path.startswith("/api/"):
+    if request.path.startswith("/api/") and not request.path.startswith("/api/media/"):
         sync_db_from_pg_if_stale()
 
 
 def load_db():
-    global DB, _pg_last_updated_at
+    global DB, _pg_last_updated_at, _pg_last_sync_check_at
     with db_lock:
         loaded_from_pg = False
         pg_row_missing = False
@@ -420,9 +502,10 @@ def load_db():
                     cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
                     row = cur.fetchone()
                     if row and row[0]:
-                        loaded = json.loads(row[0])
+                        loaded = _decode_pg_state(row[0])
                         DB = ensure_db_compatibility(loaded)
                         _pg_last_updated_at = row[1]
+                        _pg_last_sync_check_at = time.time()
                         loaded_from_pg = True
                     else:
                         pg_row_missing = True
@@ -3687,24 +3770,26 @@ def _extract_image_urls_from_markdown(md_text, base_url, max_images=12):
     return found
 
 
-def _fetch_web_data_with_images(url, max_chars=4000, include_images=True):
-    """Fetch web page or JSON/text API data safely; returns (text_summary, image_urls)."""
+def _fetch_web_data_rich(url, max_chars=4000, include_images=True):
+    """Fetch web page or JSON/text API data safely using pooled HTTP session + rich media extraction."""
     clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
-        return "", []
+        return {"text": "", "raw_text": "", "images": [], "media_files": [], "blocked": False, "gate_reason": "", "thin": False, "error": "Invalid or restricted URL."}
+
+    sess = web_media_engine.get_http_session() or requests
+    resp = None
     try:
-        resp = requests.get(
+        resp = sess.get(
             clean_url,
-            timeout=10,
+            timeout=12,
             stream=True,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "User-Agent": web_media_engine.BROWSER_HEADERS["User-Agent"],
                 "Accept": "text/html,application/json,text/plain,application/xml,*/*;q=0.8",
                 "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-            }
+            },
+            allow_redirects=True,
         )
-        if resp.status_code != 200:
-            return "", []
         chunks = []
         total = 0
         for ch in resp.iter_content(chunk_size=16384):
@@ -3712,27 +3797,90 @@ def _fetch_web_data_with_images(url, max_chars=4000, include_images=True):
                 continue
             chunks.append(ch)
             total += len(ch)
-            if total >= 512 * 1024:
+            if total >= 768 * 1024:
                 break
         raw_bytes = b"".join(chunks)
         ctype = (resp.headers.get("Content-Type") or "").lower()
         encoding = resp.encoding or "utf-8"
         text_raw = raw_bytes.decode(encoding, errors="replace")
 
-        if "json" in ctype or text_raw.lstrip().startswith(("{", "[")):
-            return text_raw[:max_chars], []
-        if "text/plain" in ctype or "csv" in ctype or "xml" in ctype:
-            return text_raw[:max_chars], []
+        blocked, gate_reason = web_media_engine.detect_antibot_gate(resp.status_code, resp.headers, text_raw[:20000])
+        if blocked:
+            return {
+                "text": "",
+                "raw_text": "",
+                "images": [],
+                "media_files": [],
+                "blocked": True,
+                "gate_reason": gate_reason,
+                "thin": False,
+                "error": gate_reason,
+            }
 
-        body_txt = _strip_html_tags(text_raw)[:max_chars]
+        if resp.status_code != 200:
+            return {
+                "text": "",
+                "raw_text": "",
+                "images": [],
+                "media_files": [],
+                "blocked": False,
+                "gate_reason": "",
+                "thin": True,
+                "error": f"HTTP {resp.status_code}",
+            }
+
+        if "json" in ctype or text_raw.lstrip().startswith(("{", "[")):
+            return {"text": text_raw[:max_chars], "raw_text": text_raw[:max_chars], "images": [], "media_files": [], "blocked": False, "gate_reason": "", "thin": False, "error": ""}
+        if "text/plain" in ctype or "csv" in ctype or "xml" in ctype:
+            return {"text": text_raw[:max_chars], "raw_text": text_raw[:max_chars], "images": [], "media_files": [], "blocked": False, "gate_reason": "", "thin": False, "error": ""}
+
+        plain_txt = _strip_html_tags(text_raw)[:max_chars]
+        body_txt = plain_txt
         imgs = []
+        media_files = []
         if include_images:
-            imgs = _extract_image_urls_from_html(text_raw, resp.url or clean_url, max_images=12)
+            imgs, media_files = web_media_engine.extract_html_media_and_files(
+                text_raw,
+                resp.url or clean_url,
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                pick_srcset_fn=_pick_best_srcset_url,
+                max_images=16,
+                max_files=10,
+            )
             if imgs:
                 body_txt += "\n\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE or EMBED_URL)]:\n" + "\n".join(f"- {u}" for u in imgs)
-        return body_txt, imgs
-    except Exception:
-        return "", []
+            if media_files:
+                body_txt += "\n\n[Extracted Direct Video / File URLs (usable in FETCH_MEDIA)]:\n" + "\n".join(
+                    f"- [{f['type']}] {f['url']}" + (f" ({f['label']})" if f.get("label") else "")
+                    for f in media_files
+                )
+        return {
+            "text": body_txt,
+            "raw_text": plain_txt,
+            "images": imgs,
+            "media_files": media_files,
+            "blocked": False,
+            "gate_reason": "",
+            "thin": len(plain_txt.strip()) < 350,
+            "error": "",
+        }
+    except Exception as exc:
+        return {"text": "", "raw_text": "", "images": [], "media_files": [], "blocked": False, "gate_reason": "", "thin": True, "error": str(exc)[:160]}
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
+def _fetch_web_data_with_images(url, max_chars=4000, include_images=True):
+    """Fetch web page or JSON/text API data safely; returns (text_summary, image_urls)."""
+    res = _fetch_web_data_rich(url, max_chars=max_chars, include_images=include_images)
+    if res.get("blocked"):
+        return f"[Access Blocked]: {res.get('gate_reason') or 'Anti-bot / CAPTCHA gate'}", []
+    return res.get("text") or "", res.get("images") or []
 
 
 def fetch_web_data_payload(url, max_chars=4000, include_images=True):
@@ -3821,12 +3969,107 @@ def _mark_firecrawl_quota_exhausted(fc_key, status_code):
         _FIRECRAWL_QUOTA_CACHE["until"] = time.time() + 900.0
 
 
+def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
+    rich = _fetch_web_data_rich(clean_url, max_chars=max_chars, include_images=include_images)
+    if rich.get("blocked"):
+        reason = rich.get("gate_reason") or "Anti-bot / CAPTCHA gate"
+        return {
+            "text": f"[Access Blocked]: {reason}. This site requires human verification (CAPTCHA/anti-bot) and cannot be automatically read.",
+            "images": [],
+            "media_files": [],
+            "blocked": True,
+            "source": "blocked",
+            "error": reason,
+        }
+
+    imgs = list(rich.get("images") or [])
+    mfiles = list(rich.get("media_files") or [])
+
+    if rich.get("thin") or (not rich.get("text") and not imgs and not mfiles):
+        jina = web_media_engine.fetch_via_jina_reader(
+            clean_url,
+            max_chars=max_chars,
+            include_images=include_images,
+            clean_url_fn=_clean_extracted_url,
+            is_img_fn=_is_likely_content_image_url,
+            safe_url_fn=_is_safe_public_url,
+        )
+        if jina.get("blocked") and not rich.get("text"):
+            reason = jina.get("error") or "Anti-bot / CAPTCHA gate"
+            return {
+                "text": f"[Access Blocked]: {reason}. This site requires human verification (CAPTCHA/anti-bot) and cannot be automatically read.",
+                "images": [],
+                "media_files": [],
+                "blocked": True,
+                "source": "blocked",
+                "error": reason,
+            }
+        if jina.get("ok"):
+            seen_i = set(imgs)
+            for u in (jina.get("images") or []):
+                if u not in seen_i:
+                    seen_i.add(u)
+                    imgs.append(u)
+            imgs = imgs[:16]
+
+            seen_f = {f.get("url") for f in mfiles if isinstance(f, dict)}
+            for mf in (jina.get("media_files") or []):
+                u = mf.get("url") if isinstance(mf, dict) else ""
+                if u and u not in seen_f:
+                    seen_f.add(u)
+                    mfiles.append(mf)
+            mfiles = mfiles[:10]
+
+            parts = []
+            if jina.get("title"):
+                parts.append(f"Title: {jina['title']}")
+            parts.append(f"Source URL: {clean_url}")
+            if jina.get("content"):
+                parts.append(f"\n[Scraped Content (Markdown / JS-Rendered)]:\n{jina['content'][:max_chars]}")
+            elif rich.get("raw_text"):
+                parts.append(f"\n[Scraped Content]:\n{rich['raw_text'][:max_chars]}")
+            if include_images and imgs:
+                parts.append(
+                    "\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE)]:\n"
+                    + "\n".join(f"- {u}" for u in imgs)
+                )
+            if mfiles:
+                parts.append(
+                    "\n[Extracted Direct Video / File URLs (usable in FETCH_MEDIA)]:\n"
+                    + "\n".join(f"- [{f['type']}] {f['url']}" + (f" ({f['label']})" if f.get('label') else "") for f in mfiles)
+                )
+            return {
+                "text": "\n".join(parts).strip(),
+                "images": imgs,
+                "media_files": mfiles,
+                "source": "jina_reader",
+                "error": "",
+            }
+
+    if rich.get("text") or imgs or mfiles:
+        return {
+            "text": rich.get("text") or "",
+            "images": imgs,
+            "media_files": mfiles,
+            "source": "http_rich",
+            "error": "",
+        }
+    return {
+        "text": "",
+        "images": [],
+        "media_files": [],
+        "source": "failed",
+        "error": rich.get("error") or "Could not extract page content.",
+    }
+
+
 def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True):
     """
-    Independent Firecrawl web scraping & image extraction tool.
-    Tries Firecrawl /v2/scrape (with markdown + images + html + rawHtml), falls back to /v1/scrape,
-    and finally falls back to direct HTTP scraping.
-    Returns dict: {"text", "images", "source", "error"}.
+    Web scraping & media extraction tool.
+    Uses Firecrawl when quota is available; seamlessly uses free rich HTTP + JSON-LD +
+    media/file extraction + Jina Reader fallback when exhausted/failing, while
+    detecting and reporting anti-bot/CAPTCHA gates without bypassing them.
+    Returns dict: {"text", "images", "source", "error"} (and optional "media_files"/"blocked").
     """
     clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
@@ -3834,15 +4077,13 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
 
     fc_key = _get_firecrawl_api_key()
     if _is_firecrawl_quota_exhausted(fc_key):
-        txt_fb, imgs_fb = _fetch_web_data_with_images(clean_url, max_chars=max_chars, include_images=include_images)
-        if txt_fb or imgs_fb:
-            return {"text": txt_fb, "images": imgs_fb, "source": "http_fallback", "error": ""}
-        return {"text": "", "images": [], "source": "failed", "error": "Firecrawl quota exhausted and HTTP fallback returned empty."}
+        return _free_rich_scrape(clean_url, max_chars=max_chars, include_images=include_images)
 
     fc_headers = {
         "Authorization": f"Bearer {fc_key}",
         "Content-Type": "application/json",
     }
+    sess = web_media_engine.get_http_session() or requests
     last_err = ""
 
     # Attempt 1: Firecrawl v2 /scrape
@@ -3857,7 +4098,10 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
         }
         if include_images:
             v2_body["waitFor"] = 1500
-        resp = requests.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=30)
+        resp = sess.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=30)
+        _mark_firecrawl_quota_exhausted(fc_key, resp.status_code)
+        if resp.status_code == 402:
+            return _free_rich_scrape(clean_url, max_chars=max_chars, include_images=include_images)
         if resp.status_code == 200:
             payload = resp.json() if resp.content else {}
             if payload.get("success") and isinstance(payload.get("data"), dict):
@@ -3868,36 +4112,38 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
                 last_err = str(payload.get("error") or "Firecrawl v2 returned empty data.")
         else:
             last_err = f"HTTP {resp.status_code}"
-            print(f"[FIRECRAWL v2->v1 fallback]: {clean_url} -> {last_err}")
+            print(f"[FIRECRAWL v2->fallback]: {clean_url} -> {last_err}")
     except Exception as e:
         last_err = str(e)
-        print(f"[FIRECRAWL v2->v1 fallback]: {clean_url} -> {last_err}")
+        print(f"[FIRECRAWL v2->fallback]: {clean_url} -> {last_err}")
 
-    # Attempt 2: Firecrawl v1 /scrape fallback
-    try:
-        v1_body = {
-            "url": clean_url,
-            "formats": ["markdown", "html"] if include_images else ["markdown"],
-            "onlyMainContent": bool(only_main_content),
-            "timeout": 25000,
-        }
-        resp1 = requests.post("https://api.firecrawl.dev/v1/scrape", headers=fc_headers, json=v1_body, timeout=30)
-        if resp1.status_code == 200:
-            payload1 = resp1.json() if resp1.content else {}
-            if payload1.get("success") and isinstance(payload1.get("data"), dict):
-                res1 = _format_firecrawl_scrape_result(payload1["data"], clean_url, max_chars=max_chars, include_images=include_images, source="firecrawl_v1")
-                if res1["text"]:
-                    return res1
-        else:
-            last_err = f"v1 HTTP {resp1.status_code}"
-    except Exception as e:
-        last_err = str(e)
+    # Attempt 2: Firecrawl v1 /scrape fallback (skip if 402 triggered)
+    if not _is_firecrawl_quota_exhausted(fc_key):
+        try:
+            v1_body = {
+                "url": clean_url,
+                "formats": ["markdown", "html"] if include_images else ["markdown"],
+                "onlyMainContent": bool(only_main_content),
+                "timeout": 25000,
+            }
+            resp1 = sess.post("https://api.firecrawl.dev/v1/scrape", headers=fc_headers, json=v1_body, timeout=30)
+            _mark_firecrawl_quota_exhausted(fc_key, resp1.status_code)
+            if resp1.status_code == 200:
+                payload1 = resp1.json() if resp1.content else {}
+                if payload1.get("success") and isinstance(payload1.get("data"), dict):
+                    res1 = _format_firecrawl_scrape_result(payload1["data"], clean_url, max_chars=max_chars, include_images=include_images, source="firecrawl_v1")
+                    if res1["text"]:
+                        return res1
+            else:
+                last_err = f"v1 HTTP {resp1.status_code}"
+        except Exception as e:
+            last_err = str(e)
 
-    # Attempt 3: Direct HTTP fallback
-    txt_fb, imgs_fb = _fetch_web_data_with_images(clean_url, max_chars=max_chars, include_images=include_images)
-    if txt_fb or imgs_fb:
-        return {"text": txt_fb, "images": imgs_fb, "source": "http_fallback", "error": ""}
-    return {"text": "", "images": [], "source": "failed", "error": last_err or "Could not scrape URL."}
+    # Attempt 3: Free rich HTTP + Jina Reader fallback
+    fb = _free_rich_scrape(clean_url, max_chars=max_chars, include_images=include_images)
+    if fb.get("text") or fb.get("images") or fb.get("media_files") or fb.get("blocked"):
+        return fb
+    return {"text": "", "images": [], "source": "failed", "error": last_err or fb.get("error") or "Could not scrape URL."}
 
 
 def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content=True):
@@ -3909,35 +4155,107 @@ def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content
 
 def firecrawl_search(query, sources=None, limit=6):
     """
-    Search the web and/or images via Firecrawl /v2/search.
+    Search the web and/or images via Firecrawl /v2/search with automatic
+    free concurrent fallback (DuckDuckGo/Jina/Wikipedia/Bing/Openverse/Wikimedia)
+    whenever Firecrawl key is missing, exhausted (HTTP 402), or failing.
     Returns {"web": [...], "images": [...], "error": "..."}.
     """
     q = (query or "").strip()
     if not q:
         return {"web": [], "images": [], "error": "Empty query."}
-    fc_key = _get_firecrawl_api_key()
+
+    max_lim = max(1, min(int(limit or 6), 20))
     src_objs = [{"type": s} if isinstance(s, str) else s for s in (sources or ["web", "images"])]
+    src_types = {str(o.get("type") or "").lower() for o in src_objs if isinstance(o, dict)}
+    want_web = (not src_types) or ("web" in src_types) or ("news" in src_types)
+    want_images = (not src_types) or ("images" in src_types) or ("image" in src_types)
+
+    def _run_free_fallback():
+        web_res = []
+        img_res = []
+
+        def _do_web():
+            return web_media_engine.free_search_web(
+                q,
+                max_results=max_lim,
+                clean_url_fn=_clean_extracted_url,
+                strip_html_fn=_strip_html_tags,
+                safe_url_fn=_is_safe_public_url,
+                yandex_fallback_fn=_direct_search_yandex,
+            )
+
+        def _do_imgs():
+            raw_imgs = web_media_engine.free_search_images(
+                q,
+                limit=max(max_lim, 8),
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                safe_url_fn=_is_safe_public_url,
+                wikimedia_fn=search_wikimedia_images,
+            )
+            return [
+                {
+                    "url": it.get("image_url") or it.get("url") or "",
+                    "title": str(it.get("title") or "")[:100],
+                    "source_url": str(it.get("source_url") or ""),
+                    "width": None,
+                    "height": None,
+                }
+                for it in raw_imgs
+                if it.get("image_url") or it.get("url")
+            ][:max_lim]
+
+        if want_web and want_images:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_web = pool.submit(_do_web)
+                f_img = pool.submit(_do_imgs)
+                try:
+                    web_res = f_web.result() or []
+                except Exception:
+                    web_res = []
+                try:
+                    img_res = f_img.result() or []
+                except Exception:
+                    img_res = []
+        elif want_web:
+            try:
+                web_res = _do_web()
+            except Exception:
+                web_res = []
+        elif want_images:
+            try:
+                img_res = _do_imgs()
+            except Exception:
+                img_res = []
+        return {"web": web_res, "images": img_res, "error": ""}
+
+    fc_key = _get_firecrawl_api_key()
+    if _is_firecrawl_quota_exhausted(fc_key):
+        return _run_free_fallback()
+
     payload = {
         "query": q[:480],
         "sources": src_objs,
-        "limit": max(1, min(int(limit or 6), 20)),
+        "limit": max_lim,
         "timeout": 25000,
     }
     web_out = []
     img_out = []
     seen_web = set()
     seen_imgs = set()
+    sess = web_media_engine.get_http_session() or requests
     try:
-        resp = requests.post(
+        resp = sess.post(
             "https://api.firecrawl.dev/v2/search",
             headers={"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"},
             json=payload,
             timeout=30,
         )
+        _mark_firecrawl_quota_exhausted(fc_key, resp.status_code)
         if resp.status_code != 200:
             err_msg = f"Firecrawl search HTTP {resp.status_code}"
-            print(f"[FIRECRAWL SEARCH WARN]: {q[:60]} -> {err_msg}")
-            return {"web": [], "images": [], "error": err_msg}
+            print(f"[FIRECRAWL SEARCH WARN]: {q[:60]} -> {err_msg}; using free engines")
+            return _run_free_fallback()
         body = resp.json() if resp.content else {}
         data = body.get("data")
         if isinstance(data, dict):
@@ -3985,10 +4303,12 @@ def firecrawl_search(query, sources=None, limit=6):
                 seen_web.add(u)
                 snip = str(it.get("description") or (it.get("markdown") or "")[:300]).strip()
                 web_out.append({"title": str(it.get("title") or u)[:160], "url": u, "snippet": snip[:350]})
+        if not web_out and not img_out:
+            return _run_free_fallback()
         return {"web": web_out, "images": img_out, "error": ""}
     except Exception as e:
-        print(f"[FIRECRAWL SEARCH ERR]: {e}")
-        return {"web": [], "images": [], "error": sanitize_user_error(e)}
+        print(f"[FIRECRAWL SEARCH ERR]: {e}; falling back to free engines")
+        return _run_free_fallback()
 
 
 def search_wikimedia_images(query, limit=6):
@@ -4047,8 +4367,9 @@ def search_wikimedia_images(query, limit=6):
 
 def search_images_web(query, limit=6):
     """
-    Search for verified direct real image URLs across Firecrawl Image Search,
-    Wikimedia Commons fallback, and scraped top search results.
+    Search for verified direct real image URLs across free concurrent engines
+    (Bing Images, Wikipedia, Wikimedia Commons, Openverse), optional Firecrawl top-up,
+    and scraped top search results.
     """
     q = (query or "").strip()
     if not q:
@@ -4058,7 +4379,7 @@ def search_images_web(query, limit=6):
 
     def _add_items(items):
         for it in items:
-            iu = _clean_extracted_url(it.get("url") or "")
+            iu = _clean_extracted_url(it.get("url") or it.get("image_url") or "")
             if not _is_likely_content_image_url(iu) or iu in seen:
                 continue
             seen.add(iu)
@@ -4071,28 +4392,55 @@ def search_images_web(query, limit=6):
                 return True
         return False
 
-    # Step 1: Firecrawl /v2/search images
-    fc_res = firecrawl_search(q, sources=["images"], limit=max(limit * 2, 10))
-    if _add_items(fc_res.get("images") or []):
+    # Step 1: Free concurrent search across Bing Images, Wikipedia PageImages, Wikimedia, Openverse
+    free_imgs = web_media_engine.free_search_images(
+        q,
+        limit=max(limit * 2, 10),
+        clean_url_fn=_clean_extracted_url,
+        is_img_fn=_is_likely_content_image_url,
+        safe_url_fn=_is_safe_public_url,
+        wikimedia_fn=search_wikimedia_images,
+    )
+    if _add_items(free_imgs):
         return combined[:limit]
 
-    # Step 2: Wikimedia Commons if fewer than 2 images found
-    if len(combined) < 2:
-        wiki_res = search_wikimedia_images(q, limit=limit)
-        if _add_items(wiki_res):
+    # Step 2: Optional Firecrawl top-up only if fewer than 2 free results and quota is not exhausted
+    fc_key = _get_firecrawl_api_key()
+    if len(combined) < 2 and fc_key and not _is_firecrawl_quota_exhausted(fc_key):
+        fc_res = firecrawl_search(q, sources=["images"], limit=max(limit * 2, 10))
+        if _add_items(fc_res.get("images") or []):
             return combined[:limit]
 
-    # Step 3: If still empty, search web pages and extract og:image / HTML images from top 2
-    if not combined:
-        web_res = search_yandex_web(q, max_results=3)
-        for wr in web_res[:2]:
+    # Step 3: If still fewer than 2 images, search web pages and concurrently extract hero/HTML images
+    if len(combined) < 2:
+        web_res = web_media_engine.free_search_web(
+            q,
+            max_results=4,
+            clean_url_fn=_clean_extracted_url,
+            strip_html_fn=_strip_html_tags,
+            safe_url_fn=_is_safe_public_url,
+            yandex_fallback_fn=_direct_search_yandex,
+        )
+        candidate_pages = []
+        for wr in web_res[:3]:
             pg_url = _clean_extracted_url(wr.get("url") or "")
-            if not pg_url:
-                continue
-            _, page_imgs = _fetch_web_data_with_images(pg_url, max_chars=1500, include_images=True)
-            wrapped = [{"url": u, "title": wr.get("title", ""), "source_url": pg_url} for u in page_imgs]
-            if _add_items(wrapped):
-                break
+            if pg_url:
+                candidate_pages.append((pg_url, wr.get("title", "")))
+        if candidate_pages:
+            with ThreadPoolExecutor(max_workers=min(3, len(candidate_pages))) as pool:
+                fut_map = {
+                    pool.submit(_fetch_web_data_with_images, pg_url, 1500, True): (pg_url, ttl)
+                    for pg_url, ttl in candidate_pages
+                }
+                for fut in as_completed(fut_map):
+                    pg_url, ttl = fut_map[fut]
+                    try:
+                        _, page_imgs = fut.result()
+                        wrapped = [{"url": u, "title": ttl, "source_url": pg_url} for u in (page_imgs or [])]
+                        if _add_items(wrapped):
+                            break
+                    except Exception:
+                        pass
 
     return combined[:limit]
 
@@ -4183,25 +4531,36 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0)
     """
     Safely download an image from a public http(s) URL, validate with Pillow,
     and return (raw_bytes, mime, data_url, error_str).
-    Tries lean direct HTTP requests first, then falls back to Firecrawl /v2/scrape (formats: ["rawBase64"]).
+    Uses shared keep-alive session + TTL RAM cache, checks anti-bot gates honestly,
+    and skips Firecrawl when its quota is exhausted.
     """
     clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
         return None, "", "", "Invalid or restricted image URL."
 
-    def _extract_og_fallback(html_txt, base_u):
-        og_m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', html_txt, re.IGNORECASE)
-        if not og_m:
-            og_m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\']', html_txt, re.IGNORECASE)
-        if og_m:
-            return _clean_extracted_url(urljoin(base_u, html.unescape(og_m.group(1).strip())))
-        return ""
+    if _depth == 0:
+        cached = web_media_engine.img_cache_get(clean_url)
+        if cached and len(cached) == 4 and cached[0] and cached[2]:
+            return cached
 
+    def _extract_html_hero_urls(html_txt, base_u):
+        imgs, _ = web_media_engine.extract_html_media_and_files(
+            html_txt,
+            base_u,
+            clean_url_fn=_clean_extracted_url,
+            is_img_fn=_is_likely_content_image_url,
+            pick_srcset_fn=_pick_best_srcset_url,
+            max_images=4,
+            max_files=0,
+        )
+        return imgs
+
+    sess = web_media_engine.get_http_session() or requests
     site_ref = _resolve_image_referer(clean_url)
-    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ua = web_media_engine.BROWSER_HEADERS["User-Agent"]
     base_img_hdrs = {
         "User-Agent": ua,
-        "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8",
+        "Accept": "image/avif,image/webp,image/apng,image/jpeg,image/png,image/*,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9,tr;q=0.8",
         "Sec-Fetch-Dest": "image",
         "Sec-Fetch-Mode": "no-cors",
@@ -4214,13 +4573,32 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0)
 
     last_err = "Could not fetch image."
     is_svg = False
+    is_gated = False
     for hdrs in header_attempts:
+        resp = None
         try:
-            resp = requests.get(clean_url, timeout=12, stream=True, headers=hdrs, allow_redirects=True)
+            resp = sess.get(clean_url, timeout=12, stream=True, headers=hdrs, allow_redirects=True)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if resp.status_code in (403, 429, 503):
+                preview_raw = b""
+                if "html" in ctype or "text" in ctype or not ctype:
+                    for ch in resp.iter_content(chunk_size=8192):
+                        if not ch:
+                            continue
+                        preview_raw += ch
+                        if len(preview_raw) >= 32768:
+                            break
+                blocked, gate_reason = web_media_engine.detect_antibot_gate(
+                    resp.status_code, resp.headers, preview_raw.decode("utf-8", errors="ignore")
+                )
+                if blocked:
+                    is_gated = True
+                    return None, "", "", f"Access blocked by site anti-bot gate ({gate_reason})."
+                last_err = f"Image URL returned HTTP {resp.status_code}."
+                continue
             if resp.status_code != 200:
                 last_err = f"Image URL returned HTTP {resp.status_code}."
                 continue
-            ctype = (resp.headers.get("Content-Type") or "").lower()
             if "image/svg" in ctype:
                 is_svg = True
                 return None, "", "", "SVG vector images cannot be rasterized directly."
@@ -4239,10 +4617,18 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0)
                     if html_tot >= 262144:
                         break
                 html_txt = b"".join(html_chunks).decode("utf-8", errors="ignore")
-                og_url = _extract_og_fallback(html_txt, resp.url or clean_url)
-                if og_url:
-                    return fetch_web_image_bytes(og_url, max_bytes=max_bytes, min_dim=min_dim, _depth=_depth + 1)
-                last_err = "URL returned an HTML page without an og:image."
+                blocked, gate_reason = web_media_engine.detect_antibot_gate(resp.status_code, resp.headers, html_txt)
+                if blocked:
+                    is_gated = True
+                    return None, "", "", f"Access blocked by site anti-bot gate ({gate_reason})."
+                hero_urls = _extract_html_hero_urls(html_txt, resp.url or clean_url)
+                for hu in hero_urls[:2]:
+                    res = fetch_web_image_bytes(hu, max_bytes=max_bytes, min_dim=min_dim, _depth=_depth + 1)
+                    if res and res[0] and res[2]:
+                        if _depth == 0:
+                            web_media_engine.img_cache_put(clean_url, res)
+                        return res
+                last_err = "URL returned an HTML page without a downloadable image."
                 continue
 
             chunks = []
@@ -4257,71 +4643,80 @@ def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0)
             raw = b"".join(chunks)
             c_bytes, mime, data_url, dec_err = _decode_and_normalize_image_bytes(raw, min_dim=min_dim)
             if c_bytes and data_url:
-                return c_bytes, mime, data_url, None
+                result = (c_bytes, mime, data_url, None)
+                web_media_engine.img_cache_put(clean_url, result)
+                return result
             last_err = dec_err or "Could not decode image."
         except Exception as e:
             last_err = sanitize_user_error(f"Could not fetch image: {e}")
+        finally:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
 
-    # Firecrawl v2 rawBase64 fallback when direct datacenter HTTP fetch fails/blocks
-    if not is_svg:
+    # Firecrawl v2 rawBase64 fallback only when key is active, not gated, and quota not exhausted
+    fc_key = _get_firecrawl_api_key()
+    if not is_svg and not is_gated and fc_key and not _is_firecrawl_quota_exhausted(fc_key):
         try:
-            fc_key = _get_firecrawl_api_key()
-            if fc_key:
-                fc_resp = requests.post(
-                    "https://api.firecrawl.dev/v2/scrape",
-                    headers={"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"},
-                    json={"url": clean_url, "formats": ["rawBase64"], "timeout": 20000},
-                    timeout=24,
-                )
-                if fc_resp.status_code == 200 and fc_resp.content:
-                    fc_payload = fc_resp.json()
-                    if fc_payload.get("success") and isinstance(fc_payload.get("data"), dict):
-                        fc_data = fc_payload["data"]
-                        raw_b64 = fc_data.get("rawBase64")
-                        meta = fc_data.get("metadata") if isinstance(fc_data.get("metadata"), dict) else {}
-                        fc_ctype = str(meta.get("contentType") or "").lower()
-                        if "image/svg" in fc_ctype:
-                            return None, "", "", "SVG vector images cannot be rasterized directly."
-                        if isinstance(raw_b64, str) and raw_b64.strip():
-                            raw_fc = base64.b64decode(raw_b64.strip())
-                            if len(raw_fc) > max_bytes:
-                                return None, "", "", "Remote image exceeds 10 MB limit."
-                            if "text/html" in fc_ctype or "application/xhtml" in fc_ctype:
-                                if _depth < 1:
-                                    og_url = _extract_og_fallback(raw_fc.decode("utf-8", errors="ignore"), clean_url)
-                                    if og_url:
-                                        return fetch_web_image_bytes(og_url, max_bytes=max_bytes, min_dim=min_dim, _depth=_depth + 1)
-                            else:
-                                c_bytes, mime, data_url, dec_err = _decode_and_normalize_image_bytes(raw_fc, min_dim=min_dim)
-                                if c_bytes and data_url:
-                                    return c_bytes, mime, data_url, None
-                                if dec_err:
-                                    last_err = dec_err
+            fc_resp = sess.post(
+                "https://api.firecrawl.dev/v2/scrape",
+                headers={"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"},
+                json={"url": clean_url, "formats": ["rawBase64"], "timeout": 20000},
+                timeout=24,
+            )
+            _mark_firecrawl_quota_exhausted(fc_key, fc_resp.status_code)
+            if fc_resp.status_code == 200 and fc_resp.content:
+                fc_payload = fc_resp.json()
+                if fc_payload.get("success") and isinstance(fc_payload.get("data"), dict):
+                    fc_data = fc_payload["data"]
+                    raw_b64 = fc_data.get("rawBase64")
+                    meta = fc_data.get("metadata") if isinstance(fc_data.get("metadata"), dict) else {}
+                    fc_ctype = str(meta.get("contentType") or "").lower()
+                    if "image/svg" in fc_ctype:
+                        return None, "", "", "SVG vector images cannot be rasterized directly."
+                    if isinstance(raw_b64, str) and raw_b64.strip():
+                        raw_fc = base64.b64decode(raw_b64.strip())
+                        if len(raw_fc) > max_bytes:
+                            return None, "", "", "Remote image exceeds 10 MB limit."
+                        if "text/html" in fc_ctype or "application/xhtml" in fc_ctype:
+                            if _depth < 1:
+                                hero_urls = _extract_html_hero_urls(raw_fc.decode("utf-8", errors="ignore"), clean_url)
+                                for hu in hero_urls[:2]:
+                                    res = fetch_web_image_bytes(hu, max_bytes=max_bytes, min_dim=min_dim, _depth=_depth + 1)
+                                    if res and res[0] and res[2]:
+                                        web_media_engine.img_cache_put(clean_url, res)
+                                        return res
+                        else:
+                            c_bytes, mime, data_url, dec_err = _decode_and_normalize_image_bytes(raw_fc, min_dim=min_dim)
+                            if c_bytes and data_url:
+                                result = (c_bytes, mime, data_url, None)
+                                web_media_engine.img_cache_put(clean_url, result)
+                                return result
+                            if dec_err:
+                                last_err = dec_err
         except Exception:
             pass
 
     return None, "", "", last_err
 
 
-def search_yandex_web(query, max_results=6):
+def _direct_search_yandex(query, max_results=6):
     q = (query or "").strip()
     if not q:
         return []
-
-    # Step 1: Firecrawl /v2/search (reliable & avoids datacenter CAPTCHAs)
-    fc = firecrawl_search(q, sources=["web"], limit=max_results)
-    if fc.get("web"):
-        return fc["web"][:max_results]
-
-    results = []
+    sess = web_media_engine.get_http_session() or requests
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+        "User-Agent": web_media_engine.BROWSER_HEADERS["User-Agent"],
+        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
     }
+    results = []
     for domain in ("https://yandex.com.tr/search/", "https://yandex.com/search/"):
         try:
-            r = requests.get(domain, params={"text": q, "lr": "11508"}, headers=headers, timeout=8)
-            if r.status_code != 200:
+            r = sess.get(domain, params={"text": q, "lr": "11508"}, headers=headers, timeout=8)
+            blocked, _ = web_media_engine.detect_antibot_gate(r.status_code, r.headers, (r.text or "")[:8000])
+            if blocked or r.status_code != 200:
                 continue
             html_body = r.text
             blocks = re.findall(r'<li[^>]*class="[^"]*serp-item[^"]*"[^>]*>(.*?)</li>', html_body, re.S)
@@ -4336,29 +4731,28 @@ def search_yandex_web(query, max_results=6):
                 snip_m = re.search(r'class="[^"]*(?:OrganicTextContentSpan|text-container|extended-text)[^"]*"[^>]*>(.*?)</div>', blk, re.S)
                 snippet = _strip_html_tags(snip_m.group(1)) if snip_m else _strip_html_tags(blk)[:280]
                 if title or snippet:
-                    results.append({"title": title[:160], "url": href, "snippet": snippet[:350]})
+                    results.append({"title": title[:160], "url": href, "snippet": snippet[:350], "provider": "yandex"})
                 if len(results) >= max_results:
                     break
             if results:
                 return results
         except Exception:
             continue
-
-    # Fallback to DuckDuckGo HTML if Yandex blocks datacenter IP with captcha
-    try:
-        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q}, headers=headers, timeout=8)
-        if r.status_code == 200:
-            links = re.findall(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
-            snips = re.findall(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
-            for idx, (href, t_html) in enumerate(links[:max_results]):
-                clean_href = _clean_extracted_url(href)
-                if not clean_href:
-                    continue
-                snip = _strip_html_tags(snips[idx]) if idx < len(snips) else ""
-                results.append({"title": _strip_html_tags(t_html)[:160], "url": clean_href, "snippet": snip[:350]})
-    except Exception:
-        pass
     return results
+
+
+def search_yandex_web(query, max_results=6):
+    q = (query or "").strip()
+    if not q:
+        return []
+    return web_media_engine.free_search_web(
+        q,
+        max_results=max_results,
+        clean_url_fn=_clean_extracted_url,
+        strip_html_fn=_strip_html_tags,
+        safe_url_fn=_is_safe_public_url,
+        yandex_fallback_fn=_direct_search_yandex,
+    )
 
 
 def build_web_search_context(query_text):
@@ -5439,6 +5833,7 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         seen_urls = set()
         max_web_attach = max(4, int(max_imgs or 4))
         failed_attaches = []
+        _prefetch_errors = {}
 
         def _attach_one_remote(img_url, cap):
             nonlocal fetched_count
@@ -5452,6 +5847,8 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             if cached_hit and len(cached_hit) == 3 and cached_hit[0] and cached_hit[2]:
                 w_bytes, w_mime, w_data_url = cached_hit
                 w_err = None
+            elif clean_u in _prefetch_errors:
+                w_bytes, w_mime, w_data_url, w_err = None, None, None, _prefetch_errors[clean_u]
             else:
                 w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(clean_u)
                 if w_bytes and w_data_url and isinstance(image_cache, dict):
@@ -5480,6 +5877,40 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             err_str = w_err or "Could not fetch image."
             failed_attaches.append({"url": clean_u, "error": err_str})
             return False, err_str
+
+        prefetch_urls = []
+        for _, _, raw_inner in attach_matches:
+            for u, _ in _extract_urls_from_attach_inner(raw_inner):
+                cu = _clean_extracted_url(u)
+                if cu.lower().startswith(("http://", "https://")) and cu not in prefetch_urls:
+                    prefetch_urls.append(cu)
+        for mm in md_img_matches:
+            cu = _clean_extracted_url(mm.group(2) or "")
+            if cu.lower().startswith(("http://", "https://")) and cu not in prefetch_urls:
+                prefetch_urls.append(cu)
+        for dm in direct_img_matches:
+            cu = _clean_extracted_url(dm)
+            if cu.lower().startswith(("http://", "https://")) and cu not in prefetch_urls:
+                prefetch_urls.append(cu)
+
+        prefetch_targets = [
+            u for u in prefetch_urls[: max_web_attach * 2]
+            if not (isinstance(image_cache, dict) and u in image_cache)
+        ]
+        if len(prefetch_targets) > 1:
+            yield ("status", f"{len(prefetch_targets)} görsel paralel indiriliyor...")
+            with ThreadPoolExecutor(max_workers=min(4, len(prefetch_targets))) as pool:
+                fut_map = {pool.submit(fetch_web_image_bytes, u): u for u in prefetch_targets}
+                for fut in as_completed(fut_map):
+                    u = fut_map[fut]
+                    try:
+                        b, m, du, err = fut.result()
+                        if b and du and isinstance(image_cache, dict):
+                            image_cache[u] = (b, m, du)
+                        elif err:
+                            _prefetch_errors[u] = err
+                    except Exception as exc:
+                        _prefetch_errors[u] = str(exc)
 
         for full_tag, _, raw_inner in attach_matches:
             items_to_fetch = _extract_urls_from_attach_inner(raw_inner)
@@ -6080,25 +6511,52 @@ def run_assistant_agent_loop(
                 _push_log(step, "error", "URL verisi çekilemedi", u_clean)
 
         if inspect_images:
+            cleaned_inspect = []
             for iu in inspect_images[:5]:
                 iu_clean = _clean_extracted_url(iu)
-                if not iu_clean:
-                    continue
+                if iu_clean and iu_clean not in cleaned_inspect:
+                    cleaned_inspect.append(iu_clean)
+            if cleaned_inspect:
                 inspected_any = True
-                state["headline"] = f"Görsel doğrulanıyor: {iu_clean[:50]}..."
+                state["headline"] = (
+                    f"{len(cleaned_inspect)} görsel paralel doğrulanıyor..."
+                    if len(cleaned_inspect) > 1
+                    else f"Görsel doğrulanıyor: {cleaned_inspect[0][:50]}..."
+                )
                 yield _emit_state()
-                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(iu_clean)
-                if w_bytes and w_data_url:
-                    _remember_discovered_imgs([iu_clean])
-                    image_cache[iu_clean] = (w_bytes, w_mime, w_data_url)
-                    inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
-                    obs_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu_clean}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
-                    obs_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
-                    obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Loaded visually.")
-                    _push_log(step, "tool", "Görsel doğrulama için yüklendi", iu_clean)
-                else:
-                    obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Could not load image ({w_err or 'unavailable'}).")
-                    _push_log(step, "error", "Görsel yüklenemedi", f"{iu_clean} ({w_err or ''})")
+                fetched_map = {}
+                to_fetch = []
+                for iu_clean in cleaned_inspect:
+                    if iu_clean in image_cache:
+                        b, m, du = image_cache[iu_clean]
+                        fetched_map[iu_clean] = (b, m, du, None)
+                    else:
+                        to_fetch.append(iu_clean)
+                if len(to_fetch) == 1:
+                    fetched_map[to_fetch[0]] = fetch_web_image_bytes(to_fetch[0])
+                elif len(to_fetch) > 1:
+                    with ThreadPoolExecutor(max_workers=min(5, len(to_fetch))) as pool:
+                        fut_map = {pool.submit(fetch_web_image_bytes, iu_clean): iu_clean for iu_clean in to_fetch}
+                        for fut in as_completed(fut_map):
+                            u_key = fut_map[fut]
+                            try:
+                                fetched_map[u_key] = fut.result()
+                            except Exception as exc:
+                                fetched_map[u_key] = (None, None, None, str(exc))
+
+                for iu_clean in cleaned_inspect:
+                    w_bytes, w_mime, w_data_url, w_err = fetched_map.get(iu_clean, (None, None, None, "unavailable"))
+                    if w_bytes and w_data_url:
+                        _remember_discovered_imgs([iu_clean])
+                        image_cache[iu_clean] = (w_bytes, w_mime, w_data_url)
+                        inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
+                        obs_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu_clean}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
+                        obs_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
+                        obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Loaded visually.")
+                        _push_log(step, "tool", "Görsel doğrulama için yüklendi", iu_clean)
+                    else:
+                        obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Could not load image ({w_err or 'unavailable'}).")
+                        _push_log(step, "error", "Görsel yüklenemedi", f"{iu_clean} ({w_err or ''})")
 
         if read_memories:
             mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
@@ -6615,25 +7073,50 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}' FAILED]: Could not fetch content."})
             loaded_any = True
 
+        pending_inspect = []
         for iu in tags["inspect_images"][:5]:
             key = ("ins", iu)
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", "Görsel doğrulanıyor...")
+            pending_inspect.append(iu)
+
+        if pending_inspect:
             inspected_any = True
-            w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(iu)
-            if w_bytes and w_data_url:
-                _remember_imgs([iu])
-                image_cache[iu] = (w_bytes, w_mime, w_data_url)
-                inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
-                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
-                tool_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
-            else:
-                pass_had_failures = True
-                err_txt = w_err or "unavailable"
-                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}' FAILED]: Could not load image ({err_txt})."})
             loaded_any = True
+            yield ("status", f"{len(pending_inspect)} görsel paralel doğrulanıyor..." if len(pending_inspect) > 1 else "Görsel doğrulanıyor...")
+            fetched_map = {}
+            to_fetch = []
+            for iu in pending_inspect:
+                if iu in image_cache:
+                    b, m, du = image_cache[iu]
+                    fetched_map[iu] = (b, m, du, None)
+                else:
+                    to_fetch.append(iu)
+            if len(to_fetch) == 1:
+                fetched_map[to_fetch[0]] = fetch_web_image_bytes(to_fetch[0])
+            elif len(to_fetch) > 1:
+                with ThreadPoolExecutor(max_workers=min(5, len(to_fetch))) as pool:
+                    fut_map = {pool.submit(fetch_web_image_bytes, iu): iu for iu in to_fetch}
+                    for fut in as_completed(fut_map):
+                        u_key = fut_map[fut]
+                        try:
+                            fetched_map[u_key] = fut.result()
+                        except Exception as exc:
+                            fetched_map[u_key] = (None, None, None, str(exc))
+
+            for iu in pending_inspect:
+                w_bytes, w_mime, w_data_url, w_err = fetched_map.get(iu, (None, None, None, "unavailable"))
+                if w_bytes and w_data_url:
+                    _remember_imgs([iu])
+                    image_cache[iu] = (w_bytes, w_mime, w_data_url)
+                    inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
+                    tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
+                    tool_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
+                else:
+                    pass_had_failures = True
+                    err_txt = w_err or "unavailable"
+                    tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}' FAILED]: Could not load image ({err_txt})."})
 
         for rfid in tags["read_files"][:6]:
             key = ("rf", rfid.strip().lower())
@@ -8575,7 +9058,7 @@ def serve_media_fallback(filename):
     filepath = os.path.join(MEDIA_DIR, safe_name)
     if os.path.exists(filepath):
         resp = make_response(send_file(filepath))
-        resp.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
+        resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
         return resp
     mime_type, raw_bytes = get_media_blob_from_pg(safe_name)
     if raw_bytes:
@@ -8585,7 +9068,7 @@ def serve_media_fallback(filename):
         except Exception:
             pass
         resp = Response(raw_bytes, mimetype=mime_type or "application/octet-stream")
-        resp.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
+        resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
         return resp
     return "Medya bulunamadı.", 404
 
@@ -8603,12 +9086,17 @@ def api_download_media(media_id):
     filepath = os.path.join(MEDIA_DIR, filename)
     if os.path.exists(filepath):
         resp = make_response(send_file(filepath, as_attachment=True, download_name=filename))
-        resp.headers["Cache-Control"] = "private, no-store"
+        resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
         return resp
     mime_type, raw_bytes = get_media_blob_from_pg(filename)
     if raw_bytes:
+        try:
+            with open(filepath, "wb") as f:
+                f.write(raw_bytes)
+        except Exception:
+            pass
         resp = make_response(send_file(BytesIO(raw_bytes), mimetype=mime_type or "application/octet-stream", as_attachment=True, download_name=filename))
-        resp.headers["Cache-Control"] = "private, no-store"
+        resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
         return resp
     return "Dosya bulunamadı.", 404
 
