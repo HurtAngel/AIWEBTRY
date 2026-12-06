@@ -594,6 +594,190 @@ def fetch_via_jina_reader(
         return {"ok": False, "error": str(exc)[:180], "source": "jina_reader"}
 
 
+def _extract_markdown_media(md_body, base_url, include_images, clean_fn, img_ok_fn):
+    imgs = []
+    seen_i = set()
+    media_files = []
+    seen_f = set()
+
+    if include_images:
+        for raw_u in re.findall(r"!\[[^\]]*\]\((https?://[^\s\)\"']+)[^\)]*\)", md_body, flags=re.I):
+            u = clean_fn(urljoin(base_url, raw_u))
+            if u and u not in seen_i and img_ok_fn(u):
+                seen_i.add(u)
+                imgs.append(u)
+                if len(imgs) >= 16:
+                    break
+        if len(imgs) < 16:
+            for raw_u in re.findall(
+                r"https?://[^\s\)\"'>]+?\.(?:jpg|jpeg|png|webp|avif)(?:\?[^\s\)\"'>]*)?",
+                md_body,
+                flags=re.I,
+            ):
+                u = clean_fn(raw_u)
+                if u and u not in seen_i and img_ok_fn(u):
+                    seen_i.add(u)
+                    imgs.append(u)
+                    if len(imgs) >= 16:
+                        break
+
+    for lbl, raw_u in re.findall(r"\[([^\]]{1,80})\]\((https?://[^\s\)\"']+)[^\)]*\)", md_body, flags=re.I):
+        u = clean_fn(raw_u)
+        if not u or u in seen_f:
+            continue
+        kind, ext = _classify_media_ext(u)
+        if kind:
+            seen_f.add(u)
+            media_files.append({"url": u, "type": kind, "ext": ext or "", "label": lbl.strip()})
+            if len(media_files) >= 10:
+                break
+    return imgs, media_files
+
+
+def venice_search_web(
+    query,
+    api_key,
+    limit=8,
+    providers=("brave", "google"),
+    clean_url_fn=None,
+    strip_html_fn=None,
+    safe_url_fn=None,
+    timeout=20,
+):
+    """
+    Search the web using Venice AI's official /augment/search endpoint (Brave, Google, Exa).
+    Routes through Venice's privacy-preserving search proxy to avoid datacenter CAPTCHA blocks.
+    """
+    q = str(query or "").strip()
+    key = str(api_key or "").strip()
+    session = get_http_session()
+    if not q or not key or session is None:
+        return []
+    clean_fn = clean_url_fn or _default_clean_url
+    strip_fn = strip_html_fn or _default_strip_html
+    cap = max(1, min(int(limit or 8), 20))
+
+    merged = []
+    seen = set()
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    for prov in providers:
+        if len(merged) >= cap:
+            break
+        try:
+            resp = session.post(
+                "https://api.venice.ai/api/v1/augment/search",
+                headers=headers,
+                json={"query": q[:400], "limit": cap, "search_provider": prov},
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                continue
+            data = resp.json() if resp.content else {}
+            results = data.get("results") or []
+            for item in results:
+                if not isinstance(item, dict):
+                    continue
+                u = clean_fn(item.get("url") or "")
+                if not u or u in seen or not u.startswith(("http://", "https://")):
+                    continue
+                if safe_url_fn and not safe_url_fn(u):
+                    continue
+                seen.add(u)
+                merged.append({
+                    "title": strip_fn(str(item.get("title") or u))[:180],
+                    "url": u,
+                    "snippet": strip_fn(str(item.get("content") or ""))[:400],
+                    "provider": f"venice_{prov}",
+                })
+                if len(merged) >= cap:
+                    break
+        except Exception:
+            continue
+    return merged
+
+
+def venice_scrape_page(
+    url,
+    api_key,
+    max_chars=6000,
+    include_images=True,
+    clean_url_fn=None,
+    is_img_fn=None,
+    safe_url_fn=None,
+    timeout=35,
+):
+    """
+    Scrape a public webpage as clean JS-rendered Markdown + images via Venice /augment/scrape.
+    """
+    clean_fn = clean_url_fn or _default_clean_url
+    img_ok_fn = is_img_fn or _default_is_img_url
+    key = str(api_key or "").strip()
+    session = get_http_session()
+    if not key or session is None:
+        return {"ok": False, "blocked": False, "error": "Venice API key unavailable", "source": "venice_scrape"}
+    if safe_url_fn and not safe_url_fn(url):
+        return {"ok": False, "blocked": False, "error": "URL blocked by SSRF safety policy", "source": "venice_scrape"}
+
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        resp = session.post(
+            "https://api.venice.ai/api/v1/augment/scrape",
+            headers=headers,
+            json={"url": url},
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            err_msg = ""
+            try:
+                err_msg = str((resp.json() or {}).get("error") or "")
+            except Exception:
+                err_msg = (resp.text or "")[:240]
+            err_low = err_msg.lower()
+            is_blocked = resp.status_code == 403 or any(
+                m in err_low for m in ("blocks automated access", "captcha", "forbidden", "anti-bot", "access denied")
+            )
+            return {
+                "ok": False,
+                "blocked": is_blocked,
+                "error": err_msg or f"Venice Scrape HTTP {resp.status_code}",
+                "source": "venice_scrape",
+            }
+        data = resp.json() if resp.content else {}
+        md_body = str(data.get("content") or "").strip()
+        if not md_body:
+            return {"ok": False, "blocked": False, "error": "Empty Venice Scrape response", "source": "venice_scrape"}
+
+        title = ""
+        m_h1 = re.search(r"^\s*#\s+(.+)$", md_body, flags=re.M)
+        if m_h1:
+            title = m_h1.group(1).strip()[:180]
+
+        imgs, media_files = _extract_markdown_media(md_body, url, include_images, clean_fn, img_ok_fn)
+        trimmed = md_body[:max_chars]
+        if len(md_body) > max_chars:
+            trimmed += "\n...[truncated]..."
+
+        return {
+            "ok": True,
+            "url": url,
+            "title": title,
+            "content": trimmed,
+            "images": imgs,
+            "media_files": media_files,
+            "source": "venice_scrape",
+        }
+    except Exception as exc:
+        return {"ok": False, "blocked": False, "error": str(exc)[:180], "source": "venice_scrape"}
+
+
 def _search_bing_images(query, limit=6, clean_url_fn=None, is_img_fn=None):
     clean_fn = clean_url_fn or _default_clean_url
     img_ok_fn = is_img_fn or _default_is_img_url
@@ -718,6 +902,50 @@ def _search_wikipedia_pageimages(query, limit=6, clean_url_fn=None, is_img_fn=No
     return out
 
 
+def _search_flickr_images(query, limit=6, clean_url_fn=None, is_img_fn=None):
+    clean_fn = clean_url_fn or _default_clean_url
+    img_ok_fn = is_img_fn or _default_is_img_url
+    session = get_http_session()
+    if session is None or not query:
+        return []
+    tags = ",".join(t for t in re.split(r"[\s,]+", query.strip()) if t)
+    if not tags:
+        return []
+    api_url = (
+        "https://api.flickr.com/services/feeds/photos_public.gne"
+        f"?format=json&nojsoncallback=1&tags={quote_plus(tags)}"
+    )
+    try:
+        resp = session.get(api_url, headers={"Accept": "application/json"}, timeout=10)
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
+        out = []
+        seen = set()
+        for item in (data.get("items") or []):
+            media = item.get("media") if isinstance(item.get("media"), dict) else {}
+            m_url = str(media.get("m") or "").strip()
+            if not m_url:
+                continue
+            hi_url = re.sub(r"_m(\.[a-z0-9]+)$", r"_b\1", m_url, flags=re.I)
+            img_u = clean_fn(hi_url)
+            if not img_u or img_u in seen or not img_ok_fn(img_u):
+                continue
+            seen.add(img_u)
+            out.append({
+                "image_url": img_u,
+                "url": img_u,
+                "source_url": clean_fn(item.get("link") or img_u),
+                "title": str(item.get("title") or "")[:120],
+                "provider": "flickr",
+            })
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:
+        return []
+
+
 def free_search_images(
     query,
     limit=8,
@@ -725,6 +953,7 @@ def free_search_images(
     is_img_fn=None,
     safe_url_fn=None,
     wikimedia_fn=None,
+    venice_api_key="",
 ):
     """
     Search multiple free, public image engines concurrently and merge deduplicated results.
@@ -737,6 +966,7 @@ def free_search_images(
 
     tasks = {
         "bing": lambda: _search_bing_images(query, per_source, clean_fn, img_ok_fn),
+        "flickr": lambda: _search_flickr_images(query, per_source, clean_fn, img_ok_fn),
         "wikipedia": lambda: _search_wikipedia_pageimages(query, per_source, clean_fn, img_ok_fn),
         "openverse": lambda: _search_openverse_images(query, per_source, clean_fn, img_ok_fn),
     }
@@ -761,8 +991,8 @@ def free_search_images(
 
     merged = []
     seen = set()
-    # Priority order prioritizes broad web photos (Bing) + reliable encyclopedic shots + Openverse/Wikimedia
-    for prov in ("bing", "wikipedia", "wikimedia", "openverse"):
+    # Priority order prioritizes broad web photos (Bing + Flickr) + encyclopedic shots + Wikimedia/Openverse
+    for prov in ("bing", "flickr", "wikipedia", "wikimedia", "openverse"):
         for item in results_by_provider.get(prov, []):
             iu = clean_fn(item.get("image_url") or item.get("url") or "")
             if not iu or iu in seen or not img_ok_fn(iu):
@@ -950,6 +1180,48 @@ def _search_wikipedia_web(query, max_results=4, clean_url_fn=None, strip_html_fn
     return out
 
 
+def _search_bing_rss(query, max_results=6, clean_url_fn=None, strip_html_fn=None):
+    clean_fn = clean_url_fn or _default_clean_url
+    strip_fn = strip_html_fn or _default_strip_html
+    session = get_http_session()
+    if session is None or not query:
+        return []
+    url = f"https://www.bing.com/search?q={quote_plus(query)}&format=rss"
+    try:
+        resp = session.get(url, timeout=10)
+        if resp.status_code >= 400:
+            return []
+        raw = resp.text or ""
+        if "<item>" not in raw:
+            return []
+        out = []
+        seen = set()
+        for blk in re.findall(r"<item>(.*?)</item>", raw, flags=re.I | re.S):
+            mt = re.search(r"<title>(.*?)</title>", blk, flags=re.I | re.S)
+            ml = re.search(r"<link>(.*?)</link>", blk, flags=re.I | re.S)
+            md = re.search(r"<description>(.*?)</description>", blk, flags=re.I | re.S)
+            if not ml:
+                continue
+            link_raw = re.sub(r"^<!\[CDATA\[(.*?)\]\]>$", r"\1", ml.group(1).strip(), flags=re.S)
+            u = clean_fn(link_raw)
+            if not u or u in seen or not u.startswith(("http://", "https://")):
+                continue
+            seen.add(u)
+            t_raw = re.sub(r"^<!\[CDATA\[(.*?)\]\]>$", r"\1", (mt.group(1).strip() if mt else ""), flags=re.S)
+            d_raw = re.sub(r"^<!\[CDATA\[(.*?)\]\]>$", r"\1", (md.group(1).strip() if md else ""), flags=re.S)
+            out.append({
+                "title": strip_fn(t_raw)[:180],
+                "url": u,
+                "snippet": strip_fn(d_raw)[:400],
+                "provider": "bing_rss",
+            })
+            if len(out) >= max_results:
+                break
+        return out
+    except Exception:
+        return []
+
+
 def free_search_web(
     query,
     max_results=6,
@@ -957,9 +1229,11 @@ def free_search_web(
     strip_html_fn=None,
     safe_url_fn=None,
     yandex_fallback_fn=None,
+    venice_api_key="",
 ):
     """
-    Search multiple free public web search engines concurrently and merge deduplicated results.
+    Search multiple web search engines concurrently (official Venice Augment Search when key present,
+    Bing RSS, DuckDuckGo HTML, Yandex, Wikipedia) and merge deduplicated results.
     """
     if not query:
         return []
@@ -967,10 +1241,20 @@ def free_search_web(
     strip_fn = strip_html_fn or _default_strip_html
 
     tasks = {
+        "bing_rss": lambda: _search_bing_rss(query, max_results, clean_fn, strip_fn),
         "duckduckgo": lambda: _search_ddg_html(query, max_results, clean_fn, strip_fn),
-        "jina_search": lambda: _search_jina_web(query, max_results, clean_fn),
         "wikipedia": lambda: _search_wikipedia_web(query, min(3, max_results), clean_fn, strip_fn),
     }
+    v_key = str(venice_api_key or "").strip()
+    if v_key:
+        tasks["venice"] = lambda: venice_search_web(
+            query,
+            v_key,
+            limit=max(max_results, 8),
+            clean_url_fn=clean_fn,
+            strip_html_fn=strip_fn,
+            safe_url_fn=safe_url_fn,
+        )
     if yandex_fallback_fn is not None:
         tasks["yandex"] = lambda: yandex_fallback_fn(query, max_results=max_results)
 
@@ -979,7 +1263,7 @@ def free_search_web(
     try:
         future_map = {pool.submit(fn): name for name, fn in tasks.items()}
         try:
-            for fut in as_completed(future_map, timeout=12):
+            for fut in as_completed(future_map, timeout=14):
                 name = future_map[fut]
                 try:
                     results_by_provider[name] = fut.result() or []
@@ -992,7 +1276,7 @@ def free_search_web(
 
     merged = []
     seen_urls = set()
-    for prov in ("duckduckgo", "jina_search", "yandex", "wikipedia"):
+    for prov in ("venice", "bing_rss", "duckduckgo", "yandex", "wikipedia"):
         for item in results_by_provider.get(prov, []):
             u = clean_fn(item.get("url") or "")
             if not u or u in seen_urls:

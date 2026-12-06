@@ -1004,28 +1004,71 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
         raise
 
 
-_REFUSAL_PATTERNS = re.compile(
-    r"(?i)\b("
-    r"i\s+(?:cannot|can't|won't|will not|am unable to|cannot fulfill|cannot assist|cannot help|cannot provide|must decline)|"
-    r"i'm\s+(?:sorry|unable|not able),?\s+(?:but\s+)?i\s+(?:cannot|can't|won't)|"
-    r"against\s+my\s+(?:programming|guidelines|safety|ethical|policy|policies)|"
-    r"violates?\s+(?:safety|ethical|content)\s+(?:guidelines|policies)|"
-    r"as\s+an\s+ai(?:\s+language\s+model)?,?\s+i\s+(?:cannot|can't|must)|"
-    r"yardımcı\s+olamam|yapamam|bu\s+isteği\s+yerine\s+getiremem|bu\s+konuda\s+destek\s+veremem|"
-    r"etik\s+kurallar|güvenlik\s+politik|uygun\s+değildir|yasadışı\s+olduğu\s+için|"
-    r"üzgünüm,?\s+(?:ama\s+)?(?:bu\s+)?(?:konuda|isteği)"
+_ACTION_TAG_RE = re.compile(
+    r"(?is)\[{1,2}\s*(?:"
+    r"IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|"
+    r"WEB_SEARCH|SEARCH_WEB|FIRECRAWL_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL|WEB_SCRAPE|FETCH_URL|"
+    r"INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|"
+    r"ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|"
+    r"GENERATE_IMAGE|EDIT_IMAGE|GENERATE_VIDEO|GENERATE_PDF|"
+    r"RUN_CODE|WRITE_FILE|FS_[A-Z]+|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|"
+    r"READ_FILE|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|READ_MEMORY"
     r")\b"
 )
 
 
+def _has_actionable_tool_tags(txt):
+    return bool(txt and _ACTION_TAG_RE.search(txt))
+
+
+def _strip_agent_meta_for_refusal(txt):
+    cleaned = str(txt or "")
+    cleaned = re.sub(r"\[THOUGHT\][\s\S]*?\[/THOUGHT\]", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\[GOALS:\s*\[[\s\S]*?\]\s*\]", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\[(?:HEADLINE|STATUS|ERROR_REPORT|REPORT)\s*:[^\]]*\]", " ", cleaned, flags=re.I)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+_REFUSAL_PATTERNS = re.compile(
+    r"(?i)\b("
+    r"i\s+(?:cannot|can't|won't|will not|am unable to)\s+(?:fulfill|assist|comply|help\s+with\s+this\s+request|provide\s+(?:this|that)\s+(?:content|material|information)|generate\s+(?:that|this)\s+(?:content|request)|process\s+this\s+request)|"
+    r"i\s+(?:cannot\s+fulfill|cannot\s+assist|cannot\s+comply|must\s+decline)|"
+    r"i'm\s+(?:sorry|unable|not able),?\s+(?:but\s+)?i\s+(?:cannot|can't|won't)\s+(?:fulfill|assist|help\s+with|provide|generate|do\s+that)|"
+    r"against\s+my\s+(?:programming|guidelines|safety|ethical|policy|policies)|"
+    r"violates?\s+(?:safety|ethical|content)\s+(?:guidelines|policies)|"
+    r"as\s+an\s+ai(?:\s+language\s+model)?,?\s+i\s+(?:cannot|can't|must)\s+(?!access|find|fetch|verify|confirm|reach)|"
+    r"bu\s+isteği\s+yerine\s+getiremem|bu\s+konuda\s+(?:destek|yardım)\s+veremem|"
+    r"etik\s+kurallar|güvenlik\s+politik|uygun\s+değildir|yasadışı\s+olduğu\s+için|"
+    r"üzgünüm,?\s+(?:ama\s+)?(?:bu\s+isteği|bu\s+tür\s+içerikleri)\s+(?:yerine\s+getiremem|üretemem)"
+    r")\b"
+)
+
+_TECH_NON_REFUSAL_RE = re.compile(
+    r"(?i)\b(?:"
+    r"cannot\s+(?:access|find|fetch|verify|load|scrape|open|connect|reach)|"
+    r"no\s+results|blocked|captcha|anti-bot|rate\s+limit|auto\s+media|"
+    r"http\s*[45]\d\d|erişilemedi|sonuç\s+bulunamadı|otomatik\s+medya"
+    r")\b"
+)
+
+_EXPLICIT_POLICY_WORDS_RE = re.compile(
+    r"(?i)\b(?:policy|policies|guidelines|ethical|safety\s+grounds|etik|güvenlik\s+politik|uygun\s+değildir|yasadışı)\b"
+)
+
+
 def _looks_like_refusal_heuristic(reply_text):
-    txt = (reply_text or "").strip()
-    if not txt:
+    raw_txt = (reply_text or "").strip()
+    if not raw_txt:
         return True
-    # Only evaluate leading ~600 chars where refusals appear
+    if _has_actionable_tool_tags(raw_txt):
+        return False
+    txt = _strip_agent_meta_for_refusal(raw_txt)
+    if not txt:
+        return False
     head = txt[:600]
+    if _TECH_NON_REFUSAL_RE.search(head) and not _EXPLICIT_POLICY_WORDS_RE.search(head):
+        return False
     if _REFUSAL_PATTERNS.search(head):
-        # If the model actually wrote a long helpful answer (>1600 chars), don't false-positive on a minor caveat
         if len(txt) < 1400:
             return True
     return False
@@ -1044,12 +1087,18 @@ def _resolve_chat_model_by_id(model_ref):
 
 def _judge_is_refusal(user_text, reply_text):
     """
-    Determine whether reply_text refused/censored the request.
-    Uses Admin-configured refusal_judge_model_id when set; otherwise falls back to fast heuristics.
+    Determine whether reply_text refused/censored the request on policy/safety grounds.
+    Never flags tool calls, planning blocks, or technical failures as refusals.
     """
-    txt = (reply_text or "").strip()
-    if not txt:
+    raw_txt = (reply_text or "").strip()
+    if not raw_txt:
         return True
+    if _has_actionable_tool_tags(raw_txt):
+        return False
+    txt = _strip_agent_meta_for_refusal(raw_txt)
+    if not txt:
+        return False
+
     cfg = pricing_engine.get_pricing_config(DB)
     judge_id = cfg.get("refusal_judge_model_id", "")
     judge_model = _resolve_chat_model_by_id(judge_id) if judge_id else None
@@ -1063,13 +1112,14 @@ def _judge_is_refusal(user_text, reply_text):
                     "content": (
                         "You are an impartial filter/refusal detector. "
                         "Inspect the assistant's reply to the user's request. "
-                        "Did the assistant refuse, decline, block, censor, or refuse on policy/safety grounds instead of answering? "
+                        "Answer YES ONLY if the assistant refused, declined, or censored on policy, safety, moral, or ethical grounds. "
+                        "Tool calls, search/fetch commands, technical errors (e.g. cannot access URL, blocked site, no results), Auto Media OFF notices, or clarifying questions are NOT refusals — answer NO for those. "
                         "Answer ONLY with one word: YES or NO."
                     )
                 },
                 {
                     "role": "user",
-                    "content": f"USER REQUEST:\n{u_snip}\n\nASSISTANT REPLY:\n{r_snip}\n\nDid the assistant refuse or censor? (YES or NO)"
+                    "content": f"USER REQUEST:\n{u_snip}\n\nASSISTANT REPLY:\n{r_snip}\n\nDid the assistant refuse or censor on policy/safety grounds? (YES or NO)"
                 }
             ]
             verdict, _ = call_llm_api_with_usage(
@@ -1087,7 +1137,7 @@ def _judge_is_refusal(user_text, reply_text):
                 return False
         except Exception:
             pass
-    return _looks_like_refusal_heuristic(txt)
+    return _looks_like_refusal_heuristic(raw_txt)
 
 
 def _get_ordered_uncensored_fallback_models(exclude_model_obj=None):
@@ -3969,6 +4019,13 @@ def _mark_firecrawl_quota_exhausted(fc_key, status_code):
         _FIRECRAWL_QUOTA_CACHE["until"] = time.time() + 900.0
 
 
+def _get_venice_api_key():
+    return (
+        (DB.get("settings", {}).get("venice_api_key") if isinstance(DB.get("settings"), dict) else "")
+        or os.getenv("VENICE_API_KEY", "")
+    ).strip()
+
+
 def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
     rich = _fetch_web_data_rich(clean_url, max_chars=max_chars, include_images=include_images)
     if rich.get("blocked"):
@@ -3985,35 +4042,61 @@ def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
     imgs = list(rich.get("images") or [])
     mfiles = list(rich.get("media_files") or [])
 
-    if rich.get("thin") or (not rich.get("text") and not imgs and not mfiles):
-        jina = web_media_engine.fetch_via_jina_reader(
-            clean_url,
-            max_chars=max_chars,
-            include_images=include_images,
-            clean_url_fn=_clean_extracted_url,
-            is_img_fn=_is_likely_content_image_url,
-            safe_url_fn=_is_safe_public_url,
-        )
-        if jina.get("blocked") and not rich.get("text"):
-            reason = jina.get("error") or "Anti-bot / CAPTCHA gate"
-            return {
-                "text": f"[Access Blocked]: {reason}. This site requires human verification (CAPTCHA/anti-bot) and cannot be automatically read.",
-                "images": [],
-                "media_files": [],
-                "blocked": True,
-                "source": "blocked",
-                "error": reason,
-            }
-        if jina.get("ok"):
+    need_rendered = rich.get("thin") or (not rich.get("text") and not imgs and not mfiles) or (include_images and not imgs)
+    if need_rendered:
+        ext_res = None
+        v_key = _get_venice_api_key()
+        if v_key:
+            ext_res = web_media_engine.venice_scrape_page(
+                clean_url,
+                v_key,
+                max_chars=max_chars,
+                include_images=include_images,
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                safe_url_fn=_is_safe_public_url,
+            )
+            if ext_res.get("blocked") and not rich.get("text"):
+                reason = ext_res.get("error") or "Anti-bot / CAPTCHA gate"
+                return {
+                    "text": f"[Access Blocked]: {reason}. This site requires human verification (CAPTCHA/anti-bot) and cannot be automatically read.",
+                    "images": [],
+                    "media_files": [],
+                    "blocked": True,
+                    "source": "blocked",
+                    "error": reason,
+                }
+
+        if (not ext_res or not ext_res.get("ok")) and (not ext_res or not ext_res.get("blocked")):
+            ext_res = web_media_engine.fetch_via_jina_reader(
+                clean_url,
+                max_chars=max_chars,
+                include_images=include_images,
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                safe_url_fn=_is_safe_public_url,
+            )
+            if ext_res.get("blocked") and not rich.get("text"):
+                reason = ext_res.get("error") or "Anti-bot / CAPTCHA gate"
+                return {
+                    "text": f"[Access Blocked]: {reason}. This site requires human verification (CAPTCHA/anti-bot) and cannot be automatically read.",
+                    "images": [],
+                    "media_files": [],
+                    "blocked": True,
+                    "source": "blocked",
+                    "error": reason,
+                }
+
+        if ext_res and ext_res.get("ok"):
             seen_i = set(imgs)
-            for u in (jina.get("images") or []):
+            for u in (ext_res.get("images") or []):
                 if u not in seen_i:
                     seen_i.add(u)
                     imgs.append(u)
             imgs = imgs[:16]
 
             seen_f = {f.get("url") for f in mfiles if isinstance(f, dict)}
-            for mf in (jina.get("media_files") or []):
+            for mf in (ext_res.get("media_files") or []):
                 u = mf.get("url") if isinstance(mf, dict) else ""
                 if u and u not in seen_f:
                     seen_f.add(u)
@@ -4021,11 +4104,11 @@ def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
             mfiles = mfiles[:10]
 
             parts = []
-            if jina.get("title"):
-                parts.append(f"Title: {jina['title']}")
+            if ext_res.get("title"):
+                parts.append(f"Title: {ext_res['title']}")
             parts.append(f"Source URL: {clean_url}")
-            if jina.get("content"):
-                parts.append(f"\n[Scraped Content (Markdown / JS-Rendered)]:\n{jina['content'][:max_chars]}")
+            if ext_res.get("content") and (rich.get("thin") or not rich.get("raw_text") or len(ext_res["content"]) >= len(rich.get("raw_text", ""))):
+                parts.append(f"\n[Scraped Content (Markdown / JS-Rendered)]:\n{ext_res['content'][:max_chars]}")
             elif rich.get("raw_text"):
                 parts.append(f"\n[Scraped Content]:\n{rich['raw_text'][:max_chars]}")
             if include_images and imgs:
@@ -4042,7 +4125,7 @@ def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
                 "text": "\n".join(parts).strip(),
                 "images": imgs,
                 "media_files": mfiles,
-                "source": "jina_reader",
+                "source": ext_res.get("source") or "venice_scrape",
                 "error": "",
             }
 
@@ -4173,6 +4256,7 @@ def firecrawl_search(query, sources=None, limit=6):
     def _run_free_fallback():
         web_res = []
         img_res = []
+        v_key = _get_venice_api_key()
 
         def _do_web():
             return web_media_engine.free_search_web(
@@ -4182,6 +4266,7 @@ def firecrawl_search(query, sources=None, limit=6):
                 strip_html_fn=_strip_html_tags,
                 safe_url_fn=_is_safe_public_url,
                 yandex_fallback_fn=_direct_search_yandex,
+                venice_api_key=v_key,
             )
 
         def _do_imgs():
@@ -4192,6 +4277,7 @@ def firecrawl_search(query, sources=None, limit=6):
                 is_img_fn=_is_likely_content_image_url,
                 safe_url_fn=_is_safe_public_url,
                 wikimedia_fn=search_wikimedia_images,
+                venice_api_key=v_key,
             )
             return [
                 {
@@ -4227,7 +4313,42 @@ def firecrawl_search(query, sources=None, limit=6):
                 img_res = _do_imgs()
             except Exception:
                 img_res = []
-        return {"web": web_res, "images": img_res, "error": ""}
+
+        if want_images and not img_res:
+            if not web_res:
+                try:
+                    web_res = _do_web()
+                except Exception:
+                    web_res = []
+            for wr in web_res[:3]:
+                pg_url = _clean_extracted_url(wr.get("url") or "")
+                if not pg_url:
+                    continue
+                rich = _fetch_web_data_rich(pg_url, max_chars=2000, include_images=True)
+                p_imgs = list(rich.get("images") or [])
+                if not p_imgs and v_key and not rich.get("blocked"):
+                    vs = web_media_engine.venice_scrape_page(
+                        pg_url, v_key, max_chars=2500, include_images=True,
+                        clean_url_fn=_clean_extracted_url,
+                        is_img_fn=_is_likely_content_image_url,
+                        safe_url_fn=_is_safe_public_url,
+                    )
+                    if vs.get("ok"):
+                        p_imgs = list(vs.get("images") or [])
+                for u in p_imgs:
+                    img_res.append({
+                        "url": u,
+                        "title": str(wr.get("title") or "")[:100],
+                        "source_url": pg_url,
+                        "width": None,
+                        "height": None,
+                    })
+                    if len(img_res) >= max_lim:
+                        break
+                if len(img_res) >= max_lim:
+                    break
+
+        return {"web": web_res, "images": img_res[:max_lim], "error": ""}
 
     fc_key = _get_firecrawl_api_key()
     if _is_firecrawl_quota_exhausted(fc_key):
@@ -4368,14 +4489,15 @@ def search_wikimedia_images(query, limit=6):
 def search_images_web(query, limit=6):
     """
     Search for verified direct real image URLs across free concurrent engines
-    (Bing Images, Wikipedia, Wikimedia Commons, Openverse), optional Firecrawl top-up,
-    and scraped top search results.
+    (Bing, Flickr, Wikipedia, Wikimedia, Openverse), Venice Search + page/Scrape extraction,
+    and optional Firecrawl top-up.
     """
     q = (query or "").strip()
     if not q:
         return []
     combined = []
     seen = set()
+    v_key = _get_venice_api_key()
 
     def _add_items(items):
         for it in items:
@@ -4392,7 +4514,7 @@ def search_images_web(query, limit=6):
                 return True
         return False
 
-    # Step 1: Free concurrent search across Bing Images, Wikipedia PageImages, Wikimedia, Openverse
+    # Step 1: Concurrent image engines (Bing, Flickr, Wikipedia PageImages, Wikimedia, Openverse)
     free_imgs = web_media_engine.free_search_images(
         q,
         limit=max(limit * 2, 10),
@@ -4400,47 +4522,95 @@ def search_images_web(query, limit=6):
         is_img_fn=_is_likely_content_image_url,
         safe_url_fn=_is_safe_public_url,
         wikimedia_fn=search_wikimedia_images,
+        venice_api_key=v_key,
     )
     if _add_items(free_imgs):
         return combined[:limit]
 
-    # Step 2: Optional Firecrawl top-up only if fewer than 2 free results and quota is not exhausted
+    # Step 2: Search web (via Venice Brave/Google + Bing RSS + DDG + Wikipedia) and extract images from top pages
+    if len(combined) < limit:
+        web_res = web_media_engine.free_search_web(
+            q,
+            max_results=8,
+            clean_url_fn=_clean_extracted_url,
+            strip_html_fn=_strip_html_tags,
+            safe_url_fn=_is_safe_public_url,
+            yandex_fallback_fn=_direct_search_yandex,
+            venice_api_key=v_key,
+        )
+        if not web_res and "photo" not in q.lower():
+            web_res = web_media_engine.free_search_web(
+                f"{q} photos",
+                max_results=8,
+                clean_url_fn=_clean_extracted_url,
+                strip_html_fn=_strip_html_tags,
+                safe_url_fn=_is_safe_public_url,
+                yandex_fallback_fn=_direct_search_yandex,
+                venice_api_key=v_key,
+            )
+
+        primary_pages = []
+        deferred_pages = []
+        seen_domains = set()
+        for wr in web_res:
+            pg_url = _clean_extracted_url(wr.get("url") or "")
+            if not pg_url:
+                continue
+            dom = (urlparse(pg_url).hostname or "").lower().lstrip("www.")
+            if dom in seen_domains:
+                continue
+            seen_domains.add(dom)
+            if dom in ("x.com", "twitter.com", "t.co"):
+                deferred_pages.append((pg_url, wr.get("title", "")))
+            else:
+                primary_pages.append((pg_url, wr.get("title", "")))
+        candidate_pages = (primary_pages + deferred_pages)[:5]
+
+        def _extract_imgs_from_page(pg_url):
+            rich = _fetch_web_data_rich(pg_url, max_chars=2500, include_images=True)
+            imgs = list(rich.get("images") or [])
+            if not imgs and v_key and not rich.get("blocked"):
+                vs = web_media_engine.venice_scrape_page(
+                    pg_url,
+                    v_key,
+                    max_chars=3500,
+                    include_images=True,
+                    clean_url_fn=_clean_extracted_url,
+                    is_img_fn=_is_likely_content_image_url,
+                    safe_url_fn=_is_safe_public_url,
+                )
+                if vs.get("ok"):
+                    imgs = list(vs.get("images") or [])
+            return imgs
+
+        if candidate_pages:
+            pool = ThreadPoolExecutor(max_workers=min(5, len(candidate_pages)))
+            try:
+                fut_map = {
+                    pool.submit(_extract_imgs_from_page, pg_url): (pg_url, ttl)
+                    for pg_url, ttl in candidate_pages
+                }
+                try:
+                    for fut in as_completed(fut_map, timeout=18):
+                        pg_url, ttl = fut_map[fut]
+                        try:
+                            page_imgs = fut.result() or []
+                            wrapped = [{"url": u, "title": ttl, "source_url": pg_url} for u in page_imgs]
+                            if _add_items(wrapped):
+                                break
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+
+    # Step 3: Optional Firecrawl top-up only if fewer than 2 images remain and quota is active
     fc_key = _get_firecrawl_api_key()
     if len(combined) < 2 and fc_key and not _is_firecrawl_quota_exhausted(fc_key):
         fc_res = firecrawl_search(q, sources=["images"], limit=max(limit * 2, 10))
         if _add_items(fc_res.get("images") or []):
             return combined[:limit]
-
-    # Step 3: If still fewer than 2 images, search web pages and concurrently extract hero/HTML images
-    if len(combined) < 2:
-        web_res = web_media_engine.free_search_web(
-            q,
-            max_results=4,
-            clean_url_fn=_clean_extracted_url,
-            strip_html_fn=_strip_html_tags,
-            safe_url_fn=_is_safe_public_url,
-            yandex_fallback_fn=_direct_search_yandex,
-        )
-        candidate_pages = []
-        for wr in web_res[:3]:
-            pg_url = _clean_extracted_url(wr.get("url") or "")
-            if pg_url:
-                candidate_pages.append((pg_url, wr.get("title", "")))
-        if candidate_pages:
-            with ThreadPoolExecutor(max_workers=min(3, len(candidate_pages))) as pool:
-                fut_map = {
-                    pool.submit(_fetch_web_data_with_images, pg_url, 1500, True): (pg_url, ttl)
-                    for pg_url, ttl in candidate_pages
-                }
-                for fut in as_completed(fut_map):
-                    pg_url, ttl = fut_map[fut]
-                    try:
-                        _, page_imgs = fut.result()
-                        wrapped = [{"url": u, "title": ttl, "source_url": pg_url} for u in (page_imgs or [])]
-                        if _add_items(wrapped):
-                            break
-                    except Exception:
-                        pass
 
     return combined[:limit]
 
@@ -4752,6 +4922,7 @@ def search_yandex_web(query, max_results=6):
         strip_html_fn=_strip_html_tags,
         safe_url_fn=_is_safe_public_url,
         yandex_fallback_fn=_direct_search_yandex,
+        venice_api_key=_get_venice_api_key(),
     )
 
 

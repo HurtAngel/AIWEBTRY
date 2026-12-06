@@ -9,8 +9,8 @@ function renderRpSidebar() {
         const canManage = isAdmin || c.creator === STATE.user.username;
         const actionsHtml = canManage ? `
             <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
-                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Edit Character" aria-label="Edit">${ICON.pencil}</button>
-                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Character" aria-label="Delete">${ICON.trash}</button>
+                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Karakteri Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
+                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Karakteri Sil" aria-label="Sil">${ICON.trash}</button>
             </div>
         ` : "";
         return `
@@ -29,7 +29,7 @@ function renderRpSidebar() {
     document.getElementById("rpChatList").innerHTML = STATE.chats.map(ch => `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeRpChat && STATE.activeRpChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
             <span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Delete Chat" aria-label="Delete">${ICON.trash}</button>
+            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
         </div>
     `).join("") || `<p class="text-xs text-[#6c727a] px-1">Kayıtlı sohbet yok.</p>`;
 }
@@ -47,8 +47,8 @@ function openEditCharacter(charId) {
     STATE.editingCharId = c.id;
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
-    document.getElementById("charFormHeading").innerText = `Edit Character: ${c.name}`;
-    document.getElementById("saveCharBtn").innerText = "Save Changes";
+    document.getElementById("charFormHeading").innerText = `Karakteri Düzenle: ${c.name}`;
+    document.getElementById("saveCharBtn").innerText = "Değişiklikleri Kaydet";
     document.getElementById("cancelCharEditBtn").classList.remove("hidden");
     document.getElementById("cName").value = c.name || "";
     document.getElementById("cTitle").value = c.title || "";
@@ -63,7 +63,7 @@ function openEditCharacter(charId) {
         const prev = document.getElementById("cRefPreview");
         prev.src = c.reference_image;
         prev.classList.remove("hidden");
-        document.getElementById("charRefStatus").innerText = "Current Image";
+        document.getElementById("charRefStatus").innerText = "Mevcut Görsel";
     }
 }
 
@@ -71,8 +71,8 @@ function resetCharacterForm() {
     STATE.editingCharId = null;
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
-    document.getElementById("charFormHeading").innerText = "Create New Character";
-    document.getElementById("saveCharBtn").innerText = "Save Character";
+    document.getElementById("charFormHeading").innerText = "Yeni Karakter Oluştur";
+    document.getElementById("saveCharBtn").innerText = "Karakteri Kaydet";
     document.getElementById("cancelCharEditBtn").classList.add("hidden");
     document.getElementById("cName").value = "";
     document.getElementById("cTitle").value = "";
@@ -84,7 +84,7 @@ function resetCharacterForm() {
     document.getElementById("cTrainedModel").value = "";
     document.getElementById("cPublic").checked = true;
     document.getElementById("cRefPreview").classList.add("hidden");
-    document.getElementById("charRefStatus").innerText = "Not selected";
+    document.getElementById("charRefStatus").innerText = "Seçilmedi";
 }
 
 async function deleteCharacter(charId) {
@@ -111,9 +111,9 @@ function selectRpChat(chatId) {
     STATE.activeRpChat = chat;
     const char = STATE.characters.find(c => c.id === chat.character_id) || {};
     document.getElementById("activeCharName").innerText = chat.character_name;
-    document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Session";
+    document.getElementById("activeCharTitle").innerText = char.title || "Aktif Roleplay Oturumu";
     document.getElementById("activeCharAvatar").src = chat.character_avatar || "/static/og-image.jpg";
-    document.getElementById("memorySummaryText").innerText = chat.memory_summary || "No long-term memory summarized yet.";
+    document.getElementById("memorySummaryText").innerText = chat.memory_summary || "Henüz uzun süreli hafıza özetlenmedi.";
     document.getElementById("rpScenePrompt").value = "";
     document.getElementById("rpSceneDrawer").classList.add("hidden");
     renderRpMessages(); renderRpSidebar();
@@ -160,8 +160,8 @@ function renderRpMessages() {
                     <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content)}</div>
                     ${mediaHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
-                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
+                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
+                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
                     </div>
                 </div>
             </div>`;
@@ -175,8 +175,8 @@ function renderRpMessages() {
                     <span class="text-xs font-semibold text-[#eceef1]">${escapeHtml(STATE.activeRpChat.character_name)}</span>
                     <div class="flex items-center gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                         ${swipeNav}
-                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
-                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
+                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
+                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
                     </div>
                 </div>
                 <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${formatRpText(m.content)}</div>
@@ -191,9 +191,9 @@ function toggleSceneDrawer() { document.getElementById("rpSceneDrawer").classLis
 function toggleMemoryDrawer() { document.getElementById("memoryDrawer").classList.toggle("hidden"); }
 
 async function generateRpSceneImage() {
-    if (!STATE.activeRpChat) return alert("Please select a character first!");
+    if (!STATE.activeRpChat) return alert("Lütfen önce bir karakter seçin!");
     const btn = document.getElementById("rpSceneBtn");
-    btn.disabled = true; btn.innerText = "Generating...";
+    btn.disabled = true; btn.innerText = "Üretiliyor...";
     try {
         const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/scene-image`, {
             method: "POST", headers: {"Content-Type": "application/json"},
@@ -210,9 +210,9 @@ async function generateRpSceneImage() {
         if (data.media) { STATE.media.unshift(data.media); renderMediaGalleries(); }
         updateChatInState(data.chat); STATE.user.credits = data.credits; renderHeader();
     } catch (err) {
-        alert("Connection error: " + err.message);
+        alert("Bağlantı hatası: " + err.message);
     } finally {
-        btn.disabled = false; btn.innerText = "Draw Scene";
+        btn.disabled = false; btn.innerText = "Sahneyi Çiz";
     }
 }
 
@@ -265,7 +265,7 @@ async function _recoverAfterBackgroundDisconnect(kind, prevChatId) {
 }
 
 async function sendRpMessage() {
-    if (!STATE.activeRpChat) return alert("Please select a character from the sidebar first!");
+    if (!STATE.activeRpChat) return alert("Lütfen önce yan menüden bir karakter seçin!");
     const input = document.getElementById("rpInput");
     const content = input.value.trim();
     if (!content) return;
@@ -356,7 +356,7 @@ async function sendRpMessage() {
             STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
             renderRpMessages();
         }
-        alert("Error sending message: " + err.message);
+        alert("Mesaj gönderilemedi: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && streamText) {
@@ -453,7 +453,7 @@ async function regenerateLastRp() {
                 return;
             }
         }
-        alert("Error: " + err.message);
+        alert("Hata: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && STATE.activeRpChat) {
@@ -478,7 +478,7 @@ function openMsgEditModal(ctx) {
     const ta = document.getElementById("msgEditTextarea");
     const titleEl = document.getElementById("msgEditTitle");
     const regenBtn = document.getElementById("msgEditRegenBtn");
-    titleEl.innerText = ctx.role === "user" ? "Edit Prompt" : "Edit Reply";
+    titleEl.innerText = ctx.role === "user" ? "İstemi Düzenle" : "Yanıtı Düzenle";
     ta.value = ctx.content || "";
     if (ctx.role === "user") regenBtn.classList.remove("hidden");
     else regenBtn.classList.add("hidden");
@@ -565,13 +565,13 @@ function openMsgContextMenu(scope, idOrIdx) {
         const m = STATE.activeAstChat.messages[idOrIdx];
         if (!m) return;
         role = m.role;
-        document.getElementById("msgContextTitle").innerText = role === "user" ? "Prompt Actions" : "Assistant Reply Actions";
+        document.getElementById("msgContextTitle").innerText = role === "user" ? "Mesaj İşlemleri" : "Asistan Yanıt İşlemleri";
         document.getElementById("ctxRegenBtn").classList.remove("hidden");
     } else if (scope === "rp" && STATE.activeRpChat) {
         const m = STATE.activeRpChat.messages.find(x => x.id === idOrIdx);
         if (!m) return;
         role = m.role;
-        document.getElementById("msgContextTitle").innerText = role === "user" ? "RP Prompt Actions" : "Character Reply Actions";
+        document.getElementById("msgContextTitle").innerText = role === "user" ? "RP Mesaj İşlemleri" : "Karakter Yanıt İşlemleri";
         document.getElementById("ctxRegenBtn").classList.remove("hidden");
     } else {
         return;
@@ -652,7 +652,7 @@ function updateChatInState(updated) {
     const idx = STATE.chats.findIndex(c => c.id === updated.id);
     if (idx !== -1) STATE.chats[idx] = updated;
     STATE.activeRpChat = updated;
-    document.getElementById("memorySummaryText").innerText = updated.memory_summary || "No summarized memory yet.";
+    document.getElementById("memorySummaryText").innerText = updated.memory_summary || "Henüz özetlenmiş hafıza yok.";
     renderRpMessages();
 }
 
@@ -757,7 +757,7 @@ function renderWorkspaceUI() {
         return `
         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono shrink-0 cursor-pointer transition ${active ? 'bg-[#202226] text-[#eceef1] border border-white/15' : 'text-[#9aa0a6] hover:text-white border border-transparent hover:bg-white/[0.04]'}">
             <span onclick="selectWorkspaceFile('${escapeHtml(fpath)}')">${escapeHtml(fpath)}</span>
-            <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Delete">${ICON.close}</button>
+            <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Sil">${ICON.close}</button>
         </div>`;
     }).join("");
 
@@ -897,7 +897,7 @@ async function saveVmConfigFromUi() {
         const data = await res.json();
         if (data.success) {
             const metaEl = document.getElementById("astVmMeta");
-            if (metaEl) metaEl.innerText = `Virtual Machine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+            if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
         }
     } catch (e) {}
 }
@@ -937,13 +937,13 @@ async function runWorkspaceInVm() {
             outEl.innerText = data.error;
             return;
         }
-        metaEl.innerText = `Virtual Machine (${data.ram_mb || ram_mb} MB RAM · ${cpu_limit} CPU · ${data.timeout_seconds || timeout_seconds}s) · Exit: ${data.exit_code} · ${data.duration_ms} ms`;
+        metaEl.innerText = `Sanal Makine (${data.ram_mb || ram_mb} MB RAM · ${cpu_limit} CPU · ${data.timeout_seconds || timeout_seconds}s) · Çıkış: ${data.exit_code} · ${data.duration_ms} ms`;
         const combined = [data.stdout, data.stderr ? `[STDERR]\n${data.stderr}` : ""].filter(Boolean).join("\n");
         outEl.className = data.exit_code === 0 ? "m-0 whitespace-pre-wrap text-emerald-300" : "m-0 whitespace-pre-wrap text-rose-300";
-        outEl.innerText = combined || "(No output)";
+        outEl.innerText = combined || "(Çıktı yok)";
     } catch (e) {
         outEl.className = "m-0 whitespace-pre-wrap text-rose-400";
-        outEl.innerText = "Connection error: " + e.message;
+        outEl.innerText = "Bağlantı hatası: " + e.message;
     } finally {
         btn.disabled = false;
     }
@@ -990,7 +990,7 @@ function runWorkspacePreview() {
         return match;
     });
 
-    if (label) label.innerText = `Preview: ${entryName}`;
+    if (label) label.innerText = `Önizleme: ${entryName}`;
     frame.srcdoc = bundled;
 }
 
@@ -1157,8 +1157,8 @@ function applyLinePatchBlock(idx, btnEl) {
         saveWorkspaceToServer(false);
     }
     if (btnEl) {
-        btnEl.innerText = "Applied";
-        setTimeout(() => { btnEl.innerText = "Apply Lines (Patch)"; }, 1800);
+        btnEl.innerText = "Uygulandı";
+        setTimeout(() => { btnEl.innerText = "Satırları Uygula (Yama)"; }, 1800);
     }
 }
 
@@ -1166,7 +1166,7 @@ window.handleInlineImgError = function (imgEl) {
     try {
         const card = (imgEl && imgEl.closest && imgEl.closest(".inline-img-card")) || (imgEl && imgEl.parentElement);
         if (!card) return;
-        const alt = (imgEl.dataset && imgEl.dataset.alt) || card.getAttribute("data-alt") || "Image";
+        const alt = (imgEl.dataset && imgEl.dataset.alt) || card.getAttribute("data-alt") || "Görsel";
         const u = (imgEl.dataset && imgEl.dataset.url) || card.getAttribute("data-url") || imgEl.getAttribute("src") || "";
         if (card.tagName === "A") {
             card.className = "text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all";
@@ -1207,15 +1207,15 @@ window.importRemoteImageToAstChat = async function (btnEl) {
         return;
     }
     if (!STATE.activeAstChat || !STATE.activeAstChat.id) {
-        alert("Open or send a message in a chat first before tagging images.");
+        alert("Görselleri etiketlemeden önce bir sohbet açın veya mesaj gönderin.");
         return;
     }
     const card = btnEl.closest && btnEl.closest(".inline-img-card");
     const rawUrl = btnEl.getAttribute("data-url") || (card && card.getAttribute("data-url")) || "";
-    const title = btnEl.getAttribute("data-alt") || (card && card.getAttribute("data-alt")) || "Web Image";
+    const title = btnEl.getAttribute("data-alt") || (card && card.getAttribute("data-alt")) || "Web Görseli";
     if (!rawUrl) return;
 
-    const origText = btnEl.textContent || "Tag";
+    const origText = btnEl.textContent || "Etiketle";
     btnEl.disabled = true;
     btnEl.textContent = "...";
 
@@ -1253,7 +1253,7 @@ window.importRemoteImageToAstChat = async function (btnEl) {
 
         if (!res.ok || !data.success || !data.file || !data.file.file_id) {
             btnEl.textContent = origText;
-            alert((data && data.error) || "Could not import image into chat.");
+            alert((data && data.error) || "Görsel sohbete aktarılamadı.");
             return;
         }
 
@@ -1274,7 +1274,7 @@ window.importRemoteImageToAstChat = async function (btnEl) {
         }
 
         btnEl.setAttribute("data-tag-fid", fid);
-        btnEl.setAttribute("title", `Tag to Model (${fid})`);
+        btnEl.setAttribute("title", `Modele Etiketle (${fid})`);
         if (card) {
             card.setAttribute("data-fid", fid);
             if (localUrl) card.setAttribute("data-local-url", localUrl);
@@ -1287,7 +1287,7 @@ window.importRemoteImageToAstChat = async function (btnEl) {
         renderAstSessionFilesUI();
     } catch (e) {
         btnEl.textContent = origText;
-        alert("Failed to import image.");
+        alert("Görsel içe aktarılamadı.");
     } finally {
         btnEl.disabled = false;
     }
@@ -1333,7 +1333,7 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
                 else if (ch === "\\") esc = true;
                 else if (ch === strCh) inStr = false;
             } else {
-                if (ch === '"' || ch === "'") {
+                if (braceDepth > 0 && (ch === '"' || ch === "'")) {
                     inStr = true;
                     strCh = ch;
                 } else if (ch === "{") {
@@ -1397,17 +1397,17 @@ function formatInlineMarkdown(text) {
     });
     safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)(?:\s+(?:&quot;[^&]*&quot;|"[^"]*"))?\)/gi, (_, alt, url) => {
         const idx = codeSlots.length;
-        const cleanAlt = alt || "Image";
+        const cleanAlt = alt || "Görsel";
         codeSlots.push(
             `<div class="inline-img-card my-2 max-w-sm rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col" data-url="${url}" data-alt="${cleanAlt}">` +
                 `<img src="${url}" alt="${cleanAlt}" data-alt="${cleanAlt}" data-url="${url}" loading="lazy" onclick="openInlineMarkdownLightbox(this)" class="w-full max-h-72 object-cover cursor-pointer bg-black/20" onerror="handleInlineImgError(this)">` +
                 `<div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">` +
                     `<span class="truncate">${cleanAlt}</span>` +
                     `<div class="flex items-center gap-1 shrink-0">` +
-                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Modele Aktar & Etiketle">Etiketle</button>` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="AethelRamMedia.saveRemoteUrlCardToDeviceFolder(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Cihazdaki Özel Klasöre Kaydet">Kaydet</button>` +
-                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>` +
-                        `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Open Original">${ICON.eye}</a>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Düzenle (Img2Img)" aria-label="Görseli Düzenle">${ICON.wand}</button>` +
+                        `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Orijinalini Aç">${ICON.eye}</a>` +
                     `</div>` +
                 `</div>` +
             `</div>`
@@ -1466,10 +1466,10 @@ function formatAssistantContent(rawText) {
             ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">VM Uygula</button>`
             : (isPatch
                 ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Uygula</button>
-                   <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>`
-                : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>
-                   <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Save">${ICON.save}</button>
-                   <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="Download">${ICON.download}</button>
+                   <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>`
+                : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
+                   <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>
+                   <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="İndir">${ICON.download}</button>
                    ${isHtml ? `<button onclick="saveCodeBlockToWorkspace(${blockIdx}, true)" class="icon-btn w-7 h-7" title="Canlı Önizle">${ICON.eye}</button>` : ""}`);
 
         out += `
@@ -1514,10 +1514,10 @@ async function applyVmConfigBlock(idx, btnEl) {
         if (document.getElementById("vmRamInput")) document.getElementById("vmRamInput").value = data.ram_mb;
         if (document.getElementById("vmCpuInput")) document.getElementById("vmCpuInput").value = data.cpu_limit;
         const metaEl = document.getElementById("astVmMeta");
-        if (metaEl) metaEl.innerText = `Virtual Machine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
+        if (metaEl) metaEl.innerText = `Sanal Makine (${data.ram_mb} MB RAM · ${data.cpu_limit} CPU · ${data.timeout_seconds}s)`;
         if (btnEl) {
-            btnEl.innerText = "Applied";
-            setTimeout(() => { btnEl.innerText = "Apply VM Settings"; }, 1800);
+            btnEl.innerText = "Uygulandı";
+            setTimeout(() => { btnEl.innerText = "VM Ayarlarını Uygula"; }, 1800);
         }
     }
 }
@@ -1526,7 +1526,7 @@ function renderAssistantSidebar() {
     document.getElementById("astChatList").innerHTML = STATE.assistant_chats.map(ch => `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && STATE.activeAstChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
             <span onclick="selectAstChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Delete Chat" aria-label="Delete">${ICON.trash}</button>
+            <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
         </div>
     `).join("") || `<p class="text-xs text-[#6c727a] px-1">Sohbet geçmişi boş.</p>`;
 }
@@ -1684,7 +1684,7 @@ function renderAstSessionFilesUI() {
                     </button>
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button type="button" onclick="renameAstSessionFilePrompt('${safeFid}', event)" class="px-1.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[10.5px] text-[#9aa0a6] hover:text-white transition" title="Başlığı düzenle">Başlık</button>
-                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Tagged' : 'Tag'}</button>
+                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Etiketli' : 'Etiketle'}</button>
                     </div>
                 </div>`;
             }).join("");
@@ -1700,7 +1700,7 @@ function renderAstSessionFilesUI() {
             strip.innerHTML = "";
         } else {
             strip.classList.remove("hidden");
-            strip.innerHTML = `<span class="text-[11px] text-[#9aa0a6] mr-1">Referenced:</span>` + tagged.map(({ sf, idx, imgIdx }) => {
+            strip.innerHTML = `<span class="text-[11px] text-[#9aa0a6] mr-1">Referans:</span>` + tagged.map(({ sf, idx, imgIdx }) => {
                 const safeFid = escapeHtml(sf.file_id).replace(/'/g, "\\'");
                 const dispTitle = sf.title || sf.name || sf.file_id;
                 const badgeTxt = imgIdx ? `Img #${imgIdx}` : `#${idx}`;
@@ -1708,7 +1708,7 @@ function renderAstSessionFilesUI() {
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#a8c7fa]/15 border border-[#a8c7fa]/35 text-[#a8c7fa] text-[11px] font-medium">
                     <span class="font-mono">${escapeHtml(badgeTxt)}</span>
                     <span class="max-w-[140px] truncate text-[#eceef1]">${escapeHtml(dispTitle)}</span>
-                    <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="hover:text-white" title="Remove">${ICON.close}</button>
+                    <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="hover:text-white" title="Kaldır">${ICON.close}</button>
                 </span>`;
             }).join("");
         }
@@ -1718,7 +1718,7 @@ function renderAstSessionFilesUI() {
         document.querySelectorAll("[data-tag-fid]").forEach(tagBtn => {
             const fid = tagBtn.getAttribute("data-tag-fid") || "";
             const tagged = !!(fid && STATE.astReferencedFileIds.includes(fid));
-            tagBtn.textContent = tagged ? "Tagged" : "Tag";
+            tagBtn.textContent = tagged ? "Etiketli" : "Etiketle";
             tagBtn.className = "px-2 h-7 rounded-lg text-[11px] font-medium transition border " + (
                 tagged
                     ? "bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]"
@@ -1743,14 +1743,14 @@ function renderAstAttachStrip() {
             <div class="flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1]">
                 <img src="${att.data_url}" class="w-7 h-7 rounded-lg object-cover">
                 <span class="max-w-[120px] truncate">${escapeHtml(att.name)}</span>
-                <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Remove">${ICON.close}</button>
+                <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Kaldır">${ICON.close}</button>
             </div>`;
         }
         return `
         <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1]">
             <span class="text-[#a8c7fa]">${ICON.file}</span>
             <span class="max-w-[140px] truncate">${escapeHtml(att.name)}</span>
-            <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Remove">${ICON.close}</button>
+            <button onclick="removeAstAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Kaldır">${ICON.close}</button>
         </div>`;
     }).join("");
 }
@@ -1783,11 +1783,11 @@ async function handleAstFileSelect(input) {
     if (!files.length) return;
     for (const f of files) {
         if (STATE.astAttachments.length >= 10) {
-            alert("You can attach up to 10 files or images per message.");
+            alert("Her mesajda en fazla 10 dosya veya görsel ekleyebilirsiniz.");
             break;
         }
         if (f.size > 24 * 1024 * 1024) {
-            alert(`${f.name} exceeds the 24 MB limit.`);
+            alert(`${f.name} dosyası 24 MB sınırını aşıyor.`);
             continue;
         }
         const att = await readFileAsAttachment(f);
@@ -1820,8 +1820,8 @@ function renderAssistantMessages() {
         box.innerHTML = `
         <div class="h-full flex flex-col items-center justify-center text-center px-4">
             <div class="max-w-md w-full space-y-3">
-                <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">How can I help you?</h4>
-                <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Upload files or images, search the web, test code in the workspace, or generate images, videos, and PDFs.</p>
+                <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">Size nasıl yardımcı olabilirim?</h4>
+                <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Dosya veya görsel yükleyin, web'de derin arama yapın, çalışma alanında kod test edin ya da görsel, video ve PDF üretin.</p>
             </div>
         </div>`;
         return;
@@ -1837,10 +1837,10 @@ function renderAssistantMessages() {
                 return `
                 <div class="relative inline-block group/att">
                     <img src="${src}" onclick="openLightbox('${safeSrc}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">
-                    ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Edit Image (Img2Img)">${ICON.wand}<span>Edit</span></button>` : ""}
+                    ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Düzenle (Img2Img)">${ICON.wand}<span>Düzenle</span></button>` : ""}
                 </div>`;
             }
-            return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "file")}</span></span>`;
+            return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "dosya")}</span></span>`;
         }).join("")}</div>` : "";
 
         const genFiles = Array.isArray(m.generated_files) ? m.generated_files : [];
@@ -1863,11 +1863,11 @@ function renderAssistantMessages() {
                         : sFiles.find(sf => (g.id && sf.media_id === g.id) || stripQueryParams(sf.media_url || "") === stripQueryParams(cleanUrl));
                     const effFid = g.file_id || (matchedSf && matchedSf.file_id) || "";
                     const safeFid = escapeHtml(effFid).replace(/'/g, "\\'");
-                    const dispTitle = (matchedSf && matchedSf.title) || g.title || "Generated Image";
+                    const dispTitle = (matchedSf && matchedSf.title) || g.title || "Üretilen Görsel";
                     const isTagged = !!(effFid && STATE.astReferencedFileIds.includes(effFid));
                     const tagBtnHtml = effFid
-                        ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Tag to Model (${escapeHtml(effFid)})">${isTagged ? 'Tagged' : 'Tag'}</button>`
-                        : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(dispTitle)}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>`;
+                        ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Modele Etiketle (${escapeHtml(effFid)})">${isTagged ? 'Etiketli' : 'Etiketle'}</button>`
+                        : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(dispTitle)}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="İçe Aktar ve Modele Etiketle">Etiketle</button>`;
                     return `
                     <div class="rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col">
                         <img src="${cleanUrl}" onclick="openLightbox('${safeUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
@@ -1875,8 +1875,8 @@ function renderAssistantMessages() {
                             <span class="truncate">${escapeHtml(dispTitle)}</span>
                             <div class="flex items-center gap-1 shrink-0">
                                 ${tagBtnHtml}
-                                <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>
-                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                                <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Düzenle (Img2Img)" aria-label="Görseli Düzenle">${ICON.wand}</button>
+                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
                             </div>
                         </div>
                     </div>`;
@@ -1891,10 +1891,10 @@ function renderAssistantMessages() {
                         <div class="max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
                             <video src="${cleanUrl}" controls preload="metadata" class="w-full max-h-72 bg-black"></video>
                             <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
-                                <span class="truncate">${escapeHtml(g.title || "Generated Video")}</span>
+                                <span class="truncate">${escapeHtml(g.title || "Üretilen Video")}</span>
                                 <div class="flex items-center gap-1 shrink-0">
-                                    <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Fullscreen">${ICON.eye}</button>
-                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
+                                    <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Tam Ekran">${ICON.eye}</button>
+                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
                                 </div>
                             </div>
                         </div>`;
@@ -1904,13 +1904,13 @@ function renderAssistantMessages() {
                         <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-9 h-9 rounded-xl bg-[#a8c7fa]/15 text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</div>
                             <div class="min-w-0">
-                                <div class="text-[13px] font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Document.pdf")}</div>
-                                <div class="text-[11px] text-[#9aa0a6]">PDF Document · ${escapeHtml(g.size_kb || "")} KB</div>
+                                <div class="text-[13px] font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Belge.pdf")}</div>
+                                <div class="text-[11px] text-[#9aa0a6]">PDF Belgesi · ${escapeHtml(g.size_kb || "")} KB</div>
                             </div>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
-                            <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="Open PDF">${ICON.eye}</a>
-                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download PDF">${ICON.download}</a>
+                            <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="PDF Aç">${ICON.eye}</a>
+                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="PDF İndir">${ICON.download}</a>
                         </div>
                     </div>`;
                 }).join(""));
@@ -1941,9 +1941,9 @@ function renderAssistantMessages() {
                     ${attHtml}
                     ${bodyHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-1 opacity-60 group-hover:opacity-100 transition-opacity">
-                        ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
-                        <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
-                        ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
+                        ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
+                        <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
+                        ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
                     </div>
                 </div>
             </div>`;
@@ -1958,9 +1958,9 @@ function renderAssistantMessages() {
                 ${genHtml}
                 ${relayHtml}
                 <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                    <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
-                    ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
-                    ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
+                    <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
+                    ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
+                    ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
                 </div>
             </div>
         </div>`;
@@ -2225,7 +2225,7 @@ async function runAstStreamFetch(url, bodyObj) {
                 return;
             }
         }
-        alert("Connection error: " + err.message);
+        alert("Bağlantı hatası: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && STATE.activeAstChat) {
@@ -2252,10 +2252,10 @@ async function sendAssistantMessage() {
     renderAstSessionFilesUI();
 
     if (!STATE.activeAstChat) {
-        const titleSrc = content || (attsToSend[0]?.name || "File Analysis");
+        const titleSrc = content || (attsToSend[0]?.name || "Dosya Analizi");
         STATE.activeAstChat = { id: null, title: titleSrc.slice(0, 32), messages: [], session_files: [], workspace_files: { ...STATE.astWorkspace } };
     }
-    STATE.activeAstChat.messages.push({ role: "user", content: content || "(Attached File/Image)", attachments: attsToSend });
+    STATE.activeAstChat.messages.push({ role: "user", content: content || "(Ekli Dosya/Görsel)", attachments: attsToSend });
     STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
     renderAssistantMessages();
 

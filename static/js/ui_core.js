@@ -349,8 +349,8 @@ async function loadInit() {
         document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "Aethel";
         document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
         document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
-        document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
-        document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Generate Video";
+        document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Görsel Üret";
+        document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Video Üret";
 
         STATE.device_authorized = !!data.device_authorized;
         STATE.venice_balance = data.venice_balance !== undefined ? data.venice_balance : null;
@@ -407,7 +407,7 @@ async function loadInit() {
             openMissingRecoveryKeyModal();
         }
     } catch (err) {
-        console.error("Failed to load initial state:", err);
+        console.error("Başlangıç durumu yüklenemedi:", err);
     }
 }
 
@@ -420,17 +420,17 @@ function renderHeader() {
     if (isAdmin) {
         const balText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
             ? `$${Number(STATE.venice_balance).toFixed(2)}`
-            : "Unlimited";
+            : "Sınırsız";
         document.getElementById("userCredits").innerText = balText;
         document.getElementById("userCreditsMobile").innerText = balText;
-        if (deskLbl) deskLbl.innerText = "Admin · Venice";
+        if (deskLbl) deskLbl.innerText = "Yönetici · Venice";
         if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.12] hover:border-white/25 text-white text-xs font-medium flex items-center justify-between cursor-pointer transition";
         if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.14] text-white text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
     } else {
         const crFmt = Number(STATE.user.credits || 0).toLocaleString();
         document.getElementById("userCredits").innerText = crFmt;
         document.getElementById("userCreditsMobile").innerText = crFmt;
-        if (deskLbl) deskLbl.innerText = "Credits";
+        if (deskLbl) deskLbl.innerText = "Kredi";
         if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition";
         if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
     }
@@ -488,24 +488,24 @@ function renderModels() {
     const memTrn = STATE.trained_models.filter(t => t.type === "memory_pack");
 
     const imgTrnEl = document.getElementById("imgTrainedSelect");
-    if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
     const vidTrnEl = document.getElementById("vidTrainedSelect");
-    if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
     const cTrnEl = document.getElementById("cTrainedModel");
-    if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- No Memory Pack --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- Hafıza Paketi Yok --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
     syncModelPickerButtons();
 }
 
 /* Custom Model Picker UI (Replaces Native Browser <select> Popups) */
 let MODEL_PICKER_CTX = null;
 const MODEL_PICKER_META = {
-    rpModelSelect: { type: "chat", title: "Roleplay Model", sub: "Select the AI model for Roleplay sessions.", useEditCost: false },
-    astModelSelect: { type: "chat", title: "Assistant Model", sub: "Select the AI model for Assistant, Code & PDF.", useEditCost: false },
-    imgModelSelect: { type: "image", title: "Image Generation Model", sub: "Select the model for Image Studio.", useEditCost: false },
-    i2iModelSelect: { type: "image", title: "Image Edit (Img2Img) Model", sub: "Select the model for in-chat image editing.", useEditCost: true },
-    vidModelSelect: { type: "video", title: "Video Generation Model", sub: "Select the model for Video Studio.", useEditCost: false }
+    rpModelSelect: { type: "chat", title: "Roleplay Modeli", sub: "Roleplay oturumları için yapay zeka modelini seçin.", useEditCost: false },
+    astModelSelect: { type: "chat", title: "Asistan Modeli", sub: "Asistan, Kod ve PDF için yapay zeka modelini seçin.", useEditCost: false },
+    imgModelSelect: { type: "image", title: "Görsel Üretim Modeli", sub: "Görsel Stüdyo için model seçin.", useEditCost: false },
+    i2iModelSelect: { type: "image", title: "Görsel Düzenleme (Img2Img) Modeli", sub: "Sohbet içi görsel düzenleme için model seçin.", useEditCost: true },
+    vidModelSelect: { type: "video", title: "Video Üretim Modeli", sub: "Video Stüdyo için model seçin.", useEditCost: false }
 };
 
 function syncModelPickerButtons() {
@@ -515,16 +515,16 @@ function syncModelPickerButtons() {
         if (!sel || !lbl) return;
         const m = (STATE.models || []).find(x => x.id === sel.value);
         if (!m) {
-            lbl.innerText = "Select Model";
+            lbl.innerText = "Model Seç";
             return;
         }
         const meta = MODEL_PICKER_META[selId];
         if (m.type === "chat") {
             const est = m.est_credits_per_1k || m.cost || 1;
-            lbl.innerText = `${m.name} · ~${est} cr`;
+            lbl.innerText = `${m.name} · ~${est} kr`;
         } else {
             const c = meta.useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
-            lbl.innerText = `${m.name} · ${c} cr`;
+            lbl.innerText = `${m.name} · ${c} kr`;
         }
     });
 }
@@ -561,7 +561,7 @@ function renderModelPickerList() {
     });
 
     if (!list.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">No matching active models.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">Eşleşen aktif model yok.</div>`;
         return;
     }
 
@@ -635,7 +635,7 @@ function switchAuthMode(mode) {
     if (regBtn) regBtn.className = `py-2 rounded-xl text-xs transition ${isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
     if (notice) notice.classList.toggle("hidden", !isReg);
     if (footer) footer.classList.toggle("hidden", isReg);
-    if (submitBtn) submitBtn.innerText = isReg ? "Create Account" : "Sign In";
+    if (submitBtn) submitBtn.innerText = isReg ? "Hesap Oluştur" : "Giriş Yap";
 }
 
 function readLocalPreferences() {
@@ -726,7 +726,7 @@ function insertCommand(cmd, target = "dm") {
 function switchTab(tab) {
     if (tab === "global") tab = "dm";
     STATE.activeTab = tab; closeMobileDrawer();
-    const titles = { rp: "AI Roleplay", assistant: "AI Assistant", dm: "Messages", image: "Image Studio", video: "Video Studio", studio: "Characters & LoRA" };
+    const titles = { rp: "Yapay Zeka Roleplay", assistant: "Yapay Zeka Asistanı", dm: "Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", studio: "Karakterler ve LoRA" };
     const hdrTitle = document.getElementById("mobileHeaderTitle");
     if (hdrTitle) hdrTitle.innerText = titles[tab] || "Aethel";
 
@@ -771,7 +771,7 @@ async function submitPasswordReset() {
     const errEl = document.getElementById("resetError");
     if (errEl) errEl.classList.add("hidden");
     if (!username || !recovery_key || !new_password) {
-        if (errEl) { errEl.innerText = "All fields are required."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = "Tüm alanlar zorunludur."; errEl.classList.remove("hidden"); }
         return;
     }
     const res = await fetch("/api/auth/reset-password", {
@@ -781,7 +781,7 @@ async function submitPasswordReset() {
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-        if (errEl) { errEl.innerText = data.error || "Password reset failed."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = data.error || "Parola sıfırlanamadı."; errEl.classList.remove("hidden"); }
         return;
     }
     document.getElementById("resetRecoveryKey").value = "";
@@ -789,11 +789,11 @@ async function submitPasswordReset() {
     document.getElementById("authUser").value = username;
     toggleAuthResetMode(false);
     if (data.new_recovery_key) {
-        openRecoveryKeyModal(data.new_recovery_key, "Password Updated — Save Your New Key");
+        openRecoveryKeyModal(data.new_recovery_key, "Parola Güncellendi — Yeni Anahtarınızı Kaydedin");
     }
 }
 
-function openRecoveryKeyModal(keyValue, titleText = "Save Your Recovery Key") {
+function openRecoveryKeyModal(keyValue, titleText = "Kurtarma Anahtarınızı Kaydedin") {
     const modal = document.getElementById("recoveryKeyModal");
     if (!modal) return;
     document.getElementById("recoveryKeyModalTitle").innerText = titleText;
@@ -807,7 +807,7 @@ function openRecoveryKeyModal(keyValue, titleText = "Save Your Recovery Key") {
 function openMissingRecoveryKeyModal() {
     const modal = document.getElementById("recoveryKeyModal");
     if (!modal) return;
-    document.getElementById("recoveryKeyModalTitle").innerText = "Protect Your Account";
+    document.getElementById("recoveryKeyModalTitle").innerText = "Hesabınızı Koruyun";
     document.getElementById("recoveryKeyDisplayView").classList.add("hidden");
     document.getElementById("recoveryKeyGenerateView").classList.remove("hidden");
     modal.classList.remove("hidden");
@@ -816,7 +816,7 @@ function openMissingRecoveryKeyModal() {
 
 async function generateMissingRecoveryKey() {
     const btn = document.getElementById("btnGenRecoveryKey");
-    if (btn) { btn.disabled = true; btn.innerText = "Generating..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Oluşturuluyor..."; }
     try {
         const res = await fetch("/api/auth/generate-recovery-key", {
             method: "POST",
@@ -824,16 +824,16 @@ async function generateMissingRecoveryKey() {
             body: JSON.stringify({})
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Could not generate recovery key.");
+        if (!res.ok || data.error) return alert(data.error || "Kurtarma anahtarı oluşturulamadı.");
         if (STATE.user) {
             STATE.user.needs_recovery_key = false;
             STATE.user.has_recovery_key = true;
         }
-        openRecoveryKeyModal(data.recovery_key, "Save Your One-Time Recovery Key");
+        openRecoveryKeyModal(data.recovery_key, "Tek Kullanımlık Kurtarma Anahtarınızı Kaydedin");
     } catch (e) {
-        alert("Error: " + e.message);
+        alert("Hata: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Generate Recovery Key"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Kurtarma Anahtarı Oluştur"; }
     }
 }
 
@@ -843,7 +843,7 @@ function copyRecoveryKey(btnEl) {
     copyTextToClipboard(val, null);
     if (btnEl) {
         const prev = btnEl.innerText;
-        btnEl.innerText = "Copied";
+        btnEl.innerText = "Kopyalandı";
         setTimeout(() => { btnEl.innerText = prev; }, 1600);
     }
 }
@@ -864,13 +864,13 @@ function getActiveModelCostText() {
     else if (STATE.activeTab === "video") selId = "vidModelSelect";
     const mid = document.getElementById(selId)?.value;
     const m = (STATE.models || []).find(x => x.id === mid);
-    if (!m) return "Select a model";
+    if (!m) return "Model seçin";
     if (m.type === "chat") {
         const inK = m.credits_per_1k_input || m.est_credits_per_1k || m.cost || 1;
         const outK = m.credits_per_1k_output || m.est_credits_per_1k || m.cost || 1;
-        return `${m.name}: ~${m.est_credits_per_1k || m.cost} cr/1K (In ${inK} · Out ${outK})`;
+        return `${m.name}: ~${m.est_credits_per_1k || m.cost} kr/1K (Giriş ${inK} · Çıkış ${outK})`;
     }
-    return `${m.name}: ${m.cost || 1} cr / unit`;
+    return `${m.name}: ${m.cost || 1} kr / birim`;
 }
 
 async function openCreditPopover() {
@@ -884,15 +884,15 @@ async function openCreditPopover() {
 
     costEl.innerText = getActiveModelCostText();
     if (STATE.user.role === "admin") {
-        balEl.innerText = "Unlimited (Admin)";
+        balEl.innerText = "Sınırsız (Yönetici)";
         subEl.innerText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
-            ? `Venice Balance: $${Number(STATE.venice_balance).toFixed(2)}`
-            : "Admin unrestricted billing";
+            ? `Venice Bakiyesi: $${Number(STATE.venice_balance).toFixed(2)}`
+            : "Yönetici sınırsız kullanım";
     } else {
-        balEl.innerText = `${Number(STATE.user.credits || 0).toLocaleString()} cr`;
-        subEl.innerText = "Real-time token & media billing";
+        balEl.innerText = `${Number(STATE.user.credits || 0).toLocaleString()} kr`;
+        subEl.innerText = "Gerçek zamanlı token ve medya kullanımı";
     }
-    txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Loading recent usage...</div>`;
+    txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Son kullanımlar yükleniyor...</div>`;
     modal.classList.remove("hidden");
     modal.classList.add("flex");
 
@@ -902,38 +902,38 @@ async function openCreditPopover() {
         if (res.ok && data.success) {
             if (data.is_admin) {
                 STATE.venice_balance = data.venice_balance;
-                balEl.innerText = "Unlimited (Admin)";
+                balEl.innerText = "Sınırsız (Yönetici)";
                 if (data.venice_balance !== null && data.venice_balance !== undefined) {
-                    subEl.innerText = `Venice Balance: $${Number(data.venice_balance).toFixed(2)}`;
+                    subEl.innerText = `Venice Bakiyesi: $${Number(data.venice_balance).toFixed(2)}`;
                 }
             } else {
                 STATE.user.credits = data.credits;
-                balEl.innerText = `${Number(data.credits || 0).toLocaleString()} cr`;
+                balEl.innerText = `${Number(data.credits || 0).toLocaleString()} kr`;
                 renderHeader();
             }
             const txs = data.recent_transactions || [];
             if (!txs.length) {
-                txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">No transactions yet.</div>`;
+                txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Henüz işlem yok.</div>`;
             } else {
                 txEl.innerHTML = txs.map(t => {
                     const inTok = t.input_tokens || t.prompt_tokens || 0;
                     const outTok = t.output_tokens || t.completion_tokens || 0;
                     const detail = t.media_count
-                        ? `${t.media_count} media`
-                        : `${inTok} in / ${outTok} out tok`;
+                        ? `${t.media_count} medya`
+                        : `${inTok} giriş / ${outTok} çıkış tok`;
                     return `
                     <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#131417] border border-white/[0.06] text-xs">
                         <div class="min-w-0">
-                            <div class="font-medium text-[#eceef1] truncate">${escapeHtml(t.model || t.action || 'Usage')}</div>
+                            <div class="font-medium text-[#eceef1] truncate">${escapeHtml(t.model || t.action || 'Kullanım')}</div>
                             <div class="text-[10.5px] text-[#9aa0a6]">${escapeHtml(detail)} · ${escapeHtml(t.timestamp || '')}</div>
                         </div>
-                        <span class="font-mono font-semibold text-[#a8c7fa] shrink-0">-${Number(t.credits_charged || 0).toLocaleString()} cr</span>
+                        <span class="font-mono font-semibold text-[#a8c7fa] shrink-0">-${Number(t.credits_charged || 0).toLocaleString()} kr</span>
                     </div>`;
                 }).join("");
             }
         }
     } catch (e) {
-        txEl.innerHTML = `<div class="text-xs text-[#f28b82] p-2">Failed to load transactions.</div>`;
+        txEl.innerHTML = `<div class="text-xs text-[#f28b82] p-2">İşlemler yüklenemedi.</div>`;
     }
 }
 
@@ -971,11 +971,11 @@ function closeImg2ImgModal() {
 async function submitImg2ImgModal() {
     if (!I2I_CTX) return;
     const prompt = (document.getElementById("i2iPrompt")?.value || "").trim();
-    if (!prompt) return alert("Please enter an edit instruction.");
+    if (!prompt) return alert("Lütfen düzenleme talimatı girin.");
     const strength = parseFloat(document.getElementById("i2iStrength")?.value || "0.65");
     const model_id = document.getElementById("i2iModelSelect")?.value || "";
     const btn = document.getElementById("i2iSubmitBtn");
-    if (btn) { btn.disabled = true; btn.innerText = "Editing..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Düzenleniyor..."; }
 
     try {
         if (I2I_CTX.scope === "ast") {
@@ -992,7 +992,7 @@ async function submitImg2ImgModal() {
                 })
             });
             const data = await res.json();
-            if (!res.ok || data.error) return alert(data.error || "Image edit failed.");
+            if (!res.ok || data.error) return alert(data.error || "Görsel düzenlenemedi.");
             if (data.chat) {
                 const idx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
                 if (idx > -1) STATE.assistant_chats[idx] = data.chat;
@@ -1019,7 +1019,7 @@ async function submitImg2ImgModal() {
                 })
             });
             const data = await res.json();
-            if (!res.ok || data.error) return alert(data.error || "Image edit failed.");
+            if (!res.ok || data.error) return alert(data.error || "Görsel düzenlenemedi.");
             if (data.credits !== undefined) STATE.user.credits = data.credits;
             renderHeader();
             loadDmMessages();
@@ -1027,9 +1027,9 @@ async function submitImg2ImgModal() {
             closeImg2ImgModal();
         }
     } catch (e) {
-        alert("Connection error: " + e.message);
+        alert("Bağlantı hatası: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Apply Edit"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Düzenlemeyi Uygula"; }
     }
 }
 
@@ -1038,7 +1038,7 @@ async function verifyAccessKeyGate() {
     const errEl = document.getElementById("authKeyError");
     if (errEl) errEl.classList.add("hidden");
     if (!access_key) {
-        if (errEl) { errEl.innerText = "Please enter the access key."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = "Lütfen erişim anahtarını girin."; errEl.classList.remove("hidden"); }
         return;
     }
     const res = await fetch("/api/auth/verify-key", {
@@ -1079,7 +1079,7 @@ async function submitAuth(mode) {
     if (regRecoveryKey) STATE._recoveryKeyPrompted = true;
     await loadInit();
     if (regRecoveryKey) {
-        openRecoveryKeyModal(regRecoveryKey, "Registration Complete — Save Recovery Key");
+        openRecoveryKeyModal(regRecoveryKey, "Kayıt Tamamlandı — Kurtarma Anahtarını Kaydedin");
     }
 }
 async function logout() {
@@ -1193,7 +1193,7 @@ function handleSettingsAvatarUpload(input) {
     const file = input.files && input.files[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-        alert("Profile photo must be under 5 MB.");
+        alert("Profil fotoğrafı 5 MB altında olmalıdır.");
         return;
     }
     const reader = new FileReader();
@@ -1227,10 +1227,10 @@ function updateSaveDataBadge(enabled) {
     if (!badge) return;
     if (enabled) {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300";
-        badge.innerText = "Data saving is active. Your chats and session files persist across sessions.";
+        badge.innerText = "Veri kaydetme açık. Sohbetleriniz ve oturum dosyalarınız oturumlar arasında korunur.";
     } else {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200";
-        badge.innerText = "Warning: Data saving is OFF. All activity data will be permanently deleted when you close the app.";
+        badge.innerText = "Uyarı: Veri kaydetme KAPALI. Uygulamayı kapattığınızda tüm etkinlik verileriniz kalıcı olarak silinir.";
     }
 }
 
@@ -1264,7 +1264,7 @@ function confirmDisableSaveData() {
 
 async function saveUserSettings() {
     const btn = document.getElementById("setSaveBtn");
-    if (btn) { btn.disabled = true; btn.innerText = "Saving..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Kaydediliyor..."; }
     try {
         const payload = {
             persona_name: document.getElementById("setDisplayName")?.value || "",
@@ -1286,7 +1286,7 @@ async function saveUserSettings() {
             body: JSON.stringify(payload)
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Failed to save settings.");
+        if (!res.ok || data.error) return alert(data.error || "Ayarlar kaydedilemedi.");
         if (data.user) STATE.user = data.user;
         if (document.getElementById("imgRatio") && payload.default_aspect_ratio) {
             document.getElementById("imgRatio").value = payload.default_aspect_ratio;
@@ -1298,14 +1298,14 @@ async function saveUserSettings() {
         renderHeader();
         loadDmContacts();
     } catch (e) {
-        alert("Error saving settings: " + e.message);
+        alert("Ayarlar kaydedilirken hata: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Save Settings"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Ayarları Kaydet"; }
     }
 }
 
 async function clearUserActivityNow() {
-    if (!confirm("Permanently delete all your Roleplay chats, Assistant history, and generated media?")) return;
+    if (!confirm("Tüm Roleplay sohbetlerinizi, Asistan geçmişinizi ve üretilen medyalarınızı kalıcı olarak silmek istiyor musunuz?")) return;
     const res = await fetch("/api/user/clear-activity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
