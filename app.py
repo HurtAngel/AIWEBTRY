@@ -2861,11 +2861,13 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Live Web Search: [WEB_SEARCH: concise search query]\n"
         "- Firecrawl Deep Page Scrape (JS-rendered clean Markdown + extracted page images): [FIRECRAWL_SCRAPE: https://full-url]\n"
         "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): [FETCH_URL: https://full-url]\n"
-        "- Attach Real Web Image through our system into Chat: [ATTACH_IMAGE: https://exact-image-url | Short Caption]\n"
-        "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}] is also accepted.)\n"
+        "- Attach Real Web Image through our system into Chat: [ATTACH_IMAGE: https://exact-image-url | Clear Descriptive Title]\n"
+        "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Clear Descriptive Title\"}] is also accepted.)\n"
         "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
         "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
-        "SYSTEM IMAGE DELIVERY RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls. NEVER write \"[Assistant Generated/Attached Media: ...]\", NEVER fabricate file_ids (e.g. file_12345678), and NEVER claim \"here are the photos / attached / grinding now\" unless you actually emit literal [ATTACH_IMAGE: https://exact-url | Short Caption] tags (or discovery tags) in the SAME message.\n"
+        "- Recall, Search, Browse & Label Earlier Session Files/Images: `[SEARCH_FILES: keyword]`, `[LIST_FILES: 1-30]` (or `[LIST_FILES: first 15]` / `images`), `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[LABEL_FILE: file_id | Clear Descriptive Title]`, and `[SHOW_FILE: file_id | Caption]` (re-send an earlier image cleanly).\n"
+        "SYSTEM IMAGE DELIVERY & NAMING RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]` (always pass a meaningful descriptive title/caption, never a generic hash) — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls. Also emit `[LABEL_FILE: file_id | Clear Title]` to give clear descriptive titles to unnamed uploads or inspected images for future recall. NEVER write \"[Assistant Generated/Attached Media: ...]\", NEVER write \"(Delivered in this turn: ...)\" yourself, NEVER fabricate file_ids (e.g. file_12345678), and NEVER claim \"here are the photos / attached / grinding now\" unless you actually emit literal [ATTACH_IMAGE: ...] / [SHOW_FILE: ...] / discovery tags in the SAME message.\n"
+        "CHRONOLOGICAL SESSION HISTORY & EXACT IMAGE PICKING RULE: In Session Files Directory, `#1` / `Img #1` is ALWAYS the EARLIEST image/file in the conversation, and the highest number is the MOST RECENT. When the user asks for earlier, first, numbered, or specific titled images from history (e.g. 'baştaki görsellerden PDF yap', 'ilk 3 resmi kullan', '2. görseli getir'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (or inspect/browse hidden items with `[LIST_FILES: first 15]` / `[SEARCH_FILES: keyword]` / `[READ_FILE: ...]`). NEVER lazily substitute the newest images!\n"
         "AUTONOMOUS VISUAL VERIFICATION & ANCHOR-FIRST PROTOCOL:\n"
         "Apply this protocol automatically (without needing the user to remind or prompt you) whenever the user asks to find, gather, compare, or show photos/images of a SPECIFIC target — such as a specific person / creator / account / `@handle`, a specific product / model / variant, a specific vehicle / trim / generation, a specific character / artwork / style, or a specific place / landmark — or asks for 'more photos of this / like this' referencing a chat image, name, or profile. (Do NOT trigger on ordinary text chat or generic stock requests like 'a sunset'.)\n"
         "1. Establish a Visual Anchor FIRST: Check Session Files Directory for an existing reference image in this chat (`[READ_FILE: file_id]` if not already loaded in this turn). If none exists in chat, first obtain a clean baseline/normal reference photo from the web: if an account URL or `@handle` is given, scrape/search that profile (`[FIRECRAWL_SCRAPE: https://...]` / `[WEB_SEARCH: ...]`) and load a clean baseline photo via `[INSPECT_IMAGE: https://...]`; if only a name/model/title is given, disambiguate via `[WEB_SEARCH: ...]` or `[IMAGE_SEARCH: ...]` and load a canonical baseline photo via `[INSPECT_IMAGE: https://...]` first.\n"
@@ -2873,8 +2875,8 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "   - Extra Care for People / Accounts / Handles: Never trust search titles, URL slugs, or alt text alone — search engines frequently mix in namesakes, lookalikes, fan edits, AI-generated fakes, unrelated news thumbnails, or group shots without the person. Visually compare facial structure, distinctive features, and identity consistency against the anchor photo; reject lookalikes, namesakes, AI fakes, or uncertain matches.\n"
         "   - All Other Specific Targets (Products, Vehicles, Characters, Places, Art, Brands): Visually verify exact model, generation, trim, colorway, character design, or real-vs-AI authenticity against the anchor and user request before attaching.\n"
         "3. Self-Correcting Re-Search When Verification Fails: If `[INSPECT_IMAGE: ...]` shows candidates do NOT match the anchor or target request, NEVER attach mismatched images and NEVER ask the user whether to search again. Immediately run a refined next step with disambiguating context (`\"Full Name\" @handle`, profession/platform/project, exact model year/code, negative exclusions like `-pixai -ai -midjourney`) or scrape a more authoritative source, and visually verify the new batch with `[INSPECT_IMAGE: ...]`.\n"
-        "4. Honest Delivery: Emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` ONLY for visually verified matches (1-4 best). If after retries no verified matches (or only partial matches) pass inspection, do NOT pad with wrong or unverified photos — clearly tell the user what was verified, why rejected results failed (e.g. namesake mix-up, private/blocked profile), and what extra clue would help.\n"
-        "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, answer calmly or emit [ATTACH_IMAGE: https://exact-url | Short Caption].\n"
+        "4. Honest Delivery: Emit `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]` ONLY for visually verified matches (1-4 best). If after retries no verified matches (or only partial matches) pass inspection, do NOT pad with wrong or unverified photos — clearly tell the user what was verified, why rejected results failed (e.g. namesake mix-up, private/blocked profile), and what extra clue would help.\n"
+        "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, answer calmly or emit [ATTACH_IMAGE: https://exact-url | Clear Descriptive Title].\n"
         "FAILURE RETRY RULE: If a tool fails (HTTP 403/404, empty results) OR an image attach fails/returns unusable results (e.g. AI art when hand-drawn/real requested, wrong subject, blocked CDN), NEVER ask the user 'want me to try round 2/3?' while retries remain — instead retry autonomously (up to 5 follow-up steps / 6 total passes) with a smarter strategy (adjusted query wording, excluding noisy/AI domains e.g. -pixai -ai -midjourney, or [WEB_SEARCH: ...] -> [FIRECRAWL_SCRAPE: https://...] -> [INSPECT_IMAGE: https://...]). Do NOT emit extra tool calls once you already have good verified results. If all retries still fail or only partially succeed, clearly explain to the user what was blocked or failed (e.g. site access block or no matching results) and the best next step.\n"
         "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given), visually verify with [INSPECT_IMAGE: ...] whenever target identity/specificity matters, and attach 1–4 best direct verified image URLs via [ATTACH_IMAGE: https://... | caption] so images render through our system. Never just paste raw links saying 'I found them'.\n"
         "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask if they want you to attach them directly into chat (in the user's language)."
@@ -2896,12 +2898,14 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "1. Single Image (default): [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
             f"   Multi-Image (ONLY when user explicitly asks for multiple, max {max_imgs}): "
             "[GENERATE_IMAGE: {\"prompts\": [\"scene 1...\", \"scene 2...\"], \"aspect_ratio\": \"16:9\"}]\n"
-            "2. Attach Web Image by URL as Message Attachment: [ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Image title\"}]\n"
-            "3. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
+            "2. Attach Web Image by URL as Message Attachment: [ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Clear Descriptive Title\"}]\n"
+            "3. Re-Send Earlier Session Image from Chat History: [SHOW_FILE: file_xxxxxxxx | Caption]\n"
+            "4. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
             "   [EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]\n"
-            "4. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
-            "5. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
-            "   Inside a PDF block, you may embed user-uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]`, "
+            "5. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
+            "6. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
+            "   Inside a PDF block, you may embed earlier/uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]` "
+            "(CRITICAL: pick exact chronological `file_id`s matching user intent, e.g. `Img #1, Img #2...` for earliest images — NEVER substitute recent ones!), "
             "embed remote web images directly by URL with `[[EMBED_URL: https://example.com/image.jpg | Optional caption]]`, "
             f"AND generate multiple original AI illustrations (up to {max_imgs}) with `[[PDF_IMAGE: {{\"prompt\": \"...\", \"aspect_ratio\": \"16:9\", \"caption\": \"...\"}}]]`:\n"
             "   [[GENERATE_PDF: Document Title]]\n"
@@ -2914,8 +2918,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "   | Score | 98% |\n"
             "   [[EMBED_FILE: file_xxxxxxxx | User Reference Photo]]\n"
             "   [[/GENERATE_PDF]]\n"
-            "6. Re-read Earlier Session File (if full contents or vision inspection of a file in Session Files Directory is needed):\n"
-            "   [READ_FILE: file_xxxxxxxx]\n"
+            "7. Recall / Search / Label Earlier Session Files: `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[SEARCH_FILES: keyword]`, `[LIST_FILES: first 20]`, `[LABEL_FILE: file_id | Clear Title]`.\n"
             "Keep your surrounding text concise and clear."
         )
 
@@ -3184,12 +3187,13 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                     pass
                 sf_rec = attachment_store.register_session_file(
                     chat, name=fname, mime=mime or "image/png", kind="image",
-                    media_url=media_url, raw_bytes=raw_bytes, media_id=m_id
+                    media_url=media_url, raw_bytes=raw_bytes, media_id=m_id,
+                    title=fname, source="upload"
                 )
                 newly_uploaded_ids.add(sf_rec["file_id"])
                 saved_attachments.append({
-                    "file_id": sf_rec["file_id"], "name": fname, "kind": "image",
-                    "mime": mime or "image/png", "media_url": media_url
+                    "file_id": sf_rec["file_id"], "name": fname, "title": sf_rec.get("title") or fname,
+                    "kind": "image", "mime": mime or "image/png", "media_url": media_url
                 })
             else:
                 if not data_url.startswith("data:"):
@@ -3206,7 +3210,8 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                 doc_kind = "pdf" if (fname.lower().endswith(".pdf") or "pdf" in mime) else "file"
                 sf_rec = attachment_store.register_session_file(
                     chat, name=fname, mime=mime or "application/octet-stream", kind=doc_kind,
-                    media_url=media_url, raw_bytes=raw_bytes, extracted_text=extracted, media_id=m_id
+                    media_url=media_url, raw_bytes=raw_bytes, extracted_text=extracted, media_id=m_id,
+                    title=fname, source="upload"
                 )
                 newly_uploaded_ids.add(sf_rec["file_id"])
                 if extracted:
@@ -3220,8 +3225,8 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                         "file": {"file_data": data_url, "filename": fname}
                     })
                 saved_attachments.append({
-                    "file_id": sf_rec["file_id"], "name": fname, "kind": doc_kind,
-                    "mime": mime or "application/octet-stream", "media_url": media_url
+                    "file_id": sf_rec["file_id"], "name": fname, "title": sf_rec.get("title") or fname,
+                    "kind": doc_kind, "mime": mime or "application/octet-stream", "media_url": media_url
                 })
 
     # Module 3: On-demand re-analysis of earlier session files (explicit picker OR smart back-reference)
@@ -3237,7 +3242,8 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
         part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
         if part:
             if frec.get("kind") == "image":
-                multimodal_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {fid} — {frec.get('name')}]"})
+                ttl_lbl = frec.get("title") or frec.get("name") or fid
+                multimodal_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {fid} — {ttl_lbl}]"})
             multimodal_parts.append(part)
             loaded_refs.append(fid)
 
@@ -3270,15 +3276,15 @@ def save_chat_memory_artifact(chat, kind, title, content, turn_idx=None):
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
     }
     artifacts.append(rec)
-    if len(artifacts) > 40:
-        chat["memory_artifacts"] = artifacts[-40:]
+    if len(artifacts) > 200:
+        chat["memory_artifacts"] = artifacts[-200:]
     return rec
 
 
 def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
     """
-    Keep fresh (last ~3 messages) research/analysis results OPEN in context,
-    while older ones stay outside the 32K window as compact title-only index entries ([READ_MEMORY: mem_id]).
+    Keep fresh (last ~3 messages) research/analysis results OPEN in context (compactly capped so chat history stays intact),
+    while older ones stay outside main context as compact title-only index entries ([READ_MEMORY: mem_id]).
     """
     if not isinstance(chat, dict):
         return ""
@@ -3290,7 +3296,7 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
 
     fresh_items = []
     archived_items = []
-    for a in artifacts[-35:]:
+    for a in artifacts[-120:]:
         if not isinstance(a, dict):
             continue
         t_idx = int(a.get("turn_idx") or 0)
@@ -3302,9 +3308,9 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
     sections = []
     if fresh_items:
         lines = ["\n\n[RECENT RESEARCH & ANALYSIS MEMORY (FRESH — OPEN)]"]
-        for a in fresh_items[-5:]:
+        for a in fresh_items[-3:]:
             lines.append(f"--- {a.get('mem_id')} | {a.get('kind')} | {a.get('title')} ---")
-            lines.append(str(a.get("content") or "")[:3200])
+            lines.append(str(a.get("content") or "")[:2200])
         sections.append("\n".join(lines))
 
     if archived_items:
@@ -3313,7 +3319,7 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
             "Older web searches, scrapes, and analyses are stored by title below to save context space. "
             "Do NOT open them unless truly needed. If you need full details of an older record, emit `[READ_MEMORY: mem_id]`:"
         ]
-        for a in archived_items[-25:]:
+        for a in archived_items[-40:]:
             lines.append(f"- {a.get('mem_id')} | [{a.get('kind')}] {a.get('title')} (msg #{a.get('turn_idx', 0)})")
         sections.append("\n".join(lines))
 
@@ -3323,7 +3329,8 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
 def _format_history_msg_for_llm(m):
     content_txt = str(m.get("content") or "")
     if m.get("role") == "assistant":
-        content_txt = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', content_txt, flags=re.IGNORECASE).strip()
+        content_txt = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', content_txt, flags=re.IGNORECASE)
+        content_txt = re.sub(r'\(Delivered in this turn:[^\n\)]*\)', '', content_txt, flags=re.IGNORECASE).strip()
     notes = []
     if m.get("attachments"):
         att_items = []
@@ -3331,24 +3338,86 @@ def _format_history_msg_for_llm(m):
             if not isinstance(a, dict):
                 continue
             fid = a.get("file_id") or ""
-            nm = a.get("name") or "file"
+            nm = a.get("title") or a.get("name") or "file"
             kd = a.get("kind") or "file"
-            att_items.append(f"{fid} ({nm}, {kd})" if fid else f"{nm} ({kd})")
+            att_items.append(f'{fid}="{nm}" [{kd}]' if fid else f'"{nm}" [{kd}]')
         if att_items:
             notes.append("[User Attachments: " + ", ".join(att_items) + "]")
+    if m.get("role") == "assistant" and m.get("generated_files"):
+        gf_items = []
+        for g in m["generated_files"][:10]:
+            if not isinstance(g, dict):
+                continue
+            fid = g.get("file_id") or g.get("id") or ""
+            ttl = str(g.get("title") or g.get("type") or "file").replace('"', "'")[:60]
+            kd = g.get("type") or "file"
+            if fid:
+                gf_items.append(f'{fid}="{ttl}" [{kd}]')
+        if gf_items:
+            notes.append("(Delivered in this turn: " + ", ".join(gf_items) + ")")
     if notes:
         return (content_txt + "\n" + "\n".join(notes)).strip()
     return content_txt
 
 
+def _build_earlier_turns_digest(dropped_msgs):
+    if not dropped_msgs:
+        return ""
+    total_dropped = len(dropped_msgs)
+    header = f"[EARLIER CONVERSATION DIGEST — turns 1..{total_dropped} compacted to preserve context]"
+    # Always prioritize preserving turns with files/images plus concise chronological gist within ~4800 chars
+    entries = []
+    for idx, m in enumerate(dropped_msgs, 1):
+        if not isinstance(m, dict):
+            continue
+        role_lbl = "User" if m.get("role") == "user" else "Assistant"
+        raw_c = re.sub(r'\s+', ' ', str(m.get("content") or "")).strip()
+        raw_c = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', raw_c, flags=re.IGNORECASE)
+        raw_c = re.sub(r'\(Delivered in this turn:[^\n\)]*\)', '', raw_c, flags=re.IGNORECASE).strip()
+        snip = (raw_c[:120] + "...") if len(raw_c) > 120 else raw_c
+
+        media_refs = []
+        for a in (m.get("attachments") or []):
+            if isinstance(a, dict) and a.get("file_id"):
+                media_refs.append(f'{a["file_id"]}="{str(a.get("title") or a.get("name") or "")[:40]}"')
+        for g in (m.get("generated_files") or []):
+            if isinstance(g, dict) and (g.get("file_id") or g.get("id")):
+                media_refs.append(f'{g.get("file_id") or g.get("id")}="{str(g.get("title") or g.get("type") or "")[:40]}"')
+
+        line = f'- Turn #{idx} ({role_lbl}): "{snip}"'
+        if media_refs:
+            line += " | Files: " + ", ".join(media_refs[:6])
+        entries.append((bool(media_refs), line))
+
+    max_chars = 4800 - len(header) - 20
+    # First reserve lines with files/images, then fill remaining text turns chronologically
+    media_lines = [ln for has_m, ln in entries if has_m]
+    all_lines = []
+    used = 0
+    if sum(len(ln) + 1 for _, ln in entries) <= max_chars:
+        all_lines = [ln for _, ln in entries]
+    else:
+        for _, ln in entries:
+            if used + len(ln) + 1 <= max_chars:
+                all_lines.append(ln)
+                used += len(ln) + 1
+            elif ln in media_lines and used + len(ln) + 1 <= max_chars + 400:
+                all_lines.append(ln)
+                used += len(ln) + 1
+    if not all_lines:
+        return ""
+    return header + "\n" + "\n".join(all_lines)
+
+
 def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_content=None, context_limit=16384):
-    ctx_cap = min(max(int(context_limit or 16384), 4096), 32768)
+    ctx_cap = min(max(int(context_limit or 16384), 4096), 131072)
     sys_tokens = pricing_engine.estimate_tokens([{"role": "system", "content": sys_prompt}])
-    budget_tokens = max(1200, ctx_cap - sys_tokens - 512)
+    budget_tokens = max(2400, ctx_cap - sys_tokens - 512)
 
     msgs = list(chat_messages or [])
     selected_rev = []
     used_tokens = 0
+    first_kept_idx = len(msgs)
 
     for idx in range(len(msgs) - 1, -1, -1):
         m = msgs[idx]
@@ -3358,6 +3427,7 @@ def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_con
             est = pricing_engine.estimate_tokens([msg_obj])
             selected_rev.append(msg_obj)
             used_tokens += est
+            first_kept_idx = idx
             continue
 
         formatted_txt = _format_history_msg_for_llm(m)
@@ -3367,9 +3437,15 @@ def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_con
             break
         selected_rev.append(msg_obj)
         used_tokens += est
+        first_kept_idx = idx
 
     selected_rev.reverse()
-    return [{"role": "system", "content": sys_prompt}] + selected_rev
+    out_msgs = [{"role": "system", "content": sys_prompt}]
+    if first_kept_idx > 0:
+        digest_txt = _build_earlier_turns_digest(msgs[:first_kept_idx])
+        if digest_txt:
+            out_msgs.append({"role": "system", "content": digest_txt})
+    return out_msgs + selected_rev
 
 
 def _strip_html_tags(raw_html):
@@ -4385,7 +4461,8 @@ def save_generated_pdf_helper(user, chat, title, content, image_map=None):
         sf = attachment_store.register_session_file(
             chat, name=f"{(title or 'Document')[:50]}.pdf", mime="application/pdf",
             kind="pdf", media_url=public_url, raw_bytes=pdf_bytes,
-            extracted_text=content[:60000], media_id=media_id
+            extracted_text=content[:60000], media_id=media_id,
+            title=(title or "Document")[:120], source="pdf"
         )
     return {
         "id": media_id,
@@ -4574,7 +4651,8 @@ def _extract_value_from_tool_inner(raw_inner, prefer_url=False):
 def _extract_tool_tags(text):
     """
     Tolerant parser for autonomous tool tags (single/double brackets, optional backticks, JSON or plain).
-    Returns dict with lists: image_searches, web_searches, firecrawl_urls, fetch_urls, read_files, read_memories.
+    Returns dict with lists: image_searches, web_searches, firecrawl_urls, fetch_urls,
+    inspect_images, read_files, read_memories, search_files, list_files, label_files.
     """
     res = {
         "image_searches": [],
@@ -4584,6 +4662,9 @@ def _extract_tool_tags(text):
         "inspect_images": [],
         "read_files": [],
         "read_memories": [],
+        "search_files": [],
+        "list_files": [],
+        "label_files": [],
     }
     if not text:
         return res
@@ -4602,6 +4683,8 @@ def _extract_tool_tags(text):
         "FETCH_URL", "WEB_SCRAPE",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
         "READ_FILE", "READ_MEMORY",
+        "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
+        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE",
     )
     for _, tag_up, inner in _iter_tool_tag_matches(text, tag_list):
         if tag_up in ("IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES"):
@@ -4642,14 +4725,116 @@ def _extract_tool_tags(text):
             if cand.lower().startswith(("http://", "https://")):
                 _push("inspect_images", cand)
         elif tag_up == "READ_FILE":
-            fid = _extract_value_from_tool_inner(inner, prefer_url=False)
-            if re.match(r'^[a-zA-Z0-9_\-]+$', fid):
-                _push("read_files", fid)
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                if isinstance(pl.get("file_ids"), list):
+                    for r_item in pl["file_ids"]:
+                        s_r = str(r_item or "").strip()
+                        if s_r and len(s_r) <= 120:
+                            _push("read_files", s_r)
+                    continue
+                single = str(pl.get("file_id") or pl.get("ref") or pl.get("id") or "").strip()
+                if single and len(single) <= 120:
+                    _push("read_files", single)
+                continue
+            for part_ref in re.split(r"[,;\n]+", inner):
+                s_ref = part_ref.strip().strip('"').strip("'")
+                if s_ref and len(s_ref) <= 120:
+                    _push("read_files", s_ref)
         elif tag_up == "READ_MEMORY":
             mid = _extract_value_from_tool_inner(inner, prefer_url=False)
             if re.match(r'^[a-zA-Z0-9_\-]+$', mid):
                 _push("read_memories", mid)
+        elif tag_up in ("SEARCH_FILES", "FIND_FILES"):
+            sq = _extract_value_from_tool_inner(inner, prefer_url=False)
+            if sq:
+                _push("search_files", sq)
+        elif tag_up == "LIST_FILES":
+            ls_spec = _extract_value_from_tool_inner(inner, prefer_url=False) or "1-40"
+            _push("list_files", ls_spec)
+        elif tag_up in ("LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE"):
+            l_ref = ""
+            l_title = ""
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                l_ref = str(pl.get("file_id") or pl.get("ref") or pl.get("id") or "").strip()
+                l_title = str(pl.get("title") or pl.get("label") or pl.get("name") or "").strip()
+            else:
+                parts_l = inner.split("|", 1)
+                if len(parts_l) == 2:
+                    l_ref = parts_l[0].strip().strip('"').strip("'")
+                    l_title = parts_l[1].strip().strip('"').strip("'")
+            if l_ref and l_title:
+                key_l = f"{l_ref.lower()}||{l_title}"
+                if key_l not in seen["label_files"]:
+                    seen["label_files"].add(key_l)
+                    res["label_files"].append((l_ref, l_title))
+
+    if not res["list_files"] and re.search(r'\[{1,2}\s*LIST_FILES\s*\]{1,2}', text, re.IGNORECASE):
+        _push("list_files", "1-40")
+
     return res
+
+
+def _apply_label_file_tags(chat, label_tuples):
+    obs = []
+    applied = 0
+    seen = set()
+    for item in (label_tuples or [])[:12]:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        ref = str(item[0] or "").strip()
+        title = str(item[1] or "").strip()
+        if not ref or not title:
+            continue
+        k = (ref.lower(), title)
+        if k in seen:
+            continue
+        seen.add(k)
+        rec, err = attachment_store.label_session_file(chat, ref, title)
+        if rec:
+            applied += 1
+            obs.append(f"[LABEL_FILE '{rec.get('file_id')}']: Title set to \"{rec.get('title')}\".")
+        else:
+            obs.append(f"[LABEL_FILE '{ref}' FAILED]: {err or 'Not found.'}")
+    return obs, applied
+
+
+def _compact_tool_loop_messages(msgs, base_len, keep_recent_passes=2):
+    if not isinstance(msgs, list):
+        return msgs
+    keep_tail_start = max(int(base_len or 0), len(msgs) - max(1, int(keep_recent_passes or 2)) * 2)
+    if keep_tail_start <= int(base_len or 0):
+        return msgs
+    out = list(msgs[:base_len])
+    for m in msgs[base_len:keep_tail_start]:
+        if not isinstance(m, dict):
+            out.append(m)
+            continue
+        c = m.get("content")
+        if isinstance(c, list):
+            new_parts = []
+            for p in c:
+                if not isinstance(p, dict):
+                    new_parts.append(p)
+                    continue
+                ptype = p.get("type")
+                if ptype == "image_url":
+                    new_parts.append({"type": "text", "text": "[Earlier inspected image compacted to save context]"})
+                elif ptype == "text":
+                    txt = str(p.get("text") or "")
+                    if len(txt) > 1200:
+                        txt = txt[:900] + "\n... [earlier tool output compacted to save context] ...\n" + txt[-220:]
+                    new_parts.append({"type": "text", "text": txt})
+                else:
+                    new_parts.append(p)
+            out.append({"role": m.get("role", "user"), "content": new_parts})
+        elif isinstance(c, str) and len(c) > 1200:
+            out.append({"role": m.get("role", "user"), "content": c[:900] + "\n... [compacted] ...\n" + c[-220:]})
+        else:
+            out.append(m)
+    out.extend(msgs[keep_tail_start:])
+    return out
 
 
 def _user_explicitly_requested_web_photos(user_text):
@@ -4675,7 +4860,7 @@ def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_qu
     if not reply and not discovered_image_urls:
         return False
     reply_upper = (reply or "").upper()
-    if any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")):
+    if any(tag in reply_upper for tag in ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE", "SHOW_FILE")):
         return True
     if re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply or "", re.IGNORECASE):
         return True
@@ -4689,18 +4874,19 @@ def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_qu
     return False
 
 
-def _resolve_session_image_url(chat, file_id="", source_url=""):
+def _resolve_session_image_url(chat, file_id="", source_url="", allow_latest_fallback=False):
     if source_url:
         return source_url
-    files = (chat.get("session_files") or []) if isinstance(chat, dict) else []
     if file_id:
-        for f in files:
-            if f.get("file_id") == file_id and f.get("media_url"):
+        rec = attachment_store.resolve_session_file(chat, file_id, kind="image")
+        if rec and rec.get("media_url"):
+            return rec["media_url"]
+        return ""
+    if allow_latest_fallback:
+        files = attachment_store.ensure_session_files_synced(chat) if isinstance(chat, dict) else []
+        for f in reversed(files):
+            if f.get("kind") == "image" and f.get("media_url"):
                 return f["media_url"]
-    # Fallback to most recent image in session_files
-    for f in reversed(files):
-        if f.get("kind") == "image" and f.get("media_url"):
-            return f["media_url"]
     return ""
 
 
@@ -4799,19 +4985,26 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         body = (m.group(2) or "").strip()
         image_map = {}
 
-        # 1a. Resolve [[EMBED_FILE: file_id | caption]] from chat session_files (or http/https URL)
-        embed_pat = re.compile(r'\[\[EMBED_FILE:\s*([^|\]]+)(?:\|([^\]]*))?\]\]', re.IGNORECASE)
+        # 1a. Resolve [[EMBED_FILE: file_id | caption]] (or [EMBED_FILE: ...], #N, JSON) from chat session_files
+        embed_pat = re.compile(r'\[{1,2}\s*EMBED_FILE\s*:\s*(\{[\s\S]*?\}|[^|\]]+)(?:\|([^\]]*))?\]{1,2}', re.IGNORECASE)
         embed_idx = 0
         for em in list(embed_pat.finditer(body)):
-            fid = em.group(1).strip()
+            raw_fid = em.group(1).strip()
             cap = (em.group(2) or "").strip()
+            if raw_fid.startswith("{"):
+                pl_ef = _parse_tag_payload(raw_fid)
+                fid = str(pl_ef.get("file_id") or pl_ef.get("ref") or pl_ef.get("id") or "").strip()
+                cap = cap or str(pl_ef.get("caption") or pl_ef.get("title") or "").strip()
+            else:
+                fid = raw_fid
             img_bytes = None
             if fid.lower().startswith(("http://", "https://")):
                 yield ("status", "Fetching web image for PDF...")
                 img_bytes, _, _, _ = fetch_web_image_bytes(fid)
             else:
-                src_url = _resolve_session_image_url(chat, file_id=fid)
-                img_bytes = _read_media_bytes_by_url(src_url)
+                src_url = _resolve_session_image_url(chat, file_id=fid, allow_latest_fallback=False)
+                if src_url:
+                    img_bytes = _read_media_bytes_by_url(src_url)
             if img_bytes:
                 tok_key = f"embed_{embed_idx}"
                 embed_idx += 1
@@ -4820,9 +5013,9 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             else:
                 body = body.replace(em.group(0), "", 1)
 
-        # 1a-2. Resolve [[EMBED_URL: https://... | caption]] directly from web URLs (up to 6 per PDF)
-        embed_url_pat = re.compile(r'\[\[EMBED_URL:\s*([^|\]]+)(?:\|([^\]]*))?\]\]', re.IGNORECASE)
-        web_embed_matches = list(embed_url_pat.finditer(body))[:6]
+        # 1a-2. Resolve [[EMBED_URL: https://... | caption]] directly from web URLs (up to 16 per PDF)
+        embed_url_pat = re.compile(r'\[{1,2}\s*EMBED_URL\s*:\s*(\{[\s\S]*?\}|[^|\]]+)(?:\|([^\]]*))?\]{1,2}', re.IGNORECASE)
+        web_embed_matches = list(embed_url_pat.finditer(body))[:16]
         if web_embed_matches:
             yield ("status", f"Fetching {len(web_embed_matches)} web image(s) for PDF...")
             for w_idx, wm in enumerate(web_embed_matches):
@@ -4838,16 +5031,19 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
                     image_map[tok_key] = w_bytes
                     try:
                         m_id, pub_u, sz_kb = save_media_file_helper(w_data_url, "image")
+                        pdf_img_title = (cap or os.path.basename(urlparse(raw_target).path) or f"PDF Image {w_idx+1}")[:120]
                         DB.setdefault("media", {})[m_id] = {
                             "id": m_id, "user": user["username"], "type": "image",
-                            "mode": "web_pdf_embed", "prompt": cap or raw_target[:80], "model": "Web Fetch",
+                            "mode": "web_pdf_embed", "prompt": pdf_img_title, "model": "Web Fetch",
                             "file_path": pub_u, "size_kb": sz_kb,
                             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                         }
                         if isinstance(chat, dict):
                             attachment_store.register_session_file(
                                 chat, name=f"web_img_{w_idx+1}.png", mime=w_mime or "image/png", kind="image",
-                                media_url=pub_u, raw_bytes=w_bytes, media_id=m_id
+                                media_url=pub_u, raw_bytes=w_bytes, media_id=m_id,
+                                title=pdf_img_title, source="pdf_embed", source_url=raw_target,
+                                summary=f"PDF web image ({pdf_img_title}) from {raw_target[:100]}"
                             )
                     except Exception:
                         pass
@@ -4927,7 +5123,8 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
                             if isinstance(chat, dict):
                                 attachment_store.register_session_file(
                                     chat, name=f"pdf_img_{j_idx+1}.png", mime="image/png", kind="image",
-                                    media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+                                    media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"],
+                                    title=(j_cap or res_obj["prompt"][:80]), summary=res_obj["prompt"][:220], source="pdf_illustration"
                                 )
                             body = body.replace(j_raw, f"\n[[IMG_TOKEN:{tok_key}|{j_cap}]]\n", 1)
                         else:
@@ -4977,7 +5174,11 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         payload = _parse_tag_payload(m.group(1))
         prompt = str(payload.get("prompt") or "").strip()
         fid = str(payload.get("file_id") or "").strip()
-        src_url = _resolve_session_image_url(chat, file_id=fid, source_url=str(payload.get("source_url") or "").strip())
+        src_url = _resolve_session_image_url(
+            chat, file_id=fid,
+            source_url=str(payload.get("source_url") or "").strip(),
+            allow_latest_fallback=(not bool(fid))
+        )
         strength = float(payload.get("strength") or 0.65)
         aspect_ratio = str(payload.get("aspect_ratio") or "1:1").strip()
         if not prompt or not src_url:
@@ -5006,7 +5207,8 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             }
             sf = attachment_store.register_session_file(
                 chat, name=f"edited_{res_obj['media_id']}.png", mime="image/png", kind="image",
-                media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+                media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"],
+                title=f"Edited: {prompt[:70]}", summary=prompt[:220], source="img2img"
             )
             atomic_charge_credits(user["username"], est_cr, log_entry={
                 "model": edit_model["name"], "api_model_id": edit_model["api_model_id"],
@@ -5089,11 +5291,12 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
                         }
                         sf = attachment_store.register_session_file(
                             chat, name=f"generated_{res_obj['media_id']}.png", mime="image/png", kind="image",
-                            media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"]
+                            media_url=res_obj["public_url"], raw_bytes=res_obj["raw_bytes"], media_id=res_obj["media_id"],
+                            title=res_obj["prompt"][:80], summary=res_obj["prompt"][:220], source="generated"
                         )
                         generated_files.append({
                             "id": res_obj["media_id"], "file_id": sf["file_id"], "type": "image",
-                            "url": res_obj["public_url"], "title": res_obj["prompt"][:70], "size_kb": res_obj["size_kb"]
+                            "url": res_obj["public_url"], "title": sf.get("title") or res_obj["prompt"][:70], "size_kb": res_obj["size_kb"]
                         })
                     actual_cr, raw_u = pricing_engine.calculate_media_charge(img_model, len(succeeded_objs), DB, is_edit=False)
                     atomic_charge_credits(user["username"], actual_cr, log_entry={
@@ -5149,7 +5352,31 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video generation error: {sanitize_user_error(e)}]\n", 1)
 
-    # 6. Attach remote web images by URL as chat message attachments: [ATTACH_IMAGE: ...], ![alt](https://...), direct URLs, or discovered image fallback
+    # 6. Attach remote web images OR re-attach stored session images ([SHOW_FILE: file_id | caption])
+    show_file_matches = list(_iter_tool_tag_matches(clean_reply, ("SHOW_FILE",)))
+    for full_tag, _, raw_inner in show_file_matches:
+        sf_ref = ""
+        sf_cap = ""
+        if raw_inner.startswith("{"):
+            pl_sf = _parse_tag_payload(raw_inner)
+            sf_ref = str(pl_sf.get("file_id") or pl_sf.get("ref") or pl_sf.get("id") or "").strip()
+            sf_cap = str(pl_sf.get("caption") or pl_sf.get("title") or "").strip()
+        else:
+            p_sf = raw_inner.split("|", 1)
+            sf_ref = p_sf[0].strip().strip('"').strip("'")
+            sf_cap = p_sf[1].strip().strip('"').strip("'") if len(p_sf) > 1 else ""
+        rec_sf = attachment_store.resolve_session_file(chat, sf_ref, kind="image") if sf_ref else None
+        if rec_sf and rec_sf.get("media_url"):
+            generated_files.append({
+                "id": rec_sf.get("media_id") or rec_sf["file_id"],
+                "file_id": rec_sf["file_id"],
+                "type": "image",
+                "url": rec_sf["media_url"],
+                "title": (sf_cap or rec_sf.get("title") or rec_sf.get("name") or "Session Image")[:80],
+                "size_kb": rec_sf.get("size_kb", 0)
+            })
+        clean_reply = clean_reply.replace(full_tag, "", 1)
+
     attach_matches = list(_iter_tool_tag_matches(clean_reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
     md_img_pat = re.compile(r'!\[([^\]]*)\]\((https?://(?:[^\s()]+|\([^\s()]*\))+)(?:\s+"[^"]*")?\)', re.IGNORECASE)
     md_img_matches = list(md_img_pat.finditer(clean_reply))
@@ -5192,11 +5419,12 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
                 sf = attachment_store.register_session_file(
                     chat, name=f"web_{media_id}.png", mime=w_mime or "image/png", kind="image",
                     media_url=public_url, raw_bytes=w_bytes, media_id=media_id,
+                    title=title_lbl, source="web_attach", source_url=clean_u,
                     summary=f"Web image ({title_lbl}) from {clean_u[:100]}"
                 )
                 generated_files.append({
                     "id": media_id, "file_id": sf["file_id"], "type": "image",
-                    "url": public_url, "title": title_lbl, "size_kb": size_kb
+                    "url": public_url, "title": sf.get("title") or title_lbl, "size_kb": size_kb
                 })
                 fetched_count += 1
                 return True, ""
@@ -5207,9 +5435,24 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         for full_tag, _, raw_inner in attach_matches:
             items_to_fetch = _extract_urls_from_attach_inner(raw_inner)
             if not items_to_fetch:
+                p_loc = raw_inner.split("|", 1)
+                loc_ref = p_loc[0].strip().strip('"').strip("'")
+                loc_cap = p_loc[1].strip().strip('"').strip("'") if len(p_loc) > 1 else ""
+                loc_rec = attachment_store.resolve_session_file(chat, loc_ref, kind="image") if loc_ref else None
+                if loc_rec and loc_rec.get("media_url"):
+                    generated_files.append({
+                        "id": loc_rec.get("media_id") or loc_rec["file_id"],
+                        "file_id": loc_rec["file_id"],
+                        "type": "image",
+                        "url": loc_rec["media_url"],
+                        "title": (loc_cap or loc_rec.get("title") or loc_rec.get("name") or "Session Image")[:80],
+                        "size_kb": loc_rec.get("size_kb", 0)
+                    })
+                    clean_reply = clean_reply.replace(full_tag, "", 1)
+                    continue
                 failed_attaches.append({
                     "url": str(raw_inner or "")[:80],
-                    "error": "Invalid ATTACH_IMAGE tag: missing direct http(s):// image URL."
+                    "error": "Invalid ATTACH_IMAGE tag: missing direct http(s):// image URL or session file_id."
                 })
                 clean_reply = clean_reply.replace(full_tag, "", 1)
                 continue
@@ -5293,13 +5536,16 @@ def build_agent_mode_instructions(max_imgs=4, max_steps=10):
         "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
         "   - Firecrawl Deep Web Scrape & Image Extractor (JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
         "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]`\n"
-        "   - Attach Remote Web Image by URL directly as Chat Attachment: `[ATTACH_IMAGE: https://exact-url | Short Caption]`\n"
+        "   - Attach Remote Web Image by URL directly as Chat Attachment: `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]`\n"
         "   - Visually Inspect / Compare Web Image WITHOUT attaching it to chat: `[INSPECT_IMAGE: https://exact-url]`\n"
-        "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
+        "   - Search / Browse All Chat Session Files & Images by Title/Index: `[SEARCH_FILES: keyword]`, `[LIST_FILES: 1-30]` (or `[LIST_FILES: first 15]` / `images`)\n"
+        "   - Assign/Update Clear Descriptive Title on Unnamed/Inspected Image or File: `[LABEL_FILE: file_id | Clear Title]`\n"
+        "   - Inspect/Re-analyze Earlier Session File(s) or Image(s): `[READ_FILE: file_id1, file_id2]` (or `Img #N`)\n"
+        "   - Re-send an Earlier Session Image directly in Chat: `[SHOW_FILE: file_id | Caption]`\n"
         "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
-        f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
-        "5. ANCHOR-FIRST VISUAL VERIFICATION RULE: Whenever asked to find or compare photos of a specific person/account/handle, specific product/vehicle/model/variant, character, artwork, or place: set explicit `[GOALS: ...]` steps to (a) obtain/load a baseline visual anchor (`[READ_FILE: file_id]` from Session Files or profile/canonical `[WEB_SEARCH]`/`[FIRECRAWL_SCRAPE]` + `[INSPECT_IMAGE]`), and (b) visually inspect top candidate URLs via `[INSPECT_IMAGE: https://exact-url]` against that anchor BEFORE emitting `[ATTACH_IMAGE: ...]`. For people/accounts, compare facial identity strictly and reject namesakes, lookalikes, or AI fakes. Never attach unverified or mismatched photos — when inspection rejects candidates, mark/refine goals and re-search with sharper queries or sources.\n"
-        "6. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include ONLY visually verified `[ATTACH_IMAGE: https://exact-url | Short Caption]` items inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+        f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_FILE: file_id | caption]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
+        "5. ANCHOR-FIRST VISUAL VERIFICATION & EXACT HISTORY PICKING RULE: Whenever asked to find or compare photos of a specific person/account/handle, specific product/vehicle/model/variant, character, artwork, or place: set explicit `[GOALS: ...]` steps to (a) obtain/load a baseline visual anchor (`[READ_FILE: file_id]` from Session Files or profile/canonical `[WEB_SEARCH]`/`[FIRECRAWL_SCRAPE]` + `[INSPECT_IMAGE]`), and (b) visually inspect top candidate URLs via `[INSPECT_IMAGE: https://exact-url]` against that anchor BEFORE emitting `[ATTACH_IMAGE: ...]`. When the user requests earliest/first/numbered images from earlier in chat (e.g. 'baştaki görsellerden PDF yap'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (check via `[LIST_FILES: first 15]` or `[SEARCH_FILES: ...]` if hidden) — NEVER substitute recent images!\n"
+        "6. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include ONLY visually verified `[ATTACH_IMAGE: https://exact-url | Short Caption]` (or `[SHOW_FILE: file_id | Caption]`) items inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
 
@@ -5316,11 +5562,14 @@ def _clean_agent_final_text(text):
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
-        "READ_FILE", "READ_MEMORY"
+        "READ_FILE", "READ_MEMORY",
+        "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
+        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE", "SHOW_FILE"
     ))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\(Delivered in this turn:[^\n\)]*\)', '', out, flags=re.IGNORECASE)
     out = local_fs_tools.strip_local_fs_and_relay_tags(out)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
@@ -5330,9 +5579,14 @@ def _strip_non_agent_status_tags(text):
     if not text:
         return ""
     out = str(text)
-    for full_tag, _, _ in list(_iter_tool_tag_matches(out, ("STATUS", "HEADLINE", "ERROR_REPORT", "REPORT"))):
+    for full_tag, _, _ in list(_iter_tool_tag_matches(out, (
+        "STATUS", "HEADLINE", "ERROR_REPORT", "REPORT",
+        "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
+        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE", "SHOW_FILE"
+    ))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\(Delivered in this turn:[^\n\)]*\)', '', out, flags=re.IGNORECASE)
     out = local_fs_tools.strip_local_fs_and_relay_tags(out)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
@@ -5345,12 +5599,14 @@ def _detect_hallucinated_media_attachment(
     if not reply or had_media_files:
         return None
     if list(_iter_tool_tag_matches(reply, (
-        "ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE",
+        "ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE", "SHOW_FILE",
         "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE",
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "FIRECRAWL_SCRAPE", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE", "READ_FILE",
+        "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
+        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE",
         "FETCH_MEDIA", "DOWNLOAD_FILE", "RELAY_MEDIA", "ATTACH_VIDEO", "ATTACH_FILE",
         "FS_WRITE", "FS_PATCH", "FS_SEARCH", "FS_READ", "FS_LIST", "FS_MKDIR", "FS_DELETE"
     ))):
@@ -5453,7 +5709,9 @@ def run_assistant_agent_loop(
     max_imgs = int(cfg.get("max_images_per_turn", 4) or 4)
     max_steps = int(cfg.get("agent_max_steps", 10) or 10)
 
+    attachment_store.ensure_session_files_synced(chat)
     agent_msgs = list(prompt_msgs)
+    base_agent_len = len(agent_msgs)
     if agent_msgs and agent_msgs[0].get("role") == "system":
         agent_msgs[0] = {
             "role": "system",
@@ -5518,6 +5776,7 @@ def run_assistant_agent_loop(
         yield _emit_state()
 
         step_max_tokens = max(int(max_tokens or 2048), 2048)
+        agent_msgs = _compact_tool_loop_messages(agent_msgs, base_agent_len)
         raw_reply, usage, step_model = _call_llm_with_vision_fallback(
             agent_msgs, used_model,
             temperature=temperature,
@@ -5577,6 +5836,11 @@ def run_assistant_agent_loop(
         # Check explicit [FINAL_ANSWER] or tolerant autonomous tool triggers
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
         tags = _extract_tool_tags(step_reply)
+        label_obs = []
+        if tags.get("label_files"):
+            label_obs, label_cnt = _apply_label_file_tags(chat, tags["label_files"])
+            if label_cnt:
+                _push_log(step, "tool", f"{label_cnt} dosya/görsel başlığı kaydedildi")
         lfs_parsed = (
             local_fs_tools.extract_local_fs_and_relay_tags(step_reply)
             if (app_mode and local_fs_state is not None)
@@ -5591,8 +5855,11 @@ def run_assistant_agent_loop(
         inspect_images = tags["inspect_images"]
         read_files = tags["read_files"]
         read_memories = tags["read_memories"]
+        search_files = tags.get("search_files", [])
+        list_files = tags.get("list_files", [])
         has_discovery_tools = bool(
-            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images or read_files or read_memories or has_lfs_code
+            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images
+            or read_files or read_memories or search_files or list_files or has_lfs_code
         )
         has_web_img_tag = _reply_needs_web_image_processing(
             step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref,
@@ -5796,21 +6063,42 @@ def run_assistant_agent_loop(
                     _push_log(step, "error", "Arşiv hafıza bulunamadı", mid)
 
         if read_files:
-            session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
-            for rfid in read_files[:3]:
-                frec = session_by_id.get(rfid.strip())
+            for rfid in read_files[:6]:
+                frec = attachment_store.resolve_session_file(chat, rfid)
                 if frec:
                     part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
                     if part:
+                        ttl_lbl = frec.get("title") or frec.get("name") or frec.get("file_id")
+                        if frec.get("kind") == "image":
+                            obs_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {frec.get('file_id')} — {ttl_lbl}]"})
                         obs_parts.append(part)
-                        obs_texts.append(f"[READ_FILE '{rfid}']: Loaded successfully.")
-                        _push_log(step, "tool", f"Dosya/görsel yeniden incelendi: {frec.get('name', rfid)}")
+                        obs_texts.append(f"[READ_FILE '{frec.get('file_id')}']: Loaded successfully.")
+                        _push_log(step, "tool", f"Dosya/görsel yeniden incelendi: {ttl_lbl}")
                     else:
                         obs_texts.append(f"[READ_FILE '{rfid}']: File content unavailable.")
                         _push_log(step, "error", "Dosya içeriği okunamadı", rfid)
                 else:
-                    obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
+                    obs_texts.append(f"[READ_FILE '{rfid}']: File/image reference not found.")
                     _push_log(step, "error", "Dosya ID bulunamadı", rfid)
+
+        if search_files:
+            for sq in search_files[:3]:
+                state["headline"] = f"Geçmiş dosyalar taranıyor: {sq[:40]}..."
+                yield _emit_state()
+                s_res = attachment_store.search_session_files(chat, sq)
+                obs_texts.append(s_res)
+                _push_log(step, "tool", f"Dosya geçmişi arandı: {sq[:45]}")
+
+        if list_files:
+            for ls_spec in list_files[:3]:
+                state["headline"] = "Sohbet dosya dizini listeleniyor..."
+                yield _emit_state()
+                l_res = attachment_store.list_session_files(chat, ls_spec)
+                obs_texts.append(l_res)
+                _push_log(step, "tool", f"Dosya dizini listelendi: {ls_spec or '1-40'}")
+
+        if label_obs:
+            obs_texts.extend(label_obs)
 
         if app_mode and local_fs_state is not None and has_lfs_code:
             state["headline"] = "Cihaz klasörü analiz ediliyor / güncelleniyor..."
@@ -5950,6 +6238,8 @@ def _run_non_agent_tool_passes(
     add_in = 0
     add_out = 0
     conv_msgs = list(prompt_msgs)
+    base_conv_len = len(conv_msgs)
+    attachment_store.ensure_session_files_synced(chat)
     session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
     mem_by_id = {m["mem_id"]: m for m in (chat.get("memory_artifacts") or []) if isinstance(m, dict) and m.get("mem_id")}
     executed_keys = set()
@@ -5973,8 +6263,14 @@ def _run_non_agent_tool_passes(
 
     for pass_idx in range(max_passes):
         retries_left = (max_passes - 1) - pass_idx
+        session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
 
         tags = _extract_tool_tags(reply)
+        label_obs = []
+        if tags.get("label_files"):
+            label_obs, _ = _apply_label_file_tags(chat, tags["label_files"])
+            session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+
         lfs_parsed = (
             local_fs_tools.extract_local_fs_and_relay_tags(reply)
             if (app_mode and local_fs_state is not None)
@@ -5982,10 +6278,14 @@ def _run_non_agent_tool_passes(
         )
         has_lfs_code = local_fs_tools.has_fs_code_tags(lfs_parsed)
         lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
-        has_discovery = any(tags.values()) or has_lfs_code
+        discovery_keys = (
+            "image_searches", "web_searches", "firecrawl_urls", "fetch_urls",
+            "inspect_images", "read_files", "read_memories", "search_files", "list_files",
+        )
+        has_discovery = any(tags.get(k) for k in discovery_keys) or has_lfs_code
 
         if not has_discovery:
-            attach_hits = list(_iter_tool_tag_matches(reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
+            attach_hits = list(_iter_tool_tag_matches(reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE", "SHOW_FILE")))
 
             if lfs_fetch_medias and app_mode and local_fs_state is not None:
                 fm_ok = 0
@@ -6013,10 +6313,13 @@ def _run_non_agent_tool_passes(
                         f"Could not reach/relay URL(s): {'; '.join(fm_failed)}\n"
                         "Do NOT reuse broken URLs. Briefly tell the user if needed and try [WEB_SEARCH: ...] or [FIRECRAWL_SCRAPE: https://...] for direct downloadable media links."
                     )
-                    conv_msgs = conv_msgs + [
-                        {"role": "assistant", "content": reply},
-                        {"role": "user", "content": fm_retry_prompt}
-                    ]
+                    conv_msgs = _compact_tool_loop_messages(
+                        conv_msgs + [
+                            {"role": "assistant", "content": reply},
+                            {"role": "user", "content": fm_retry_prompt}
+                        ],
+                        base_conv_len
+                    )
                     usage_fm = {}
                     meta_fm = {"used_model": active_model}
                     parts_fm = []
@@ -6066,10 +6369,13 @@ def _run_non_agent_tool_passes(
                         "(or run [FIRECRAWL_SCRAPE: https://...] / [IMAGE_SEARCH: ...] now if you still need direct image URLs). "
                         "If no real verified image URLs could be obtained, honestly state that 0 images were attached and explain why."
                     )
-                    conv_msgs = conv_msgs + [
-                        {"role": "assistant", "content": reply},
-                        {"role": "user", "content": corr_prompt}
-                    ]
+                    conv_msgs = _compact_tool_loop_messages(
+                        conv_msgs + [
+                            {"role": "assistant", "content": reply},
+                            {"role": "user", "content": corr_prompt}
+                        ],
+                        base_conv_len
+                    )
                     usage_h = {}
                     meta_h = {"used_model": active_model}
                     parts_h = []
@@ -6138,10 +6444,13 @@ def _run_non_agent_tool_passes(
                 "Do NOT retry those exact failed URLs. Briefly tell the user what failed if helpful, "
                 "and run [IMAGE_SEARCH: ...], [WEB_SEARCH: ...], or [FIRECRAWL_SCRAPE: https://...] on a different working source/query."
             )
-            conv_msgs = conv_msgs + [
-                {"role": "assistant", "content": reply},
-                {"role": "user", "content": retry_prompt}
-            ]
+            conv_msgs = _compact_tool_loop_messages(
+                conv_msgs + [
+                    {"role": "assistant", "content": reply},
+                    {"role": "user", "content": retry_prompt}
+                ],
+                base_conv_len
+            )
             usage_r = {}
             meta_r = {"used_model": active_model}
             parts_r = []
@@ -6277,19 +6586,24 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}' FAILED]: Could not load image ({err_txt})."})
             loaded_any = True
 
-        for rfid in tags["read_files"][:3]:
-            key = ("rf", rfid)
+        for rfid in tags["read_files"][:6]:
+            key = ("rf", rfid.strip().lower())
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            frec = session_by_id.get(rfid.strip())
+            frec = attachment_store.resolve_session_file(chat, rfid)
             if frec:
                 part = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
                 if part:
+                    ttl_lbl = frec.get("title") or frec.get("name") or frec.get("file_id")
                     if frec.get("kind") == "image":
-                        tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {rfid} — {frec.get('name')}]"})
+                        tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {frec.get('file_id')} — {ttl_lbl}]"})
                     tool_parts.append(part)
                     loaded_any = True
+            else:
+                pass_had_failures = True
+                tool_parts.append({"type": "text", "text": f"[READ_FILE '{rfid}' FAILED]: File/image reference not found in session catalog."})
+                loaded_any = True
 
         for mid in tags["read_memories"][:3]:
             key = ("rm", mid)
@@ -6300,6 +6614,28 @@ def _run_non_agent_tool_passes(
             if mrec:
                 tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
                 loaded_any = True
+
+        for sq in tags.get("search_files", [])[:3]:
+            key = ("sf", sq.lower())
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Sohbet geçmişindeki dosyalar aranıyor...")
+            tool_parts.append({"type": "text", "text": attachment_store.search_session_files(chat, sq)})
+            loaded_any = True
+
+        for ls_spec in tags.get("list_files", [])[:3]:
+            key = ("lf", ls_spec.lower())
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Sohbet dosya dizini listeleniyor...")
+            tool_parts.append({"type": "text", "text": attachment_store.list_session_files(chat, ls_spec)})
+            loaded_any = True
+
+        if label_obs:
+            for l_ob in label_obs:
+                tool_parts.append({"type": "text", "text": l_ob})
 
         if app_mode and local_fs_state is not None and has_lfs_code:
             yield ("status", "Cihaz klasörü analiz ediliyor / güncelleniyor...")
@@ -6338,7 +6674,7 @@ def _run_non_agent_tool_passes(
             break
         had_discovery_in_turn = True
 
-        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"] or has_lfs_code):
+        if (tags["read_files"] or tags["read_memories"] or tags.get("search_files") or tags.get("list_files")) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"] or has_lfs_code):
             yield ("status", "Reading memory / session file...")
 
         has_lfs_reads = bool(has_lfs_code and (lfs_parsed.get("fs_searches") or lfs_parsed.get("fs_reads") or lfs_parsed.get("fs_lists")))
@@ -6388,10 +6724,13 @@ def _run_non_agent_tool_passes(
                 "(only call another tool if critical verification/details are still missing)."
             )
 
-        conv_msgs = conv_msgs + [
-            {"role": "assistant", "content": reply},
-            {"role": "user", "content": [{"type": "text", "text": hdr_txt}] + tool_parts}
-        ]
+        conv_msgs = _compact_tool_loop_messages(
+            conv_msgs + [
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": [{"type": "text", "text": hdr_txt}] + tool_parts}
+            ],
+            base_conv_len
+        )
         usage_p = {}
         meta_p = {"used_model": active_model}
         parts_p = []
@@ -6437,7 +6776,7 @@ def api_assistant_send_stream():
     agent_mode = bool(data.get("agent_mode", False))
     app_mode = bool(data.get("app_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
-    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 32768)
+    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 131072)
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
     local_fs_state = None
@@ -6885,7 +7224,8 @@ def api_assistant_img2img():
     DB.setdefault("media", {})[media_id] = media_item
     sf = attachment_store.register_session_file(
         chat, name=f"edited_{media_id}.png", mime="image/png", kind="image",
-        media_url=public_url, raw_bytes=raw_bytes, media_id=media_id
+        media_url=public_url, raw_bytes=raw_bytes, media_id=media_id,
+        title=f"Edited: {prompt[:70]}", summary=prompt[:220], source="img2img"
     )
     chat["messages"].append({"role": "user", "content": f"[Img2Img Edit] {prompt}"})
     chat["messages"].append({
@@ -6947,20 +7287,46 @@ def api_assistant_import_image(chat_id):
     sf = attachment_store.register_session_file(
         chat, name=f"web_{media_id}.png", mime=w_mime or "image/png", kind="image",
         media_url=public_url, raw_bytes=w_bytes, media_id=media_id,
+        title=title_lbl, source="web_import", source_url=raw_url,
         summary=f"Web image ({title_lbl}) from {(raw_url or 'browser')[:100]}"
     )
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
     client_files = attachment_store.sanitize_session_files_for_client(chat)
     sf_client = next((f for f in client_files if f.get("file_id") == sf["file_id"]), {
-        "file_id": sf["file_id"], "name": sf["name"], "kind": "image",
-        "mime": sf["mime"], "media_url": public_url, "size_kb": size_kb
+        "file_id": sf["file_id"], "name": sf["name"], "title": sf.get("title") or title_lbl,
+        "kind": "image", "mime": sf["mime"], "media_url": public_url, "size_kb": size_kb
     })
     return jsonify({
         "success": True,
         "file": sf_client,
         "media_id": media_id,
         "media_url": public_url,
+        "chat": _client_chat_snapshot(chat)
+    })
+
+
+@app.route("/api/assistant/chats/<chat_id>/files/<file_id>/label", methods=["POST"])
+@login_required
+def api_assistant_label_session_file(chat_id, file_id):
+    user = get_current_user()
+    chat = DB["assistant_chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Chat not found."}), 404
+    data = request.json or {}
+    new_title = (data.get("title") or "").strip()[:120]
+    if not new_title:
+        return jsonify({"error": "Title cannot be empty."}), 400
+    rec, err = attachment_store.label_session_file(chat, file_id, new_title)
+    if err or not rec:
+        return jsonify({"error": err or "File not found."}), 404
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    client_files = attachment_store.sanitize_session_files_for_client(chat)
+    sf_client = next((f for f in client_files if f.get("file_id") == rec.get("file_id")), None)
+    return jsonify({
+        "success": True,
+        "file": sf_client,
         "chat": _client_chat_snapshot(chat)
     })
 
@@ -7137,6 +7503,41 @@ def api_assistant_regenerate_stream(chat_id):
     if not chat["messages"]:
         return jsonify({"error": "No user prompt to regenerate."}), 400
 
+    last_user_msg = next((m for m in reversed(chat["messages"]) if m.get("role") == "user"), None)
+    last_user_q = (last_user_msg.get("content") or "") if isinstance(last_user_msg, dict) else ""
+    last_user_api_content = None
+    if isinstance(last_user_msg, dict):
+        orig_att_ids = [
+            str(a.get("file_id") or "").strip()
+            for a in (last_user_msg.get("attachments") or [])
+            if isinstance(a, dict) and a.get("file_id")
+        ]
+        prev_ref_ids = [str(x).strip() for x in (last_user_msg.get("referenced_file_ids") or []) if str(x).strip()]
+        regen_ref_ids = attachment_store.detect_referenced_file_ids(
+            chat, last_user_q, explicit_ids=orig_att_ids + prev_ref_ids
+        )
+        if regen_ref_ids:
+            attachment_store.ensure_session_files_synced(chat)
+            s_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+            regen_parts = [{"type": "text", "text": last_user_q or "Analyze the attached files/images."}]
+            loaded_regen = []
+            for fid in regen_ref_ids:
+                frec = s_by_id.get(fid)
+                if not frec:
+                    continue
+                part = attachment_store.load_session_file_for_llm(
+                    frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail
+                )
+                if part:
+                    if frec.get("kind") == "image":
+                        tag_lbl = "RE-LOADED SESSION IMAGE" if fid not in orig_att_ids else "ATTACHED IMAGE"
+                        ttl_lbl = frec.get("title") or frec.get("name") or fid
+                        regen_parts.append({"type": "text", "text": f"[{tag_lbl}: {fid} — {ttl_lbl}]"})
+                    regen_parts.append(part)
+                    loaded_regen.append(fid)
+            if loaded_regen:
+                last_user_api_content = regen_parts
+
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=(None if app_mode else (workspace_files or chat.get("workspace_files"))),
@@ -7149,12 +7550,15 @@ def api_assistant_regenerate_stream(chat_id):
         local_fs_state=local_fs_state
     )
     if web_search:
-        last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
         ws_ctx = build_web_search_context(last_user_q)
         sys_prompt += ws_ctx
         save_chat_memory_artifact(chat, "web_search", last_user_q[:80] or "Web Search", ws_ctx)
-    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 32768)
-    prompt_msgs = build_assistant_prompt_messages(sys_prompt, chat["messages"], context_limit=context_limit)
+    context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 131072)
+    prompt_msgs = build_assistant_prompt_messages(
+        sys_prompt, chat["messages"],
+        last_user_api_content=last_user_api_content,
+        context_limit=context_limit
+    )
     venice_override = build_assistant_venice_params(web_search=web_search)
 
     def generate():

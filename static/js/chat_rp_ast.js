@@ -1227,13 +1227,16 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
         .replace(/`?\[{1,2}\s*FS_WRITE\s*:[^\]]*\]{1,2}[\s\S]*?\[{1,2}\s*\/FS_WRITE\s*\]{1,2}`?/gi, "")
         .replace(/`?\[{1,2}\s*FS_PATCH\s*:[^\]]*\]{1,2}[\s\S]*?\[{1,2}\s*\/FS_PATCH\s*\]{1,2}`?/gi, "")
+        .replace(/`?\[{1,2}\s*LIST_FILES\s*\]{1,2}`?/gi, "")
         .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "")
-        .replace(/\[\s*Assistant\s+Generated\/Attached\s+Media\s*:[^\]]*\]/gi, "");
+        .replace(/\[\s*Assistant\s+Generated\/Attached\s+Media\s*:[^\]]*\]/gi, "")
+        .replace(/\(Delivered in this turn:[^\n\)]*\)/gi, "");
 
     const tagNames = (
-        "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|" +
+        "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|" +
         "IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|" +
-        "READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
+        "READ_FILE|READ_MEMORY|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|" +
+        "FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
         "FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|" +
         "FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE"
     );
@@ -1302,7 +1305,7 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
             .replace(/`?\[\[\s*GENERATE_PDF\s*:[\s\S]*$/i, "")
             .replace(/`?\[{1,2}\s*FS_(?:WRITE|PATCH)\s*:[\s\S]*$/i, "")
             .replace(/`?\[GOALS\s*:[\s\S]*$/i, "")
-            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FS_WRITE|FS_PATCH|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE)\b[\s\S]*$/i, "");
+            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FS_WRITE|FS_PATCH|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE)\b[\s\S]*$/i, "");
     }
     return result.replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -1484,13 +1487,58 @@ async function deleteAstChat(chatId) {
     renderAssistantSidebar(); renderAssistantMessages();
 }
 
-/* Module 3: Persistent Session File Picker & Tagging */
+/* Module 3: Persistent Session File Picker, Search & Labeling */
 function toggleAstSessionFilesMenu(forceState = null) {
     const menu = document.getElementById("astSessionFilesMenu");
     if (!menu) return;
     const open = forceState !== null ? forceState : menu.classList.contains("hidden");
     menu.classList.toggle("hidden", !open);
-    if (open) renderAstSessionFilesUI();
+    if (open) {
+        renderAstSessionFilesUI();
+        const sr = document.getElementById("astSessionFilesSearch");
+        if (sr) setTimeout(() => { try { sr.focus(); } catch (_) {} }, 30);
+    }
+}
+
+function toggleAstSessionFilesSort() {
+    STATE.astSessionFilesReverse = !Boolean(STATE.astSessionFilesReverse);
+    renderAstSessionFilesUI();
+}
+
+async function renameAstSessionFilePrompt(fileId, ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const chat = STATE.activeAstChat;
+    if (!chat || !chat.id || !fileId) return;
+    const files = Array.isArray(chat.session_files) ? chat.session_files : [];
+    const cur = files.find(f => f && f.file_id === fileId);
+    const curTitle = (cur && (cur.title || cur.name)) || "";
+    const nextTitle = prompt("Bu görsel / dosya için açıklayıcı bir başlık girin:", curTitle);
+    if (nextTitle === null) return;
+    const clean = nextTitle.trim();
+    if (!clean || clean === curTitle) return;
+    try {
+        const res = await fetch(`/api/assistant/chats/${encodeURIComponent(chat.id)}/files/${encodeURIComponent(fileId)}/label`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: clean })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            alert(data.error || "Başlık güncellenemedi.");
+            return;
+        }
+        if (data.chat) {
+            const idx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+            if (idx > -1) STATE.assistant_chats[idx] = data.chat;
+            STATE.activeAstChat = data.chat;
+        } else if (cur) {
+            cur.title = clean;
+        }
+        renderAstSessionFilesUI();
+        renderAssistantMessages();
+    } catch (e) {
+        alert("Bağlantı hatası: " + e.message);
+    }
 }
 
 function toggleRefSessionFile(fileId) {
@@ -1505,50 +1553,88 @@ function renderAstSessionFilesUI() {
     const countEl = document.getElementById("astSessionFilesCount");
     const listEl = document.getElementById("astSessionFilesList");
     const strip = document.getElementById("astRefFilesStrip");
+    const sortBtn = document.getElementById("astSessionFilesSortBtn");
+    const searchEl = document.getElementById("astSessionFilesSearch");
     const files = (STATE.activeAstChat && Array.isArray(STATE.activeAstChat.session_files)) ? STATE.activeAstChat.session_files : [];
 
     if (btn) btn.classList.toggle("hidden", files.length === 0);
     if (countEl) countEl.innerText = String(files.length);
+    if (sortBtn) sortBtn.textContent = STATE.astSessionFilesReverse ? "Yeniden Eskiye" : "Eskiden Yeniye";
+
+    let imgCounter = 0;
+    const enriched = files.map((sf, i) => {
+        const isImg = sf && sf.kind === "image";
+        if (isImg) imgCounter++;
+        return {
+            sf,
+            idx: sf.index || (i + 1),
+            imgIdx: sf.img_index || (isImg ? imgCounter : null)
+        };
+    });
 
     if (listEl) {
+        const q = (searchEl && searchEl.value ? searchEl.value : "").trim().toLowerCase();
+        let filtered = enriched;
+        if (q) {
+            filtered = enriched.filter(({ sf, idx, imgIdx }) => {
+                const badgeStr = imgIdx ? `img #${imgIdx} #${idx}` : `#${idx}`;
+                const hay = `${badgeStr} ${sf.file_id || ""} ${sf.title || ""} ${sf.name || ""} ${sf.summary || ""} ${sf.kind || ""}`.toLowerCase();
+                return hay.includes(q);
+            });
+        }
+        const ordered = STATE.astSessionFilesReverse ? filtered.slice().reverse() : filtered;
+
         if (!files.length) {
-            listEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">No files in this chat yet.</div>`;
+            listEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Bu sohbette henüz dosya veya görsel yok.</div>`;
+        } else if (!ordered.length) {
+            listEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">"${escapeHtml(q)}" ile eşleşen dosya bulunamadı.</div>`;
         } else {
-            listEl.innerHTML = files.map(sf => {
+            listEl.innerHTML = ordered.map(({ sf, idx, imgIdx }) => {
                 const fid = sf.file_id || "";
                 const selected = STATE.astReferencedFileIds.includes(fid);
                 const isImg = sf.kind === "image" && sf.media_url;
                 const safeFid = escapeHtml(fid).replace(/'/g, "\\'");
+                const dispTitle = sf.title || sf.name || fid;
+                const badgeTxt = imgIdx ? `Img #${imgIdx}` : `#${idx}`;
+                const turnHint = sf.turn_idx ? ` · tur #${sf.turn_idx}` : "";
                 return `
-                <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition ${selected ? 'bg-[#a8c7fa]/15 border border-[#a8c7fa]/40 text-white' : 'bg-[#131417] hover:bg-[#1e2024] border border-white/[0.06] text-[#c4c7c5]'}">
-                    <div class="flex items-center gap-2 min-w-0">
-                        ${isImg ? `<img src="${stripQueryParams(sf.media_url)}" class="w-7 h-7 rounded-lg object-cover shrink-0 border border-white/10">` : `<span class="w-7 h-7 rounded-lg bg-[#202226] text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</span>`}
-                        <div class="min-w-0">
-                            <div class="font-medium truncate">${escapeHtml(sf.name || fid)}</div>
-                            <div class="text-[10px] text-[#9aa0a6] font-mono truncate">${escapeHtml(fid)} · ${escapeHtml(sf.kind || 'file')}</div>
+                <div class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition ${selected ? 'bg-[#a8c7fa]/15 border border-[#a8c7fa]/40 text-white' : 'bg-[#131417] hover:bg-[#1e2024] border border-white/[0.06] text-[#c4c7c5]'}">
+                    <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="flex items-center gap-2 min-w-0 flex-1 text-left">
+                        ${isImg ? `<img src="${stripQueryParams(sf.media_url)}" loading="lazy" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-white/10">` : `<span class="w-8 h-8 rounded-lg bg-[#202226] text-[#a8c7fa] flex items-center justify-center shrink-0">${ICON.file}</span>`}
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="px-1.5 py-0.5 rounded bg-white/[0.07] text-[10px] font-mono text-[#a8c7fa] shrink-0">${escapeHtml(badgeTxt)}</span>
+                                <span class="font-medium truncate text-[#eceef1]">${escapeHtml(dispTitle)}</span>
+                            </div>
+                            <div class="text-[10px] text-[#9aa0a6] font-mono truncate mt-0.5">${escapeHtml(fid)} · ${escapeHtml(sf.kind || 'file')}${escapeHtml(turnHint)}</div>
                         </div>
+                    </button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="renameAstSessionFilePrompt('${safeFid}', event)" class="px-1.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[10.5px] text-[#9aa0a6] hover:text-white transition" title="Başlığı düzenle">Başlık</button>
+                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Tagged' : 'Tag'}</button>
                     </div>
-                    <span class="text-[11px] font-medium shrink-0 ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a]'}">${selected ? 'Tagged' : 'Tag'}</span>
-                </button>`;
+                </div>`;
             }).join("");
         }
     }
 
     if (strip) {
         const tagged = STATE.astReferencedFileIds
-            .map(fid => files.find(f => f.file_id === fid))
+            .map(fid => enriched.find(x => x.sf && x.sf.file_id === fid))
             .filter(Boolean);
         if (!tagged.length) {
             strip.classList.add("hidden");
             strip.innerHTML = "";
         } else {
             strip.classList.remove("hidden");
-            strip.innerHTML = `<span class="text-[11px] text-[#9aa0a6] mr-1">Referenced:</span>` + tagged.map(sf => {
+            strip.innerHTML = `<span class="text-[11px] text-[#9aa0a6] mr-1">Referenced:</span>` + tagged.map(({ sf, idx, imgIdx }) => {
                 const safeFid = escapeHtml(sf.file_id).replace(/'/g, "\\'");
+                const dispTitle = sf.title || sf.name || sf.file_id;
+                const badgeTxt = imgIdx ? `Img #${imgIdx}` : `#${idx}`;
                 return `
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#a8c7fa]/15 border border-[#a8c7fa]/35 text-[#a8c7fa] text-[11px] font-medium">
-                    <span class="font-mono">${escapeHtml(sf.file_id)}</span>
-                    <span class="max-w-[120px] truncate text-[#eceef1]">${escapeHtml(sf.name)}</span>
+                    <span class="font-mono">${escapeHtml(badgeTxt)}</span>
+                    <span class="max-w-[140px] truncate text-[#eceef1]">${escapeHtml(dispTitle)}</span>
                     <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="hover:text-white" title="Remove">${ICON.close}</button>
                 </span>`;
             }).join("");
@@ -1704,15 +1790,16 @@ function renderAssistantMessages() {
                         : sFiles.find(sf => (g.id && sf.media_id === g.id) || stripQueryParams(sf.media_url || "") === stripQueryParams(cleanUrl));
                     const effFid = g.file_id || (matchedSf && matchedSf.file_id) || "";
                     const safeFid = escapeHtml(effFid).replace(/'/g, "\\'");
+                    const dispTitle = (matchedSf && matchedSf.title) || g.title || "Generated Image";
                     const isTagged = !!(effFid && STATE.astReferencedFileIds.includes(effFid));
                     const tagBtnHtml = effFid
                         ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Tag to Model (${escapeHtml(effFid)})">${isTagged ? 'Tagged' : 'Tag'}</button>`
-                        : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(g.title || "Image")}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>`;
+                        : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(dispTitle)}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>`;
                     return `
                     <div class="rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col">
                         <img src="${cleanUrl}" onclick="openLightbox('${safeUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
                         <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
-                            <span class="truncate">${escapeHtml(g.title || "Generated Image")}</span>
+                            <span class="truncate">${escapeHtml(dispTitle)}</span>
                             <div class="flex items-center gap-1 shrink-0">
                                 ${tagBtnHtml}
                                 <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>
