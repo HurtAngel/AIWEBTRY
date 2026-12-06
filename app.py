@@ -2864,7 +2864,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}] is also accepted.)\n"
         "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
         "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
-        "SYSTEM IMAGE DELIVERY RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls.\n"
+        "SYSTEM IMAGE DELIVERY RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls. NEVER write \"[Assistant Generated/Attached Media: ...]\", NEVER fabricate file_ids (e.g. file_12345678), and NEVER claim \"here are the photos / attached / grinding now\" unless you actually emit literal [ATTACH_IMAGE: https://exact-url | Short Caption] tags (or discovery tags) in the SAME message.\n"
         "AUTONOMOUS VISUAL VERIFICATION & ANCHOR-FIRST PROTOCOL:\n"
         "Apply this protocol automatically (without needing the user to remind or prompt you) whenever the user asks to find, gather, compare, or show photos/images of a SPECIFIC target — such as a specific person / creator / account / `@handle`, a specific product / model / variant, a specific vehicle / trim / generation, a specific character / artwork / style, or a specific place / landmark — or asks for 'more photos of this / like this' referencing a chat image, name, or profile. (Do NOT trigger on ordinary text chat or generic stock requests like 'a sunset'.)\n"
         "1. Establish a Visual Anchor FIRST: Check Session Files Directory for an existing reference image in this chat (`[READ_FILE: file_id]` if not already loaded in this turn). If none exists in chat, first obtain a clean baseline/normal reference photo from the web: if an account URL or `@handle` is given, scrape/search that profile (`[FIRECRAWL_SCRAPE: https://...]` / `[WEB_SEARCH: ...]`) and load a clean baseline photo via `[INSPECT_IMAGE: https://...]`; if only a name/model/title is given, disambiguate via `[WEB_SEARCH: ...]` or `[IMAGE_SEARCH: ...]` and load a canonical baseline photo via `[INSPECT_IMAGE: https://...]` first.\n"
@@ -3318,6 +3318,8 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
 
 def _format_history_msg_for_llm(m):
     content_txt = str(m.get("content") or "")
+    if m.get("role") == "assistant":
+        content_txt = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', content_txt, flags=re.IGNORECASE).strip()
     notes = []
     if m.get("attachments"):
         att_items = []
@@ -3330,17 +3332,6 @@ def _format_history_msg_for_llm(m):
             att_items.append(f"{fid} ({nm}, {kd})" if fid else f"{nm} ({kd})")
         if att_items:
             notes.append("[User Attachments: " + ", ".join(att_items) + "]")
-    if m.get("generated_files"):
-        gen_items = []
-        for g in m["generated_files"]:
-            if not isinstance(g, dict):
-                continue
-            fid = g.get("file_id") or g.get("id") or ""
-            tp = g.get("type") or "file"
-            ttl = (g.get("title") or tp)[:60]
-            gen_items.append(f"{fid} ({tp}: {ttl})" if fid else f"({tp}: {ttl})")
-        if gen_items:
-            notes.append("[Assistant Generated/Attached Media: " + ", ".join(gen_items) + "]")
     if notes:
         return (content_txt + "\n" + "\n".join(notes)).strip()
     return content_txt
@@ -3504,7 +3495,7 @@ def _pick_best_srcset_url(srcset_val):
     return best_u
 
 
-def _extract_image_urls_from_html(raw_html, base_url, max_images=12):
+def _extract_image_urls_from_html(raw_html, base_url, max_images=16):
     found = []
     seen = set()
     if not raw_html:
@@ -3527,7 +3518,32 @@ def _extract_image_urls_from_html(raw_html, base_url, max_images=12):
     for m in re.finditer(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image)["\']', raw_html, re.IGNORECASE):
         _add(m.group(1))
 
-    # 2. Standard <img> tags (inspect full tag for dimensions, lazy attributes, srcset, src)
+    # 2. Direct full-res image links inside gallery <a href=".../full.jpg"> tags
+    for a_m in re.finditer(
+        r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+\.(?:jpg|jpeg|png|webp|gif)(?:\?[^"]*)?)"|\'([^\']+\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\']*)?)\')',
+        raw_html, re.IGNORECASE
+    ):
+        if len(found) >= max_images:
+            break
+        _add(a_m.group(1) or a_m.group(2) or "")
+
+    # 3. <picture><source srcset/data-srcset> tags
+    for s_m in re.finditer(
+        r'<source\b[^>]*\b(?:data-srcset|srcset)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')',
+        raw_html, re.IGNORECASE
+    ):
+        if len(found) >= max_images:
+            break
+        best_ss = _pick_best_srcset_url(s_m.group(1) or s_m.group(2) or "")
+        if best_ss:
+            _add(best_ss)
+
+    # 4. Standard & lazy <img> tags (full-res data-* attributes first, then srcset, then src)
+    lazy_attrs = (
+        "data-full", "data-large", "data-orig-file", "data-file-url",
+        "data-original", "data-lazy-src", "data-src", "data-img",
+        "data-image", "data-url", "data-href"
+    )
     for img_m in re.finditer(r'<img\b([^>]*)>', raw_html, re.IGNORECASE | re.DOTALL):
         if len(found) >= max_images:
             break
@@ -3544,7 +3560,7 @@ def _extract_image_urls_from_html(raw_html, base_url, max_images=12):
             continue
 
         cand_u = ""
-        for attr_name in ("data-original", "data-lazy-src", "data-src"):
+        for attr_name in lazy_attrs:
             am = re.search(rf'\b{attr_name}\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', attrs, re.IGNORECASE)
             if am:
                 cand_u = (am.group(1) or am.group(2) or "").strip()
@@ -3647,7 +3663,8 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
     title = str(meta.get("title") or "").strip()
     desc = str(meta.get("description") or "").strip()
     md = str(data.get("markdown") or "").strip()
-    html_str = str(data.get("html") or data.get("rawHtml") or "")
+    html_main = str(data.get("html") or "")
+    raw_html_str = str(data.get("rawHtml") or "")
 
     parts = []
     if title:
@@ -3679,12 +3696,16 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
                     _add_img(entry)
                 elif isinstance(entry, dict):
                     _add_img(entry.get("url") or entry.get("src") or entry.get("imageUrl") or "")
-        for u in _extract_image_urls_from_markdown(md, clean_url, max_images=12):
+        for u in _extract_image_urls_from_markdown(md, clean_url, max_images=16):
             _add_img(u)
-        for u in _extract_image_urls_from_html(html_str, clean_url, max_images=12):
-            _add_img(u)
+        if html_main:
+            for u in _extract_image_urls_from_html(html_main, clean_url, max_images=16):
+                _add_img(u)
+        if raw_html_str and raw_html_str != html_main:
+            for u in _extract_image_urls_from_html(raw_html_str, clean_url, max_images=16):
+                _add_img(u)
 
-        imgs = imgs[:12]
+        imgs = imgs[:16]
         if imgs:
             parts.append(
                 "\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE)]:\n"
@@ -3698,7 +3719,7 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
 def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True):
     """
     Independent Firecrawl web scraping & image extraction tool.
-    Tries Firecrawl /v2/scrape (with markdown + images + html), falls back to /v1/scrape,
+    Tries Firecrawl /v2/scrape (with markdown + images + html + rawHtml), falls back to /v1/scrape,
     and finally falls back to direct HTTP scraping.
     Returns dict: {"text", "images", "source", "error"}.
     """
@@ -3717,12 +3738,14 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
     try:
         v2_body = {
             "url": clean_url,
-            "formats": ["markdown", "images", "html"] if include_images else ["markdown"],
+            "formats": ["markdown", "images", "html", "rawHtml"] if include_images else ["markdown"],
             "onlyMainContent": bool(only_main_content),
             "removeBase64Images": True,
             "blockAds": True,
             "timeout": 25000,
         }
+        if include_images:
+            v2_body["waitFor"] = 1500
         resp = requests.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=30)
         if resp.status_code == 200:
             payload = resp.json() if resp.content else {}
@@ -5179,6 +5202,13 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
 
         for full_tag, _, raw_inner in attach_matches:
             items_to_fetch = _extract_urls_from_attach_inner(raw_inner)
+            if not items_to_fetch:
+                failed_attaches.append({
+                    "url": str(raw_inner or "")[:80],
+                    "error": "Invalid ATTACH_IMAGE tag: missing direct http(s):// image URL."
+                })
+                clean_reply = clean_reply.replace(full_tag, "", 1)
+                continue
             failed_fallbacks = []
             for img_url, cap in items_to_fetch:
                 if fetched_count >= max_web_attach:
@@ -5286,6 +5316,7 @@ def _clean_agent_final_text(text):
     ))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
 
@@ -5296,8 +5327,60 @@ def _strip_non_agent_status_tags(text):
     out = str(text)
     for full_tag, _, _ in list(_iter_tool_tag_matches(out, ("STATUS", "HEADLINE", "ERROR_REPORT", "REPORT"))):
         out = out.replace(full_tag, "")
+    out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
+
+
+def _detect_hallucinated_media_attachment(
+    reply, session_by_id=None, had_discovery_in_turn=False,
+    discovered_image_urls=None, user_query="", had_media_files=False
+):
+    if not reply or had_media_files:
+        return None
+    if list(_iter_tool_tag_matches(reply, (
+        "ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE",
+        "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE",
+        "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
+        "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
+        "FIRECRAWL_SCRAPE", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
+        "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE", "READ_FILE"
+    ))):
+        return None
+    if re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE):
+        return None
+
+    if re.search(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:', reply, re.IGNORECASE):
+        return "Model wrote fake '[Assistant Generated/Attached Media: ...]' text instead of emitting real [ATTACH_IMAGE: https://...] tags."
+
+    no_code = re.sub(r'```[\s\S]*?```', '', reply)
+    known_ids = session_by_id if isinstance(session_by_id, dict) else {}
+    mentioned_fids = re.findall(r'\b(file_[a-f0-9]{6,12})\b', no_code, re.IGNORECASE)
+    fake_fids = []
+    for fid in mentioned_fids:
+        if fid not in known_ids and fid.lower() not in known_ids:
+            if fid not in fake_fids:
+                fake_fids.append(fid)
+    if fake_fids:
+        return f"Model fabricated nonexistent session file_id(s): {', '.join(fake_fids[:4])} instead of emitting [ATTACH_IMAGE: https://...]."
+
+    if had_discovery_in_turn or bool(discovered_image_urls) or _user_explicitly_requested_web_photos(user_query):
+        if re.search(
+            r'(?:grinding|fetching|scraping|pulling|loading|çekiyorum|tarıyorum|getiriyorum|arıyorum)[^.!?\n]{0,60}:\s*$',
+            no_code.strip(), re.IGNORECASE
+        ):
+            return "Model ended with a pending promise ('...: ') without emitting any tool or [ATTACH_IMAGE: ...] tag."
+        claim_patterns = (
+            r"\bhere(?:'s| is| are)\s+(?:her|his|their|the)\s+(?:first\s+)?(?:dump|batch|photos?|images?|pics?)\b",
+            r"\ball\s+face-?checked\b",
+            r"(?:görselleri|fotoğrafları)\s+(?:ekledim|attım|gönderdim)",
+            r"\bişte\s+(?:doğrulanmış\s+)?(?:fotoğraflar|görseller)[^.\n]{0,30}:",
+        )
+        for pat in claim_patterns:
+            if re.search(pat, no_code, re.IGNORECASE):
+                return "Model claimed photos were delivered/checked without attaching any real image or emitting [ATTACH_IMAGE: https://...]."
+
+    return None
 
 
 def _extract_first_sentence(txt, max_len=115):
@@ -5376,6 +5459,8 @@ def run_assistant_agent_loop(
     discovered_seen = set()
     image_cache = {}
     inspected_any = False
+    had_discovery_in_turn = False
+    hallucination_retries_ag = 0
     media_gen_calls = 0
     pdf_gen_calls = 0
     final_reply = ""
@@ -5527,6 +5612,31 @@ def run_assistant_agent_loop(
                         generated_files_all.extend(new_files)
                         if new_files:
                             _push_log(step, "tool", f"{len(new_files)} dosya/medya üretildi", ", ".join(f.get("title", f.get("type", "")) for f in new_files))
+            if step < max_steps and not generated_files_all and not cand_has_web_img and not cand_has_auto_media and hallucination_retries_ag < 2:
+                session_by_id_cur = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+                halluc_ag = _detect_hallucinated_media_attachment(
+                    candidate,
+                    session_by_id=session_by_id_cur,
+                    had_discovery_in_turn=had_discovery_in_turn,
+                    discovered_image_urls=discovered_image_urls,
+                    user_query=u_txt_ref,
+                    had_media_files=bool(generated_files_all),
+                )
+                if halluc_ag:
+                    hallucination_retries_ag += 1
+                    _push_log(step, "error", "Sahte görsel eki engellendi", halluc_ag)
+                    yield _emit_state()
+                    agent_msgs.append({"role": "assistant", "content": step_reply})
+                    agent_msgs.append({
+                        "role": "user",
+                        "content": (
+                            f"[OBSERVATION]\nSYSTEM CHECK FAILED ({halluc_ag}): ZERO images were attached! "
+                            "Never write '[Assistant Generated/Attached Media: ...]', never invent file_ids, and never claim photos were attached without emitting real tool tags. "
+                            "Emit literal [ATTACH_IMAGE: https://exact-url | Short Caption] tags with verified URLs or run discovery tools ([FIRECRAWL_SCRAPE] / [IMAGE_SEARCH]), "
+                            "or honestly explain inside `[FINAL_ANSWER]` that 0 images could be attached."
+                        )
+                    })
+                    continue
             final_reply = _clean_agent_final_text(candidate)
             for g in state["goals"]:
                 if g.get("status") == "active":
@@ -5537,6 +5647,8 @@ def run_assistant_agent_loop(
             break
 
         # Execute requested tools and collect observations
+        if has_discovery_tools:
+            had_discovery_in_turn = True
         obs_texts = []
         obs_parts = []
 
@@ -5784,6 +5896,8 @@ def _run_non_agent_tool_passes(
     media_already_processed = False
     inspected_any = False
     attach_retries = 0
+    had_discovery_in_turn = False
+    hallucination_retries = 0
 
     def _remember_imgs(urls):
         for u in (urls or []):
@@ -5801,6 +5915,58 @@ def _run_non_agent_tool_passes(
         if not has_discovery:
             attach_hits = list(_iter_tool_tag_matches(reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
             if not attach_hits:
+                halluc_reason = _detect_hallucinated_media_attachment(
+                    reply,
+                    session_by_id=session_by_id,
+                    had_discovery_in_turn=had_discovery_in_turn,
+                    discovered_image_urls=discovered_image_urls,
+                    user_query=user_query,
+                    had_media_files=bool(pre_generated_files)
+                )
+                if halluc_reason and retries_left > 0 and hallucination_retries < 2:
+                    hallucination_retries += 1
+                    yield ("status", "Görsel eki doğrulanıyor — düzeltiliyor...")
+                    corr_prompt = (
+                        f"[SYSTEM CHECK FAILED — {retries_left} step(s) left]\n"
+                        f"{halluc_reason}\n"
+                        "ZERO images were actually attached! Never write '[Assistant Generated/Attached Media: ...]', "
+                        "never invent file_ids, and never say 'here are the photos / grinding now' without emitting real tool tags. "
+                        "Emit literal [ATTACH_IMAGE: https://exact-verified-url | Short Caption] tags using ONLY real direct image URLs already returned by tools "
+                        "(or run [FIRECRAWL_SCRAPE: https://...] / [IMAGE_SEARCH: ...] now if you still need direct image URLs). "
+                        "If no real verified image URLs could be obtained, honestly state that 0 images were attached and explain why."
+                    )
+                    conv_msgs = conv_msgs + [
+                        {"role": "assistant", "content": reply},
+                        {"role": "user", "content": corr_prompt}
+                    ]
+                    usage_h = {}
+                    meta_h = {"used_model": active_model}
+                    parts_h = []
+                    yield ("reset_stream", True)
+                    for delta_h in _stream_llm_with_vision_fallback(
+                        conv_msgs,
+                        active_model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        venice_params_override=venice_override,
+                        usage_out=usage_h,
+                        meta_out=meta_h
+                    ):
+                        if meta_h.get("needs_reset"):
+                            meta_h["needs_reset"] = False
+                            parts_h.clear()
+                            yield ("reset_stream", True)
+                        parts_h.append(delta_h)
+                        yield ("delta", delta_h)
+                    active_model = meta_h.get("used_model") or active_model
+                    reply = sanitize_model_leak(strip_thinking_tags("".join(parts_h))).strip()
+                    add_in += int(usage_h.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
+                    add_out += int(usage_h.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+                    continue
+                if halluc_reason:
+                    reply = _strip_non_agent_status_tags(reply)
+                    if not any(k in reply.lower() for k in ("indirilemedi", "eklenemedi", "0 images", "could not attach", "failed")):
+                        reply = (reply + "\n\n*(Not: Bu adımda herhangi bir görsel sistem üzerinden indirilemedi/eklenemedi.)*").strip()
                 break
 
             yield ("status", "Görsel ekleniyor...")
@@ -5823,6 +5989,9 @@ def _run_non_agent_tool_passes(
 
             if new_files or not attach_rep.get("failed") or retries_left <= 0 or attach_retries >= 3:
                 reply = _strip_non_agent_status_tags(cleaned_reply)
+                if not new_files and attach_rep.get("failed"):
+                    if not any(k in reply.lower() for k in ("indirilemedi", "eklenemedi", "failed", "could not fetch", "blocked")):
+                        reply = (reply + f"\n\n*(Not: {len(attach_rep['failed'])} görsel sunucu üzerinden indirilemedi — kaynak erişim engeli veya geçersiz bağlantı.)*").strip()
                 pre_generated_files.extend(new_files)
                 media_already_processed = True
                 break
@@ -6003,6 +6172,7 @@ def _run_non_agent_tool_passes(
 
         if not loaded_any:
             break
+        had_discovery_in_turn = True
 
         if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"]):
             yield ("status", "Reading memory / session file...")

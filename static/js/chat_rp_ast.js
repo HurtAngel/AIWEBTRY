@@ -1170,7 +1170,8 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
     if (!rawText) return "";
     let out = String(rawText)
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
-        .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "");
+        .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "")
+        .replace(/\[\s*Assistant\s+Generated\/Attached\s+Media\s*:[^\]]*\]/gi, "");
 
     const tagNames = (
         "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|" +
