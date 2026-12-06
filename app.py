@@ -9047,6 +9047,49 @@ def can_user_access_media(user, filename):
     return False
 
 
+_MISSING_MEDIA_RETRY_TS = {}
+
+
+def _guess_media_mime(filename):
+    ext = os.path.splitext(str(filename or "").lower())[1]
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".pdf": "application/pdf",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".zip": "application/zip",
+    }.get(ext, "application/octet-stream")
+
+
+def _find_web_source_url_for_media(safe_name):
+    if not safe_name:
+        return ""
+    for achat in DB.get("assistant_chats", {}).values():
+        if not isinstance(achat, dict):
+            continue
+        for sf in (achat.get("session_files") or []):
+            if not isinstance(sf, dict):
+                continue
+            if _extract_media_basename(sf.get("media_url")) == safe_name:
+                su = str(sf.get("source_url") or "").strip()
+                if su.lower().startswith(("http://", "https://")):
+                    return su
+    for m in DB.get("media", {}).values():
+        if not isinstance(m, dict):
+            continue
+        if _extract_media_basename(m.get("file_path")) == safe_name:
+            su = str(m.get("source_url") or "").strip()
+            if su.lower().startswith(("http://", "https://")):
+                return su
+    return ""
+
+
 @app.route("/static/media/<path:filename>", methods=["GET"])
 @app.route("/api/media/file/<path:filename>", methods=["GET"])
 @login_required
@@ -9067,9 +9110,33 @@ def serve_media_fallback(filename):
                 f.write(raw_bytes)
         except Exception:
             pass
-        resp = Response(raw_bytes, mimetype=mime_type or "application/octet-stream")
+        resp = Response(raw_bytes, mimetype=mime_type or _guess_media_mime(safe_name))
         resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
         return resp
+
+    if os.path.splitext(safe_name.lower())[1] in (".png", ".jpg", ".jpeg", ".webp", ".gif", ""):
+        now = time.time()
+        last_try = _MISSING_MEDIA_RETRY_TS.get(safe_name, 0.0)
+        if now - last_try >= 120.0:
+            if len(_MISSING_MEDIA_RETRY_TS) > 300:
+                _MISSING_MEDIA_RETRY_TS.clear()
+            _MISSING_MEDIA_RETRY_TS[safe_name] = now
+            src_url = _find_web_source_url_for_media(safe_name)
+            if src_url:
+                w_bytes, w_mime, _, _ = fetch_web_image_bytes(src_url)
+                if w_bytes:
+                    resolved_mime = w_mime or _guess_media_mime(safe_name)
+                    try:
+                        with open(filepath, "wb") as f:
+                            f.write(w_bytes)
+                    except Exception:
+                        pass
+                    save_media_blob_to_pg(safe_name, resolved_mime, w_bytes)
+                    _MISSING_MEDIA_RETRY_TS.pop(safe_name, None)
+                    resp = Response(w_bytes, mimetype=resolved_mime)
+                    resp.headers["Cache-Control"] = "private, max-age=604800, immutable"
+                    return resp
+
     return "Medya bulunamadı.", 404
 
 
@@ -9625,28 +9692,109 @@ def api_admin_import_db():
 @app.route("/api/admin/media/export", methods=["GET"])
 @admin_required
 def api_admin_export_media():
-    bundle = {
-        "bundle_type": "aethel_media_backup",
-        "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "media": {}
-    }
-    for mid, m in DB.get("media", {}).items():
-        entry = dict(m)
-        fname = os.path.basename(clean_media_path(m.get("file_path", "")))
-        fpath = os.path.join(MEDIA_DIR, fname)
-        if os.path.exists(fpath):
-            try:
-                with open(fpath, "rb") as f:
-                    entry["file_b64"] = base64.b64encode(f.read()).decode("utf-8")
-                    entry["filename"] = fname
-            except Exception:
-                pass
-        bundle["media"][mid] = entry
-    return send_file(
-        BytesIO(json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")),
+    with db_lock:
+        media_snapshot = [
+            (mid, dict(m))
+            for mid, m in DB.get("media", {}).items()
+            if isinstance(m, dict)
+        ]
+
+    def _stream_media_backup():
+        conn = get_pg_conn(retries=1)
+        try:
+            def _read_blob(fname):
+                safe = os.path.basename(clean_media_path(fname))
+                if not safe:
+                    return None, None
+                fpath = os.path.join(MEDIA_DIR, safe)
+                if os.path.exists(fpath):
+                    try:
+                        with open(fpath, "rb") as f:
+                            return _guess_media_mime(safe), f.read()
+                    except Exception:
+                        pass
+                if conn:
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT mime_type, data FROM media_blobs WHERE filename = %s;",
+                                (safe,),
+                            )
+                            row = cur.fetchone()
+                            if row and row[1]:
+                                return row[0] or _guess_media_mime(safe), bytes(row[1])
+                    except Exception:
+                        pass
+                return None, None
+
+            exported_at = json.dumps(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            yield f'{{"bundle_type":"aethel_media_backup","exported_at":{exported_at},"media":{{'
+
+            exported_fnames = set()
+            first = True
+            for mid, entry in media_snapshot:
+                fname = os.path.basename(clean_media_path(entry.get("file_path", "")))
+                if fname:
+                    mime_t, raw_b = _read_blob(fname)
+                    if raw_b:
+                        entry["file_b64"] = base64.b64encode(raw_b).decode("ascii")
+                        entry["filename"] = fname
+                        entry["mime_type"] = mime_t or _guess_media_mime(fname)
+                        exported_fnames.add(fname)
+                prefix = "," if not first else ""
+                first = False
+                yield prefix + json.dumps(str(mid), ensure_ascii=False) + ":" + json.dumps(
+                    entry, ensure_ascii=False, separators=(",", ":")
+                )
+
+            yield '},"extra_blobs":{'
+
+            extra_names = set()
+            if os.path.isdir(MEDIA_DIR):
+                try:
+                    for fn in os.listdir(MEDIA_DIR):
+                        if fn and not fn.startswith("."):
+                            extra_names.add(fn)
+                except Exception:
+                    pass
+            if conn:
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT filename FROM media_blobs;")
+                        for r in cur.fetchall():
+                            if r and r[0]:
+                                extra_names.add(os.path.basename(str(r[0])))
+                except Exception:
+                    pass
+
+            first_extra = True
+            for fname in sorted(extra_names - exported_fnames):
+                mime_t, raw_b = _read_blob(fname)
+                if not raw_b:
+                    continue
+                prefix = "," if not first_extra else ""
+                first_extra = False
+                blob_obj = {
+                    "mime_type": mime_t or _guess_media_mime(fname),
+                    "file_b64": base64.b64encode(raw_b).decode("ascii"),
+                }
+                yield prefix + json.dumps(fname, ensure_ascii=False) + ":" + json.dumps(
+                    blob_obj, ensure_ascii=False, separators=(",", ":")
+                )
+
+            yield "}}"
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    dl_name = f"aethel_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+    return Response(
+        stream_with_context(_stream_media_backup()),
         mimetype="application/json",
-        as_attachment=True,
-        download_name=f"aethel_media_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
     )
 
 
@@ -9654,29 +9802,205 @@ def api_admin_export_media():
 @admin_required
 def api_admin_import_media():
     loaded = json.load(request.files["file"]) if "file" in request.files else request.json
-    m_dict = loaded.get("media") if isinstance(loaded, dict) and "media" in loaded else loaded
+    m_dict = loaded.get("media") if isinstance(loaded, dict) and "media" in loaded else (loaded if isinstance(loaded, dict) else None)
     if not isinstance(m_dict, dict):
         return jsonify({"error": "Medya verisi bulunamadı!"}), 400
+    extra_blobs = loaded.get("extra_blobs") if isinstance(loaded, dict) and isinstance(loaded.get("extra_blobs"), dict) else {}
+
+    conn = get_pg_conn(retries=1)
+    pending_commits = 0
     c = 0
-    with db_lock:
-        DB.setdefault("media", {})
-        for mid, m in m_dict.items():
-            if not isinstance(m, dict) or "type" not in m:
-                continue
-            entry = dict(m)
-            b64_str = entry.pop("file_b64", None)
-            fname = clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"aethel_{mid}.png")))
-            if b64_str:
+    files_saved_to_disk = 0
+    files_saved_to_pg = 0
+    missing_binary_count = 0
+    extra_restored = 0
+
+    def _persist_blob(fname, mime_t, raw_bytes):
+        nonlocal files_saved_to_disk, files_saved_to_pg, pending_commits
+        safe_fn = os.path.basename(clean_media_path(fname))
+        if not safe_fn or not raw_bytes:
+            return
+        try:
+            with open(os.path.join(MEDIA_DIR, safe_fn), "wb") as wf:
+                wf.write(raw_bytes)
+            files_saved_to_disk += 1
+        except Exception as e:
+            print(f"[MEDYA YAZMA HATASI]: {e}")
+        if conn and psycopg2 is not None:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO media_blobs (filename, mime_type, data)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (filename) DO UPDATE SET
+                            mime_type = EXCLUDED.mime_type,
+                            data = EXCLUDED.data;
+                        """,
+                        (safe_fn, mime_t or _guess_media_mime(safe_fn), psycopg2.Binary(raw_bytes)),
+                    )
+                files_saved_to_pg += 1
+                pending_commits += 1
+                if pending_commits >= 10:
+                    conn.commit()
+                    pending_commits = 0
+            except Exception as e:
+                print(f"[PG MEDYA IMPORT HATASI]: {e}")
+
+    try:
+        with db_lock:
+            DB.setdefault("media", {})
+            for mid, m in m_dict.items():
+                if not isinstance(m, dict) or "type" not in m:
+                    continue
+                entry = dict(m)
+                b64_str = entry.pop("file_b64", None)
+                explicit_mime = entry.pop("mime_type", None)
+                fname = os.path.basename(
+                    clean_media_path(entry.pop("filename", None) or os.path.basename(entry.get("file_path", f"aethel_{mid}.png")))
+                ) or f"aethel_{mid}.png"
+                if b64_str and isinstance(b64_str, str):
+                    try:
+                        raw_b = base64.b64decode(b64_str)
+                        _persist_blob(fname, explicit_mime or _guess_media_mime(fname), raw_b)
+                    except Exception as e:
+                        print(f"[MEDYA BASE64 HATASI]: {e}")
+                        missing_binary_count += 1
+                else:
+                    missing_binary_count += 1
+                entry["file_path"] = f"/static/media/{fname}"
+                DB["media"][mid] = entry
+                c += 1
+
+            for raw_fname, blob_meta in extra_blobs.items():
+                safe_fn = os.path.basename(clean_media_path(raw_fname))
+                if not safe_fn:
+                    continue
+                b64_str = blob_meta.get("file_b64") if isinstance(blob_meta, dict) else (blob_meta if isinstance(blob_meta, str) else None)
+                mime_t = blob_meta.get("mime_type") if isinstance(blob_meta, dict) else None
+                if not b64_str or not isinstance(b64_str, str):
+                    continue
                 try:
-                    with open(os.path.join(MEDIA_DIR, fname), "wb") as wf:
-                        wf.write(base64.b64decode(b64_str))
+                    raw_b = base64.b64decode(b64_str)
+                    _persist_blob(safe_fn, mime_t or _guess_media_mime(safe_fn), raw_b)
+                    extra_restored += 1
                 except Exception as e:
-                    print(f"[MEDYA YAZMA HATASI]: {e}")
-            entry["file_path"] = f"/static/media/{fname}"
-            DB["media"][mid] = entry
-            c += 1
-        save_db_unlocked()
-    return jsonify({"success": True, "restored_count": c})
+                    print(f"[EXTRA MEDYA IMPORT HATASI]: {e}")
+
+            if conn and pending_commits > 0:
+                try:
+                    conn.commit()
+                    pending_commits = 0
+                except Exception as e:
+                    print(f"[PG MEDYA COMMIT HATASI]: {e}")
+
+            save_db_unlocked()
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    return jsonify({
+        "success": True,
+        "restored_count": c,
+        "files_saved_to_disk": files_saved_to_disk,
+        "files_saved_to_pg": files_saved_to_pg,
+        "extra_restored": extra_restored,
+        "missing_binary_count": missing_binary_count,
+    })
+
+
+@app.route("/api/admin/media/migrate-from-pg", methods=["POST"])
+@admin_required
+def api_admin_migrate_media_from_pg():
+    if psycopg2 is None or not DATABASE_URL:
+        return jsonify({"error": "Hedef PostgreSQL veritabanı yapılandırılmamış."}), 400
+    body = request.get_json(silent=True) or {}
+    src_url = str(body.get("source_database_url") or "").strip()
+    if not src_url.startswith(("postgres://", "postgresql://")):
+        return jsonify({"error": "Geçerli bir PostgreSQL URL'i girin (postgresql://...)."}), 400
+
+    src_conn = None
+    dst_conn = None
+    try:
+        try:
+            src_conn = psycopg2.connect(src_url, connect_timeout=12)
+        except Exception as e:
+            err_l = str(e).lower()
+            stripped = _strip_channel_binding(src_url)
+            if stripped != src_url and ("channel_binding" in err_l or "channel binding" in err_l or "scram" in err_l):
+                src_conn = psycopg2.connect(stripped, connect_timeout=12)
+            else:
+                raise
+
+        dst_conn = get_pg_conn(retries=1)
+        if not dst_conn:
+            return jsonify({"error": "Yeni (hedef) PostgreSQL veritabanına bağlanılamadı."}), 500
+
+        with dst_conn.cursor() as cur:
+            cur.execute("SELECT filename FROM media_blobs;")
+            existing_set = {os.path.basename(str(r[0])) for r in cur.fetchall() if r and r[0]}
+
+        with src_conn.cursor() as cur:
+            cur.execute("SELECT filename FROM media_blobs;")
+            src_names = [os.path.basename(str(r[0])) for r in cur.fetchall() if r and r[0]]
+
+        copied = 0
+        skipped = 0
+        pending = 0
+        for fname in src_names:
+            if fname in existing_set:
+                skipped += 1
+                continue
+            with src_conn.cursor() as scur:
+                scur.execute("SELECT mime_type, data FROM media_blobs WHERE filename = %s;", (fname,))
+                row = scur.fetchone()
+            if not row or not row[1]:
+                continue
+            mime_t = row[0] or _guess_media_mime(fname)
+            raw_b = bytes(row[1])
+            try:
+                with open(os.path.join(MEDIA_DIR, fname), "wb") as wf:
+                    wf.write(raw_b)
+            except Exception:
+                pass
+            with dst_conn.cursor() as dcur:
+                dcur.execute(
+                    """
+                    INSERT INTO media_blobs (filename, mime_type, data)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (filename) DO NOTHING;
+                    """,
+                    (fname, mime_t, psycopg2.Binary(raw_b)),
+                )
+            existing_set.add(fname)
+            copied += 1
+            pending += 1
+            if pending >= 5:
+                dst_conn.commit()
+                pending = 0
+
+        if pending > 0:
+            dst_conn.commit()
+
+        return jsonify({
+            "success": True,
+            "copied_count": copied,
+            "skipped_existing": skipped,
+            "total_source": len(src_names),
+        })
+    except Exception as e:
+        redacted = re.sub(r"://[^@\s]+@", "://***@", str(e))
+        return jsonify({"error": sanitize_user_error(f"Eski veritabanına bağlanılamadı veya aktarım hatası: {redacted}")}), 400
+    finally:
+        for c_obj in (src_conn, dst_conn):
+            if c_obj is not None:
+                try:
+                    c_obj.close()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

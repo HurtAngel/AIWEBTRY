@@ -509,7 +509,7 @@
                     <div class="border-t border-white/[0.08] pt-4 space-y-3">
                         <div>
                             <h3 class="font-semibold text-sm text-[#eceef1]">Media JSON Backup</h3>
-                            <p class="text-xs text-[#9aa0a6] mt-0.5">Export or restore generated images, videos, and PDFs as a separate bundle.</p>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Export or restore generated images, videos, and PDFs as a separate bundle (Disk + PostgreSQL).</p>
                         </div>
                         <div class="grid grid-cols-2 gap-2">
                             <a href="/api/admin/media/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-surface font-medium text-xs">
@@ -522,6 +522,15 @@
                                 <input type="file" accept=".json" onchange="uploadMediaJson(this)" class="hidden">
                             </label>
                         </div>
+                    </div>
+
+                    <div class="border-t border-white/[0.08] pt-4 space-y-2.5">
+                        <div>
+                            <h3 class="font-semibold text-sm text-[#eceef1]">Migrate Media from Old Neon DB</h3>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Copy missing media blobs directly from an old PostgreSQL database URL into the active database.</p>
+                        </div>
+                        <input id="oldPgUrlInput" type="password" autocomplete="off" placeholder="postgresql://... (eski Neon URL)" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                        <button id="btnMigrateOldPg" type="button" onclick="migrateMediaFromOldPg()" class="w-full py-2.5 px-3 rounded-2xl btn-surface font-semibold text-xs">Migrate Media</button>
                     </div>
                 </div>
 
@@ -1262,12 +1271,47 @@
             if (!file) return;
             const formData = new FormData();
             formData.append("file", file);
-            const res = await fetch("/api/admin/media/import", { method: "POST", body: formData });
-            const data = await res.json();
-            input.value = "";
-            if (data.error) return alert(data.error);
-            alert(`Media JSON backup imported! (${data.restored_count} media files restored)`);
-            await loadAdmin();
+            try {
+                const res = await fetch("/api/admin/media/import", { method: "POST", body: formData });
+                const data = await res.json();
+                input.value = "";
+                if (!res.ok || data.error) return alert(data.error || "Import failed.");
+                let msg = `Media JSON imported!\n- Records: ${data.restored_count || 0}\n- Saved to PG DB: ${data.files_saved_to_pg || 0}\n- Extra Blobs: ${data.extra_restored || 0}\n- Missing Binaries: ${data.missing_binary_count || 0}`;
+                if ((data.missing_binary_count || 0) > 0 && (data.files_saved_to_pg || 0) === 0) {
+                    msg += "\n\nUyarı: Bu JSON dosyasında yalnızca metaveri vardı (gömülü görsel byte'ı yoktu). Görseller eski Neon DB'de duruyorsa aşağıdan Eski Neon DB'den Taşı aracını kullanın veya yeni web aramalarıyla otomatik kurtarın.";
+                }
+                alert(msg);
+                await loadAdmin();
+            } catch (err) {
+                input.value = "";
+                alert("Media import error: " + (err && err.message ? err.message : err));
+            }
+        }
+
+        async function migrateMediaFromOldPg() {
+            const inp = document.getElementById("oldPgUrlInput");
+            const btn = document.getElementById("btnMigrateOldPg");
+            const srcUrl = (inp ? inp.value : "").trim();
+            if (!srcUrl || !(srcUrl.startsWith("postgres://") || srcUrl.startsWith("postgresql://"))) {
+                return alert("Geçerli bir eski Neon PostgreSQL bağlantı adresi (postgresql://...) girin.");
+            }
+            if (btn) { btn.disabled = true; btn.innerText = "Aktarılıyor..."; }
+            try {
+                const res = await fetch("/api/admin/media/migrate-from-pg", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ source_database_url: srcUrl })
+                });
+                if (inp) inp.value = "";
+                const data = await res.json();
+                if (!res.ok || data.error) return alert(data.error || "Aktarım başarısız.");
+                alert(`Eski Neon DB aktarımı tamamlandı!\n- Kopyalanan dosya: ${data.copied_count || 0}\n- Zaten mevcut (atlanan): ${data.skipped_existing || 0}\n- Kaynak toplam: ${data.total_source || 0}`);
+                await loadAdmin();
+            } catch (err) {
+                alert("Aktarım hatası: " + (err && err.message ? err.message : err));
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = "Migrate Media"; }
+            }
         }
 
         loadAdmin();
