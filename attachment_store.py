@@ -142,19 +142,23 @@ def detect_referenced_file_ids(chat, user_text, explicit_ids=None):
     # Natural language & ordinal references
     if txt_l:
         pdf_words = ("pdf", "belge", "doküman", "dokuman", "document", "rapor", "bölüm", "bolum", "sayfa", "section", "dosya")
-        img_words = (
+        visual_direct = (
             "fotoğraf", "fotograf", "foto", "görsel", "gorsel", "resim", "image", "photo",
-            "picture", "bunun", "arka plan", "background", "düzenle", "duzenle", "edit",
-            "analiz", "incele", "tekrar bak", "yukarıdaki", "yukaridaki"
+            "picture", "pic", "karşılaştır", "karsilastir", "compare", "doğrula", "dogrula", "verify"
+        )
+        subject_words = (
+            "kişi", "kisi", "person", "karakter", "character", "ürün", "urun", "product",
+            "araba", "car", "yüz", "yuz", "face", "bunun"
         )
         back_ref = (
             "ilk", "önceki", "onceki", "az önceki", "az onceki", "attığım", "attigim",
             "attığın", "attigin", "bulduğun", "buldugun", "yüklediğim", "yukledigim",
             "first", "previous", "earlier", "above", "last", "that ", "the ", "o ", "bu ",
-            "son ", "ikinci", "üçüncü", "ucuncu", "dördüncü", "dorduncu", "second", "third"
+            "son ", "ikinci", "üçüncü", "ucuncu", "dördüncü", "dorduncu", "second", "third",
+            "aynı", "ayni", "same", "bunun"
         )
 
-        has_back_ref = any(w in txt_l for w in back_ref)
+        has_back_ref = any(w in txt_l for w in back_ref) or bool(re.search(r'\b(this|her|him|bunun|ayni|aynı)\b', txt_l))
         wants_first = any(w in txt_l for w in ("ilk ", "first ", "1.", "birinci"))
 
         ordinal_idx = None
@@ -176,10 +180,28 @@ def detect_referenced_file_ids(chat, user_text, explicit_ids=None):
 
         imgs = [f for f in files if f.get("kind") == "image"]
         if imgs:
+            visual_action_words = (
+                "düzenle", "duzenle", "arka plan", "edit", "style", "analiz", "incele",
+                "tekrar", "pdf", "daha fazla", "başka", "baska", "benzer", "more", "other",
+                "similar", "karşılaştır", "karsilastir", "compare", "doğrula", "dogrula", "verify"
+            )
+            subject_intent_words = (
+                "daha fazla", "başka", "baska", "benzer", "more", "other", "similar",
+                "bul", "find", "ara", "search", "kim", "who", "doğrula", "dogrula", "verify",
+                "karşılaştır", "karsilastir", "compare"
+            )
+            has_visual = any(w in txt_l for w in visual_direct) and (
+                has_back_ref or ordinal_idx is not None or any(w in txt_l for w in visual_action_words)
+            )
+            has_subject_ref = (
+                has_back_ref
+                and any(w in txt_l for w in subject_words)
+                and any(w in txt_l for w in subject_intent_words)
+            )
             if any(w in txt_l for w in ("tüm görsel", "bütün görsel", "all image", "hepsini", "görselleri")):
                 for im in imgs[-4:]:
                     add_id(im["file_id"])
-            elif any(w in txt_l for w in img_words) and (has_back_ref or ordinal_idx is not None or any(w in txt_l for w in ("düzenle", "duzenle", "arka plan", "edit", "style", "analiz", "incele", "tekrar", "pdf"))):
+            elif has_visual or has_subject_ref:
                 if ordinal_idx is not None and ordinal_idx < len(imgs):
                     add_id(imgs[ordinal_idx]["file_id"])
                 else:

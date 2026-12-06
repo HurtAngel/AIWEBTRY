@@ -2865,9 +2865,17 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
         "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
         "SYSTEM IMAGE DELIVERY RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls.\n"
+        "AUTONOMOUS VISUAL VERIFICATION & ANCHOR-FIRST PROTOCOL:\n"
+        "Apply this protocol automatically (without needing the user to remind or prompt you) whenever the user asks to find, gather, compare, or show photos/images of a SPECIFIC target — such as a specific person / creator / account / `@handle`, a specific product / model / variant, a specific vehicle / trim / generation, a specific character / artwork / style, or a specific place / landmark — or asks for 'more photos of this / like this' referencing a chat image, name, or profile. (Do NOT trigger on ordinary text chat or generic stock requests like 'a sunset'.)\n"
+        "1. Establish a Visual Anchor FIRST: Check Session Files Directory for an existing reference image in this chat (`[READ_FILE: file_id]` if not already loaded in this turn). If none exists in chat, first obtain a clean baseline/normal reference photo from the web: if an account URL or `@handle` is given, scrape/search that profile (`[FIRECRAWL_SCRAPE: https://...]` / `[WEB_SEARCH: ...]`) and load a clean baseline photo via `[INSPECT_IMAGE: https://...]`; if only a name/model/title is given, disambiguate via `[WEB_SEARCH: ...]` or `[IMAGE_SEARCH: ...]` and load a canonical baseline photo via `[INSPECT_IMAGE: https://...]` first.\n"
+        "2. Visually Verify Candidates BEFORE Attaching: After running `[IMAGE_SEARCH: ...]`, `[WEB_SEARCH: ...]`, or `[FIRECRAWL_SCRAPE: ...]`, inspect top candidate URLs with `[INSPECT_IMAGE: https://...]` (up to 5 per step) side-by-side against your anchor reference BEFORE emitting `[ATTACH_IMAGE: ...]`.\n"
+        "   - Extra Care for People / Accounts / Handles: Never trust search titles, URL slugs, or alt text alone — search engines frequently mix in namesakes, lookalikes, fan edits, AI-generated fakes, unrelated news thumbnails, or group shots without the person. Visually compare facial structure, distinctive features, and identity consistency against the anchor photo; reject lookalikes, namesakes, AI fakes, or uncertain matches.\n"
+        "   - All Other Specific Targets (Products, Vehicles, Characters, Places, Art, Brands): Visually verify exact model, generation, trim, colorway, character design, or real-vs-AI authenticity against the anchor and user request before attaching.\n"
+        "3. Self-Correcting Re-Search When Verification Fails: If `[INSPECT_IMAGE: ...]` shows candidates do NOT match the anchor or target request, NEVER attach mismatched images and NEVER ask the user whether to search again. Immediately run a refined next step with disambiguating context (`\"Full Name\" @handle`, profession/platform/project, exact model year/code, negative exclusions like `-pixai -ai -midjourney`) or scrape a more authoritative source, and visually verify the new batch with `[INSPECT_IMAGE: ...]`.\n"
+        "4. Honest Delivery: Emit `[ATTACH_IMAGE: https://exact-url | Short Caption]` ONLY for visually verified matches (1-4 best). If after retries no verified matches (or only partial matches) pass inspection, do NOT pad with wrong or unverified photos — clearly tell the user what was verified, why rejected results failed (e.g. namesake mix-up, private/blocked profile), and what extra clue would help.\n"
         "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, answer calmly or emit [ATTACH_IMAGE: https://exact-url | Short Caption].\n"
-        "FAILURE RETRY RULE: If a tool fails (HTTP 403/404, empty results) OR an image attach fails/returns unusable results (e.g. AI art when hand-drawn/real requested, wrong subject, blocked CDN), NEVER ask the user 'want me to try round 2/3?' while retries remain — instead retry autonomously (up to 3 retries / 4 total passes) with a smarter strategy (adjusted query wording, excluding noisy/AI domains e.g. -pixai -ai -midjourney, or [WEB_SEARCH: ...] -> [FIRECRAWL_SCRAPE: https://...] -> [INSPECT_IMAGE: https://...]). Do NOT emit extra tool calls once you already have good usable results. If all retries still fail or only partially succeed, clearly explain to the user what was blocked or failed (e.g. site access block or no matching results) and the best next step.\n"
-        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given) and attach 1–4 best direct image URLs via [ATTACH_IMAGE: https://... | caption] so images render through our system. Never just paste raw links saying 'I found them'.\n"
+        "FAILURE RETRY RULE: If a tool fails (HTTP 403/404, empty results) OR an image attach fails/returns unusable results (e.g. AI art when hand-drawn/real requested, wrong subject, blocked CDN), NEVER ask the user 'want me to try round 2/3?' while retries remain — instead retry autonomously (up to 5 follow-up steps / 6 total passes) with a smarter strategy (adjusted query wording, excluding noisy/AI domains e.g. -pixai -ai -midjourney, or [WEB_SEARCH: ...] -> [FIRECRAWL_SCRAPE: https://...] -> [INSPECT_IMAGE: https://...]). Do NOT emit extra tool calls once you already have good verified results. If all retries still fail or only partially succeed, clearly explain to the user what was blocked or failed (e.g. site access block or no matching results) and the best next step.\n"
+        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given), visually verify with [INSPECT_IMAGE: ...] whenever target identity/specificity matters, and attach 1–4 best direct verified image URLs via [ATTACH_IMAGE: https://... | caption] so images render through our system. Never just paste raw links saying 'I found them'.\n"
         "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask if they want you to attach them directly into chat (in the user's language)."
     )
 
@@ -4011,6 +4019,32 @@ def _decode_and_normalize_image_bytes(raw, min_dim=16):
         return None, "", "", sanitize_user_error(f"Could not decode image: {e}")
 
 
+def _make_vision_inspect_data_url(raw_bytes, fallback_data_url="", max_side=768):
+    """Create a lightweight JPEG data URL for LLM visual verification while keeping full-res bytes in image_cache."""
+    if not raw_bytes:
+        return fallback_data_url
+    try:
+        from PIL import Image, ImageFile
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        im = Image.open(BytesIO(raw_bytes))
+        im.load()
+        if im.mode in ("RGBA", "LA") or ("transparency" in im.info):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (20, 21, 24))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        if max(im.size) > max_side:
+            im.thumbnail((max_side, max_side))
+        out_buf = BytesIO()
+        im.save(out_buf, format="JPEG", quality=80)
+        b64 = base64.b64encode(out_buf.getvalue()).decode("ascii")
+        return f"data:image/jpeg;base64,{b64}"
+    except Exception:
+        return fallback_data_url
+
+
 def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0):
     """
     Safely download an image from a public http(s) URL, validate with Pillow,
@@ -4610,7 +4644,7 @@ def _user_explicitly_requested_web_photos(user_text):
     return any(n in ut for n in photo_nouns) or bool(re.search(r'\b(foto|pic|pics|photo|image|resim|görsel|gorsel)\b', ut))
 
 
-def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_query=""):
+def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_query="", allow_blind_discovered_fallback=True):
     if not reply and not discovered_image_urls:
         return False
     reply_upper = (reply or "").upper()
@@ -4623,7 +4657,7 @@ def _reply_needs_web_image_processing(reply, discovered_image_urls=None, user_qu
         for du in discovered_image_urls:
             if du and du in clean_rep:
                 return True
-        if _user_explicitly_requested_web_photos(user_query):
+        if allow_blind_discovered_fallback and _user_explicitly_requested_web_photos(user_query):
             return True
     return False
 
@@ -4702,7 +4736,7 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
     return (cleaned + "\n\n" + tag).strip() if cleaned else tag
 
 
-def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query="", image_cache=None):
+def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query="", image_cache=None, allow_blind_discovered_fallback=True):
     """
     Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
     parallel multi-image generation (default singular, capped at max_images_per_turn),
@@ -5193,8 +5227,8 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             if ok_att:
                 clean_reply = re.sub(rf'^[ \t]*(?:[-*]\s+)?{re.escape(du)}[ \t]*$', '', clean_reply, flags=re.MULTILINE)
 
-        # Auto-attach safety net when user explicitly requested real photos and discovered URLs exist
-        if fetched_count == 0 and not has_ai_image and discovered_list and _user_explicitly_requested_web_photos(user_query):
+        # Auto-attach safety net only when blind fallback is allowed (disabled once [INSPECT_IMAGE] was used)
+        if allow_blind_discovered_fallback and fetched_count == 0 and not has_ai_image and discovered_list and _user_explicitly_requested_web_photos(user_query):
             for du in discovered_list:
                 if fetched_count >= min(3, max_web_attach):
                     break
@@ -5230,7 +5264,8 @@ def build_agent_mode_instructions(max_imgs=4, max_steps=10):
         "   - Inspect/Re-analyze Earlier Session File or Image: `[READ_FILE: file_id]`\n"
         "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
         f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
-        "5. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include any `[ATTACH_IMAGE: https://exact-url | Short Caption]` needed inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+        "5. ANCHOR-FIRST VISUAL VERIFICATION RULE: Whenever asked to find or compare photos of a specific person/account/handle, specific product/vehicle/model/variant, character, artwork, or place: set explicit `[GOALS: ...]` steps to (a) obtain/load a baseline visual anchor (`[READ_FILE: file_id]` from Session Files or profile/canonical `[WEB_SEARCH]`/`[FIRECRAWL_SCRAPE]` + `[INSPECT_IMAGE]`), and (b) visually inspect top candidate URLs via `[INSPECT_IMAGE: https://exact-url]` against that anchor BEFORE emitting `[ATTACH_IMAGE: ...]`. For people/accounts, compare facial identity strictly and reject namesakes, lookalikes, or AI fakes. Never attach unverified or mismatched photos — when inspection rejects candidates, mark/refine goals and re-search with sharper queries or sources.\n"
+        "6. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include ONLY visually verified `[ATTACH_IMAGE: https://exact-url | Short Caption]` items inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
 
@@ -5339,6 +5374,8 @@ def run_assistant_agent_loop(
     generated_files_all = []
     discovered_image_urls = []
     discovered_seen = set()
+    image_cache = {}
+    inspected_any = False
     media_gen_calls = 0
     pdf_gen_calls = 0
     final_reply = ""
@@ -5457,7 +5494,8 @@ def run_assistant_agent_loop(
             image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images or read_files or read_memories
         )
         has_web_img_tag = _reply_needs_web_image_processing(
-            step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref
+            step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref,
+            allow_blind_discovered_fallback=(not inspected_any)
         )
         has_media_tag = has_web_img_tag or any(
             tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")
@@ -5466,7 +5504,10 @@ def run_assistant_agent_loop(
         if (has_final_tag and not has_discovery_tools) or (not has_discovery_tools and not has_media_tag) or step == max_steps:
             candidate = _clean_agent_final_text(step_reply)
             cand_up = candidate.upper()
-            cand_has_web_img = _reply_needs_web_image_processing(candidate, discovered_image_urls, u_txt_ref)
+            cand_has_web_img = _reply_needs_web_image_processing(
+                candidate, discovered_image_urls, u_txt_ref,
+                allow_blind_discovered_fallback=(not inspected_any)
+            )
             cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if cand_has_web_img or (auto_media and cand_has_auto_media):
                 state["headline"] = "Medya ve PDF çıktıları hazırlanıyor..."
@@ -5474,7 +5515,9 @@ def run_assistant_agent_loop(
                 for kind, payload in process_assistant_auto_media(
                     user, chat, candidate,
                     discovered_image_urls=discovered_image_urls,
-                    user_query=u_txt_ref
+                    user_query=u_txt_ref,
+                    image_cache=image_cache,
+                    allow_blind_discovered_fallback=(not inspected_any)
                 ):
                     if kind == "status":
                         state["headline"] = str(payload)[:125]
@@ -5575,19 +5618,22 @@ def run_assistant_agent_loop(
                 _push_log(step, "error", "URL verisi çekilemedi", u_clean)
 
         if inspect_images:
-            for iu in inspect_images[:4]:
+            for iu in inspect_images[:5]:
                 iu_clean = _clean_extracted_url(iu)
                 if not iu_clean:
                     continue
-                state["headline"] = f"Görsel inceleniyor: {iu_clean[:50]}..."
+                inspected_any = True
+                state["headline"] = f"Görsel doğrulanıyor: {iu_clean[:50]}..."
                 yield _emit_state()
-                _, _, w_data_url, w_err = fetch_web_image_bytes(iu_clean)
-                if w_data_url:
+                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(iu_clean)
+                if w_bytes and w_data_url:
                     _remember_discovered_imgs([iu_clean])
+                    image_cache[iu_clean] = (w_bytes, w_mime, w_data_url)
+                    inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
                     obs_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu_clean}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
-                    obs_parts.append({"type": "image_url", "image_url": {"url": w_data_url, "detail": image_detail}})
+                    obs_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
                     obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Loaded visually.")
-                    _push_log(step, "tool", "Görsel analiz için yüklendi", iu_clean)
+                    _push_log(step, "tool", "Görsel doğrulama için yüklendi", iu_clean)
                 else:
                     obs_texts.append(f"[INSPECT_IMAGE '{iu_clean}']: Could not load image ({w_err or 'unavailable'}).")
                     _push_log(step, "error", "Görsel yüklenemedi", f"{iu_clean} ({w_err or ''})")
@@ -5639,7 +5685,11 @@ def run_assistant_agent_loop(
                 step_cleaned_media = step_reply
                 new_files = []
                 attach_rep = {}
-                for kind, payload in process_assistant_auto_media(user, chat, step_reply):
+                for kind, payload in process_assistant_auto_media(
+                    user, chat, step_reply,
+                    image_cache=image_cache,
+                    allow_blind_discovered_fallback=(not inspected_any)
+                ):
                     if kind == "status":
                         state["headline"] = str(payload)[:125]
                         yield _emit_state()
@@ -5672,9 +5722,13 @@ def run_assistant_agent_loop(
         agent_msgs.append({"role": "assistant", "content": step_reply})
         obs_header = "[OBSERVATION]\n" + ("\n\n".join(obs_texts) if obs_texts else "No tool output.")
         if step >= max_steps - 1:
-            obs_header += "\n\n[INSTRUCTION]: This is your final step. Update any remaining `[GOALS: ...]` to `done` or `failed`, report any issues briefly, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user (and include `[ATTACH_IMAGE: https://exact-url | Short Caption]` if you want images attached)."
+            obs_header += "\n\n[INSTRUCTION]: This is your final step. Update any remaining `[GOALS: ...]` to `done` or `failed`, report any issues briefly, then output ONLY your complete `[FINAL_ANSWER]...[/FINAL_ANSWER]` for the user (attach ONLY visually verified matches via `[ATTACH_IMAGE: https://exact-url | Short Caption]` if ready)."
         else:
-            obs_header += "\n\n[INSTRUCTION]: Emit `[HEADLINE: ...]`, update `[GOALS: ...]` (tick `done`, cross `failed`, `remove` obsolete, add new), critique/fix any errors with `[ERROR_REPORT: ...]` inside `[THOUGHT]...[/THOUGHT]`, run further tools if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]` (include `[ATTACH_IMAGE: https://exact-url | Short Caption]` inside `[FINAL_ANSWER]` if images should attach now)."
+            inspect_note = (
+                " Compare the inspected `[INSPECT_IMAGE]` candidate(s) against your anchor reference and target criteria: reject mismatches/namesakes/lookalikes/AI fakes and re-search with sharper queries if needed — NEVER attach unverified or wrong photos."
+                if inspect_images else ""
+            )
+            obs_header += f"\n\n[INSTRUCTION]: Emit `[HEADLINE: ...]`, update `[GOALS: ...]` (tick `done`, cross `failed`, `remove` obsolete, add new), critique/fix any errors with `[ERROR_REPORT: ...]` inside `[THOUGHT]...[/THOUGHT]`, run further tools if needed, or conclude with `[FINAL_ANSWER]...[/FINAL_ANSWER]` (include `[ATTACH_IMAGE: https://exact-url | Short Caption]` inside `[FINAL_ANSWER]` if verified images should attach now).{inspect_note}"
 
         if obs_parts:
             agent_msgs.append({"role": "user", "content": [{"type": "text", "text": obs_header}] + obs_parts})
@@ -5683,11 +5737,16 @@ def run_assistant_agent_loop(
 
     if not final_reply:
         final_reply = _clean_agent_final_text(last_step_reply)
-        if _reply_needs_web_image_processing(final_reply, discovered_image_urls, u_txt_ref):
+        if _reply_needs_web_image_processing(
+            final_reply, discovered_image_urls, u_txt_ref,
+            allow_blind_discovered_fallback=(not inspected_any)
+        ):
             for kind, payload in process_assistant_auto_media(
                 user, chat, final_reply,
                 discovered_image_urls=discovered_image_urls,
-                user_query=u_txt_ref
+                user_query=u_txt_ref,
+                image_cache=image_cache,
+                allow_blind_discovered_fallback=(not inspected_any)
             ):
                 if kind == "result":
                     final_reply, extra_files = payload
@@ -5700,15 +5759,16 @@ def run_assistant_agent_loop(
 def _run_non_agent_tool_passes(
     user, chat, prompt_msgs, initial_reply, active_model,
     temperature=None, max_tokens=None, venice_override=None,
-    image_detail="auto", max_passes=4, user_query="", auto_media=False
+    image_detail="auto", max_passes=6, user_query="", auto_media=False
 ):
     """
     Quiet Multi-Pass Tool Executor for Normal Mode and Regenerate.
-    - Never acts agentic on normal messages; only retries (up to max_passes - 1 = 3 retries)
-      when a tool call or image attachment actually fails / returns empty.
-    - Caches bytes from [INSPECT_IMAGE] for instant [ATTACH_IMAGE] reuse.
+    - Never acts agentic on normal messages; runs anchor-first visual verification when
+      searching specific subjects (people/accounts/products/characters/etc.) and retries
+      when tools fail or visual verification rejects candidates (up to max_passes=6).
+    - Caches full-res bytes from [INSPECT_IMAGE] for instant [ATTACH_IMAGE] reuse.
     Yields: ("status", str) | ("reset_stream", True) | ("delta", str)
-         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache))
+         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache, inspected_any))
     """
     reply = initial_reply
     add_in = 0
@@ -5722,6 +5782,8 @@ def _run_non_agent_tool_passes(
     image_cache = {}
     pre_generated_files = []
     media_already_processed = False
+    inspected_any = False
+    attach_retries = 0
 
     def _remember_imgs(urls):
         for u in (urls or []):
@@ -5731,7 +5793,6 @@ def _run_non_agent_tool_passes(
                 discovered_image_urls.append(cu)
 
     for pass_idx in range(max_passes):
-        step_num = pass_idx + 1
         retries_left = (max_passes - 1) - pass_idx
 
         tags = _extract_tool_tags(reply)
@@ -5750,7 +5811,8 @@ def _run_non_agent_tool_passes(
                 user, chat, reply,
                 discovered_image_urls=discovered_image_urls,
                 user_query=user_query,
-                image_cache=image_cache
+                image_cache=image_cache,
+                allow_blind_discovered_fallback=(not inspected_any)
             ):
                 if kind == "status":
                     yield ("status", payload)
@@ -5759,18 +5821,19 @@ def _run_non_agent_tool_passes(
                 elif kind == "result":
                     cleaned_reply, new_files = payload
 
-            if new_files or not attach_rep.get("failed") or retries_left <= 0:
+            if new_files or not attach_rep.get("failed") or retries_left <= 0 or attach_retries >= 3:
                 reply = _strip_non_agent_status_tags(cleaned_reply)
                 pre_generated_files.extend(new_files)
                 media_already_processed = True
                 break
 
-            # All ATTACH_IMAGE targets failed & retries remain -> retry quietly once per failure
+            # All ATTACH_IMAGE targets failed & retries remain -> retry quietly
+            attach_retries += 1
             fail_summary = "; ".join(f"{x.get('url', '')[:65]} -> {x.get('error', '')}" for x in attach_rep["failed"][:4])
-            yield ("status", f"Kaynak engellendi — alternatif deneniyor ({step_num}/{max_passes - 1})...")
+            yield ("status", f"Kaynak engellendi — alternatif deneniyor ({attach_retries}/3)...")
 
             retry_prompt = (
-                f"[ATTACH_IMAGE FAILED — {retries_left} retry attempt(s) left]\n"
+                f"[ATTACH_IMAGE FAILED — {retries_left} retry step(s) left]\n"
                 f"Those image URL(s) failed to download: {fail_summary}\n"
                 "Do NOT retry those exact failed URLs. Briefly tell the user what failed if helpful, "
                 "and run [IMAGE_SEARCH: ...], [WEB_SEARCH: ...], or [FIRECRAWL_SCRAPE: https://...] on a different working source/query."
@@ -5804,10 +5867,11 @@ def _run_non_agent_tool_passes(
             add_out += int(usage_r.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
             continue
 
-        # Case B: Discovery tools present
+        # Case B: Discovery / verification tools present
         tool_parts = []
         loaded_any = False
         pass_had_failures = False
+        pass_found_candidate_imgs = False
 
         for iq in tags["image_searches"][:2]:
             key = ("img", iq.lower())
@@ -5817,12 +5881,13 @@ def _run_non_agent_tool_passes(
             yield ("status", "Görseller aranıyor...")
             img_hits = search_images_web(iq, limit=6)
             if img_hits:
+                pass_found_candidate_imgs = True
                 _remember_imgs([x["url"] for x in img_hits])
                 formatted = "\n".join(
                     f"  {idx+1}. {x['url']}" + (f" | {x['title']}" if x.get("title") else "")
                     for idx, x in enumerate(img_hits)
                 )
-                tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}'] (Verified direct image URLs):\n{formatted}"})
+                tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}'] (Candidate image URLs — inspect with [INSPECT_IMAGE: url] if identity/match matters):\n{formatted}"})
                 save_chat_memory_artifact(chat, "image_search", iq, formatted)
             else:
                 pass_had_failures = True
@@ -5839,6 +5904,7 @@ def _run_non_agent_tool_passes(
             w_res = fc_s.get("web") or search_yandex_web(wq, max_results=5)
             w_imgs = fc_s.get("images") or []
             if w_imgs:
+                pass_found_candidate_imgs = True
                 _remember_imgs([x["url"] for x in w_imgs])
             lines_w = []
             if w_res:
@@ -5862,6 +5928,8 @@ def _run_non_agent_tool_passes(
             yield ("status", "Sayfa taranıyor...")
             fc_rich = firecrawl_scrape_rich(fcu, max_chars=6000, include_images=True)
             _remember_imgs(fc_rich.get("images"))
+            if fc_rich.get("images"):
+                pass_found_candidate_imgs = True
             if fc_rich.get("text"):
                 tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}'] ({fc_rich.get('source', 'firecrawl')}):\n{fc_rich['text']}"})
                 save_chat_memory_artifact(chat, "firecrawl", fcu, fc_rich["text"])
@@ -5879,6 +5947,8 @@ def _run_non_agent_tool_passes(
             yield ("status", "Web verisi çekiliyor...")
             scraped, scraped_imgs = _fetch_web_data_with_images(fu, max_chars=4000, include_images=True)
             _remember_imgs(scraped_imgs)
+            if scraped_imgs:
+                pass_found_candidate_imgs = True
             if scraped:
                 tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']:\n{scraped}"})
                 save_chat_memory_artifact(chat, "url_fetch", fu, scraped)
@@ -5887,18 +5957,20 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}' FAILED]: Could not fetch content."})
             loaded_any = True
 
-        for iu in tags["inspect_images"][:4]:
+        for iu in tags["inspect_images"][:5]:
             key = ("ins", iu)
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", "Görsel inceleniyor...")
+            yield ("status", "Görsel doğrulanıyor...")
+            inspected_any = True
             w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(iu)
             if w_bytes and w_data_url:
                 _remember_imgs([iu])
                 image_cache[iu] = (w_bytes, w_mime, w_data_url)
+                inspect_view_url = _make_vision_inspect_data_url(w_bytes, w_data_url)
                 tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
-                tool_parts.append({"type": "image_url", "image_url": {"url": w_data_url, "detail": image_detail}})
+                tool_parts.append({"type": "image_url", "image_url": {"url": inspect_view_url, "detail": image_detail}})
             else:
                 pass_had_failures = True
                 err_txt = w_err or "unavailable"
@@ -5938,20 +6010,35 @@ def _run_non_agent_tool_passes(
         if retries_left <= 0:
             hdr_txt = (
                 "Tool pass complete. Do NOT emit discovery tool tags again. "
-                "Reply directly to the user now (attach 1-4 best verified images via [ATTACH_IMAGE: https://exact-url | Short Caption] "
-                "if showing photos, and briefly note any failed sources if relevant)."
+                "Attach ONLY visually verified matches via [ATTACH_IMAGE: https://exact-url | Short Caption] if ready, "
+                "or honestly explain any failed/unverified results without guessing or attaching wrong photos."
             )
         elif pass_had_failures:
             hdr_txt = (
-                f"Some tool calls above failed or returned empty (up to {retries_left} retry attempt(s) left). "
-                "If you still need working results, try a different query or working domain now; "
+                f"Some tool calls above failed or returned empty (up to {retries_left} step(s) left). "
+                "If you still need verified results, try a smarter refined query or different authoritative domain now; "
                 "otherwise answer directly with what succeeded and briefly tell the user what failed."
+            )
+        elif tags["inspect_images"]:
+            hdr_txt = (
+                f"Inspect the loaded image(s) carefully against your anchor reference and the user's request ({retries_left} step(s) left). "
+                "For a person/account: verify exact facial identity & features — reject namesakes, lookalikes, or AI fakes. "
+                "For products, vehicles, characters, or places: verify exact model, variant, design, and authenticity. "
+                "If this was your baseline anchor image, now run a refined search and verify candidates with [INSPECT_IMAGE: https://...]. "
+                "If candidates matched, attach ONLY the verified ones via [ATTACH_IMAGE: https://exact-url | Short Caption]. "
+                "If any candidate did NOT match, do NOT attach it — immediately refine your query/source and inspect better candidates."
+            )
+        elif pass_found_candidate_imgs:
+            hdr_txt = (
+                f"Candidate image URLs returned above ({retries_left} step(s) left). "
+                "If the user asked about a specific person/account, specific product/model/variant, character, or more photos matching a chat/reference image: "
+                "FIRST check/load an anchor ([READ_FILE: file_id] or [INSPECT_IMAGE: ...]) and visually verify top candidate URLs with [INSPECT_IMAGE: https://...] BEFORE attaching. "
+                "For generic non-specific photos or already-verified anchors, attach 1-4 best via [ATTACH_IMAGE: https://exact-url | Short Caption]. Do NOT invent unverified URLs."
             )
         else:
             hdr_txt = (
                 "Results returned above. Answer the user directly now "
-                "(emit [ATTACH_IMAGE: https://exact-url | Short Caption] for 1-4 best verified images if the user wants photos shown). "
-                "Do NOT run unnecessary extra searches."
+                "(only call another tool if critical verification/details are still missing)."
             )
 
         conv_msgs = conv_msgs + [
@@ -5983,7 +6070,7 @@ def _run_non_agent_tool_passes(
         add_out += int(usage_p.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
     reply = _strip_non_agent_status_tags(reply)
-    yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache))
+    yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache, inspected_any))
 
 
 
@@ -6147,11 +6234,12 @@ def api_assistant_send_stream():
             pre_generated_files = []
             media_already_processed = False
             image_cache = {}
+            inspected_any = False
             for kind, payload in _run_non_agent_tool_passes(
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=4, user_query=content, auto_media=auto_media
+                max_passes=6, user_query=content, auto_media=auto_media
             ):
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -6160,7 +6248,7 @@ def api_assistant_send_stream():
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
-                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, _, media_already_processed, image_cache = payload
+                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, _, media_already_processed, image_cache, inspected_any = payload
                     total_in += add_in
                     total_out += add_out
 
@@ -6196,7 +6284,10 @@ def api_assistant_send_stream():
 
             generated_files = list(pre_generated_files or [])
             reply_upper = (reply or "").upper()
-            has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, content)
+            has_web_img_tag = _reply_needs_web_image_processing(
+                reply, discovered_image_urls, content,
+                allow_blind_discovered_fallback=(not inspected_any)
+            )
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
@@ -6208,7 +6299,8 @@ def api_assistant_send_stream():
                     user, chat, reply,
                     discovered_image_urls=discovered_image_urls,
                     user_query=content,
-                    image_cache=image_cache
+                    image_cache=image_cache,
+                    allow_blind_discovered_fallback=(not inspected_any)
                 ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -6646,11 +6738,12 @@ def api_assistant_regenerate_stream(chat_id):
             pre_generated_files = []
             media_already_processed = False
             image_cache = {}
+            inspected_any = False
             for kind, payload in _run_non_agent_tool_passes(
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=4, user_query=last_user_q, auto_media=auto_media
+                max_passes=6, user_query=last_user_q, auto_media=auto_media
             ):
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -6659,7 +6752,7 @@ def api_assistant_regenerate_stream(chat_id):
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
-                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, _, media_already_processed, image_cache = payload
+                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, _, media_already_processed, image_cache, inspected_any = payload
                     in_tok += add_in
                     out_tok += add_out
 
@@ -6691,7 +6784,10 @@ def api_assistant_regenerate_stream(chat_id):
 
             generated_files = list(pre_generated_files or [])
             reply_upper = (reply or "").upper()
-            has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, last_user_q)
+            has_web_img_tag = _reply_needs_web_image_processing(
+                reply, discovered_image_urls, last_user_q,
+                allow_blind_discovered_fallback=(not inspected_any)
+            )
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
                 last_user_txt = ""
@@ -6708,7 +6804,8 @@ def api_assistant_regenerate_stream(chat_id):
                     user, chat, reply,
                     discovered_image_urls=discovered_image_urls,
                     user_query=last_user_q,
-                    image_cache=image_cache
+                    image_cache=image_cache,
+                    allow_blind_discovered_fallback=(not inspected_any)
                 ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
