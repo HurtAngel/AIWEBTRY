@@ -6060,7 +6060,7 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             if cu.lower().startswith(("http://", "https://")) and cu not in prefetch_urls:
                 prefetch_urls.append(cu)
         for dm in direct_img_matches:
-            cu = _clean_extracted_url(dm)
+            cu = _clean_extracted_url(dm.group(1) or "")
             if cu.lower().startswith(("http://", "https://")) and cu not in prefetch_urls:
                 prefetch_urls.append(cu)
 
