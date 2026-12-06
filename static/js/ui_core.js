@@ -932,7 +932,8 @@ function openImg2ImgModal(ctx) {
     I2I_CTX = ctx;
     const modal = document.getElementById("img2imgModal");
     if (!modal) return;
-    document.getElementById("i2iPreviewThumb").src = stripQueryParams(ctx.sourceUrl || "");
+    const rawSrc = ctx.sourceUrl || "";
+    document.getElementById("i2iPreviewThumb").src = /^https?:\/\//i.test(rawSrc) || rawSrc.startsWith("data:") ? rawSrc : stripQueryParams(rawSrc);
     document.getElementById("i2iPrompt").value = "";
     document.getElementById("i2iStrength").value = "0.65";
     document.getElementById("i2iStrengthVal").innerText = "0.65";

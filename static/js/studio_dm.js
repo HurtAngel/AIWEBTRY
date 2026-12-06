@@ -532,10 +532,12 @@ initLightboxZoomGestures();
 
 function openLightbox(url, type, id) {
     const modal = document.getElementById("lightbox");
-    const cleanUrl = stripQueryParams(url);
+    const rawUrl = url || "";
+    const cleanUrl = /^https?:\/\//i.test(rawUrl) || rawUrl.startsWith("data:") ? rawUrl : stripQueryParams(rawUrl);
+    const safeSrc = escapeHtml(cleanUrl);
     document.getElementById("lightboxContent").innerHTML = type === "image"
-        ? `<img id="lightboxZoomTarget" src="${cleanUrl}" draggable="false" class="max-w-full max-h-[78vh] object-contain rounded-2xl border border-white/10 select-none will-change-transform">`
-        : `<video id="lightboxZoomTarget" src="${cleanUrl}" controls autoplay class="max-w-full max-h-[78vh] rounded-2xl border border-white/10 will-change-transform"></video>`;
+        ? `<img id="lightboxZoomTarget" src="${safeSrc}" draggable="false" class="max-w-full max-h-[78vh] object-contain rounded-2xl border border-white/10 select-none will-change-transform">`
+        : `<video id="lightboxZoomTarget" src="${safeSrc}" controls autoplay class="max-w-full max-h-[78vh] rounded-2xl border border-white/10 will-change-transform"></video>`;
     document.getElementById("lightboxDownloadBtn").href = id ? `/api/media/download/${id}` : cleanUrl;
     modal.classList.remove("hidden"); modal.classList.add("flex");
     resetLightboxZoom();

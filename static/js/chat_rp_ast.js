@@ -1037,13 +1037,133 @@ function applyLinePatchBlock(idx, btnEl) {
 
 window.handleInlineImgError = function (imgEl) {
     try {
-        const a = imgEl && imgEl.parentElement;
-        if (!a) return;
-        const alt = (imgEl.dataset && imgEl.dataset.alt) || "Image";
-        const u = (imgEl.dataset && imgEl.dataset.url) || imgEl.getAttribute("src") || "";
-        a.className = "text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all";
-        a.textContent = u ? `${alt} (${u})` : alt;
+        const card = (imgEl && imgEl.closest && imgEl.closest(".inline-img-card")) || (imgEl && imgEl.parentElement);
+        if (!card) return;
+        const alt = (imgEl.dataset && imgEl.dataset.alt) || card.getAttribute("data-alt") || "Image";
+        const u = (imgEl.dataset && imgEl.dataset.url) || card.getAttribute("data-url") || imgEl.getAttribute("src") || "";
+        if (card.tagName === "A") {
+            card.className = "text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all";
+            card.textContent = u ? `${alt} (${u})` : alt;
+            return;
+        }
+        const link = document.createElement("a");
+        link.href = u || "#";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.className = "text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all inline-block my-1";
+        link.textContent = u ? `${alt} (${u})` : alt;
+        card.replaceWith(link);
     } catch (_) {}
+};
+
+window.openInlineMarkdownLightbox = function (imgEl) {
+    const card = imgEl && imgEl.closest && imgEl.closest(".inline-img-card");
+    const u = (card && card.getAttribute("data-local-url")) || (imgEl && imgEl.getAttribute("src")) || (card && card.getAttribute("data-url")) || "";
+    if (!u) return;
+    if (typeof openLightbox === "function") openLightbox(u, "image", "");
+};
+
+window.editInlineMarkdownImg = function (btnEl) {
+    const card = btnEl && btnEl.closest && btnEl.closest(".inline-img-card");
+    const localUrl = (btnEl && btnEl.getAttribute("data-local-url")) || (card && card.getAttribute("data-local-url")) || "";
+    const fid = (btnEl && btnEl.getAttribute("data-fid")) || (card && card.getAttribute("data-fid")) || "";
+    const rawUrl = localUrl || (btnEl && btnEl.getAttribute("data-url")) || (card && card.getAttribute("data-url")) || "";
+    if (!rawUrl || typeof openImg2ImgModal !== "function") return;
+    openImg2ImgModal({ scope: "ast", fileId: fid, sourceUrl: rawUrl });
+};
+
+window.importRemoteImageToAstChat = async function (btnEl) {
+    if (!btnEl) return;
+    const existingFid = btnEl.getAttribute("data-tag-fid") || "";
+    if (existingFid) {
+        toggleRefSessionFile(existingFid);
+        return;
+    }
+    if (!STATE.activeAstChat || !STATE.activeAstChat.id) {
+        alert("Open or send a message in a chat first before tagging images.");
+        return;
+    }
+    const card = btnEl.closest && btnEl.closest(".inline-img-card");
+    const rawUrl = btnEl.getAttribute("data-url") || (card && card.getAttribute("data-url")) || "";
+    const title = btnEl.getAttribute("data-alt") || (card && card.getAttribute("data-alt")) || "Web Image";
+    if (!rawUrl) return;
+
+    const origText = btnEl.textContent || "Tag";
+    btnEl.disabled = true;
+    btnEl.textContent = "...";
+
+    const tryImport = async (payload) => {
+        const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/import-image`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        let data = {};
+        try { data = await res.json(); } catch (_) {}
+        return { res, data };
+    };
+
+    try {
+        let { res, data } = await tryImport({ url: rawUrl, caption: title });
+        if ((!res.ok || !data.success) && card) {
+            const imgEl = card.querySelector("img");
+            if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+                try {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = imgEl.naturalWidth;
+                    canvas.height = imgEl.naturalHeight;
+                    const ctx = canvas.getContext("2d");
+                    if (ctx) {
+                        ctx.drawImage(imgEl, 0, 0);
+                        const dataUrl = canvas.toDataURL("image/png");
+                        if (dataUrl && dataUrl.startsWith("data:image/")) {
+                            ({ res, data } = await tryImport({ url: rawUrl, caption: title, data_url: dataUrl }));
+                        }
+                    }
+                } catch (_) {}
+            }
+        }
+
+        if (!res.ok || !data.success || !data.file || !data.file.file_id) {
+            btnEl.textContent = origText;
+            alert((data && data.error) || "Could not import image into chat.");
+            return;
+        }
+
+        const fid = data.file.file_id;
+        const localUrl = data.media_url || data.file.media_url || "";
+        if (data.chat) {
+            const idx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+            if (idx > -1) STATE.assistant_chats[idx] = data.chat;
+            else STATE.assistant_chats.unshift(data.chat);
+            STATE.activeAstChat = data.chat;
+        } else {
+            if (!Array.isArray(STATE.activeAstChat.session_files)) STATE.activeAstChat.session_files = [];
+            STATE.activeAstChat.session_files.push(data.file);
+        }
+
+        if (!STATE.astReferencedFileIds.includes(fid)) {
+            STATE.astReferencedFileIds.push(fid);
+        }
+
+        btnEl.setAttribute("data-tag-fid", fid);
+        btnEl.setAttribute("title", `Tag to Model (${fid})`);
+        if (card) {
+            card.setAttribute("data-fid", fid);
+            if (localUrl) card.setAttribute("data-local-url", localUrl);
+            const editBtn = card.querySelector('[onclick*="editInlineMarkdownImg"]');
+            if (editBtn) {
+                editBtn.setAttribute("data-fid", fid);
+                if (localUrl) editBtn.setAttribute("data-local-url", localUrl);
+            }
+        }
+        renderAstSessionFilesUI();
+    } catch (e) {
+        btnEl.textContent = origText;
+        alert("Failed to import image.");
+    } finally {
+        btnEl.disabled = false;
+    }
 };
 
 function stripAstInternalTags(rawText, hideIncompleteTail = false) {
@@ -1144,7 +1264,17 @@ function formatInlineMarkdown(text) {
         const idx = codeSlots.length;
         const cleanAlt = alt || "Image";
         codeSlots.push(
-            `<div class="my-2"><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${cleanAlt}" data-alt="${cleanAlt}" data-url="${url}" loading="lazy" class="max-w-full max-h-[380px] rounded-xl border border-white/10 object-contain bg-black/20" onerror="handleInlineImgError(this)"></a></div>`
+            `<div class="inline-img-card my-2 max-w-sm rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col" data-url="${url}" data-alt="${cleanAlt}">` +
+                `<img src="${url}" alt="${cleanAlt}" data-alt="${cleanAlt}" data-url="${url}" loading="lazy" onclick="openInlineMarkdownLightbox(this)" class="w-full max-h-72 object-cover cursor-pointer bg-black/20" onerror="handleInlineImgError(this)">` +
+                `<div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">` +
+                    `<span class="truncate">${cleanAlt}</span>` +
+                    `<div class="flex items-center gap-1 shrink-0">` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>` +
+                        `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Open Original">${ICON.eye}</a>` +
+                    `</div>` +
+                `</div>` +
+            `</div>`
         );
         return `\u0000CODE${idx}\u0000`;
     });
@@ -1363,6 +1493,19 @@ function renderAstSessionFilesUI() {
             }).join("");
         }
     }
+
+    if (typeof document !== "undefined" && document.querySelectorAll) {
+        document.querySelectorAll("[data-tag-fid]").forEach(tagBtn => {
+            const fid = tagBtn.getAttribute("data-tag-fid") || "";
+            const tagged = !!(fid && STATE.astReferencedFileIds.includes(fid));
+            tagBtn.textContent = tagged ? "Tagged" : "Tag";
+            tagBtn.className = "px-2 h-7 rounded-lg text-[11px] font-medium transition border " + (
+                tagged
+                    ? "bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]"
+                    : "border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white"
+            );
+        });
+    }
 }
 
 function renderAstAttachStrip() {
@@ -1491,15 +1634,26 @@ function renderAssistantMessages() {
                     ? "grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl"
                     : "inline-block max-w-sm";
                 parts.push(`<div class="${gridCls}">${genImages.map(g => {
-                    const cleanUrl = stripQueryParams(g.url || "");
+                    const rawGUrl = g.url || "";
+                    const cleanUrl = /^https?:\/\//i.test(rawGUrl) ? rawGUrl : stripQueryParams(rawGUrl);
                     const safeUrl = escapeHtml(cleanUrl).replace(/'/g, "\\'");
-                    const safeFid = escapeHtml(g.file_id || "").replace(/'/g, "\\'");
+                    const sFiles = (STATE.activeAstChat && Array.isArray(STATE.activeAstChat.session_files)) ? STATE.activeAstChat.session_files : [];
+                    const matchedSf = g.file_id
+                        ? sFiles.find(sf => sf.file_id === g.file_id)
+                        : sFiles.find(sf => (g.id && sf.media_id === g.id) || stripQueryParams(sf.media_url || "") === stripQueryParams(cleanUrl));
+                    const effFid = g.file_id || (matchedSf && matchedSf.file_id) || "";
+                    const safeFid = escapeHtml(effFid).replace(/'/g, "\\'");
+                    const isTagged = !!(effFid && STATE.astReferencedFileIds.includes(effFid));
+                    const tagBtnHtml = effFid
+                        ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Tag to Model (${escapeHtml(effFid)})">${isTagged ? 'Tagged' : 'Tag'}</button>`
+                        : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(g.title || "Image")}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>`;
                     return `
                     <div class="rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col">
                         <img src="${cleanUrl}" onclick="openLightbox('${safeUrl}', 'image', '${escapeHtml(g.id)}')" class="w-full max-h-72 object-cover cursor-pointer">
                         <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
                             <span class="truncate">${escapeHtml(g.title || "Generated Image")}</span>
-                            <div class="flex items-center gap-0.5 shrink-0">
+                            <div class="flex items-center gap-1 shrink-0">
+                                ${tagBtnHtml}
                                 <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>
                                 <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
                             </div>
