@@ -3803,6 +3803,24 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
     return {"text": text_out, "images": imgs, "source": source, "error": ""}
 
 
+_FIRECRAWL_QUOTA_CACHE = {"key": "", "until": 0.0}
+
+
+def _is_firecrawl_quota_exhausted(fc_key):
+    if not fc_key:
+        return True
+    return (
+        _FIRECRAWL_QUOTA_CACHE.get("key") == fc_key
+        and time.time() < float(_FIRECRAWL_QUOTA_CACHE.get("until") or 0.0)
+    )
+
+
+def _mark_firecrawl_quota_exhausted(fc_key, status_code):
+    if status_code == 402 and fc_key:
+        _FIRECRAWL_QUOTA_CACHE["key"] = fc_key
+        _FIRECRAWL_QUOTA_CACHE["until"] = time.time() + 900.0
+
+
 def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True):
     """
     Independent Firecrawl web scraping & image extraction tool.
@@ -3815,6 +3833,12 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
         return {"text": "", "images": [], "source": "invalid", "error": "Invalid or restricted URL."}
 
     fc_key = _get_firecrawl_api_key()
+    if _is_firecrawl_quota_exhausted(fc_key):
+        txt_fb, imgs_fb = _fetch_web_data_with_images(clean_url, max_chars=max_chars, include_images=include_images)
+        if txt_fb or imgs_fb:
+            return {"text": txt_fb, "images": imgs_fb, "source": "http_fallback", "error": ""}
+        return {"text": "", "images": [], "source": "failed", "error": "Firecrawl quota exhausted and HTTP fallback returned empty."}
+
     fc_headers = {
         "Authorization": f"Bearer {fc_key}",
         "Content-Type": "application/json",
