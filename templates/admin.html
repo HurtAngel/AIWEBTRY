@@ -191,6 +191,9 @@
                 <span class="text-[#9aa0a6] font-normal hidden sm:inline">Venice</span>
                 <span id="adminVeniceBalance" class="text-white">$--</span>
             </div>
+            <div id="adminPgBadge" class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-xs font-medium flex items-center gap-1.5" title="PostgreSQL Status">
+                <span>DB: --</span>
+            </div>
             <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center gap-1.5 tabular-nums" title="Memory Usage">
                 <span class="text-[#9aa0a6]">RAM</span>
                 <span><span id="ramBadge">0</span> / 512 MB</span>
@@ -684,6 +687,18 @@
                 if (!res.ok) throw new Error("HTTP " + res.status);
                 ADMIN_DATA = await res.json();
                 document.getElementById("ramBadge").innerText = ADMIN_DATA.ram_usage_mb;
+                const pgBadge = document.getElementById("adminPgBadge");
+                if (pgBadge) {
+                    if (ADMIN_DATA.pg_connected) {
+                        pgBadge.className = "px-3 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
+                        pgBadge.innerText = "DB: Neon OK";
+                        pgBadge.title = "Bağlı: " + (ADMIN_DATA.pg_host || "PostgreSQL");
+                    } else {
+                        pgBadge.className = "px-3 h-8 rounded-full bg-red-500/15 border border-red-500/35 text-red-300 text-xs font-medium flex items-center gap-1.5";
+                        pgBadge.innerText = "DB: Geçici Disk!";
+                        pgBadge.title = "PostgreSQL bağlı değil! Veriler deploy'da sıfırlanır. Render DATABASE_URL kontrol edin.";
+                    }
+                }
                 const vb = document.getElementById("adminVeniceBalance");
                 if (vb) {
                     vb.innerText = (ADMIN_DATA.venice_balance !== null && ADMIN_DATA.venice_balance !== undefined)

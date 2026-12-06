@@ -9204,9 +9204,26 @@ def api_admin_state():
         _ADMIN_VENICE_BAL_CACHE["val"] = get_venice_api_balance()
         _ADMIN_VENICE_BAL_CACHE["ts"] = now
 
+    pg_connected = False
+    pg_host = ""
+    if DATABASE_URL:
+        try:
+            pg_host = (urlparse(DATABASE_URL).hostname or "")[:48]
+        except Exception:
+            pg_host = ""
+        c_chk = get_pg_conn(retries=0)
+        if c_chk is not None:
+            pg_connected = True
+            try:
+                c_chk.close()
+            except Exception:
+                pass
+
     return jsonify({
         "ram_usage_mb": get_ram_usage_mb(),
         "ram_limit_mb": 512,
+        "pg_connected": pg_connected,
+        "pg_host": pg_host,
         "db": safe_db,
         "pricing_config": pricing_engine.get_pricing_config(DB),
         "usage_logs": list(reversed(DB.get("usage_logs", [])[-60:])),
