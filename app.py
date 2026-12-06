@@ -2921,6 +2921,13 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "7. Recall / Search / Label Earlier Session Files: `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[SEARCH_FILES: keyword]`, `[LIST_FILES: first 20]`, `[LABEL_FILE: file_id | Clear Title]`.\n"
             "Keep your surrounding text concise and clear."
         )
+    else:
+        base += (
+            "\n\n[AUTO MEDIA GENERATION IS CURRENTLY OFF]\n"
+            "You CANNOT generate AI images, edit images (Img2Img), generate videos, or compile PDFs while Auto Media is OFF. "
+            "NEVER pretend, roleplay, or claim that you are generating an AI image or that an image is 'done'/'ready'. "
+            "If the user asks to generate an AI image, video, or PDF, clearly tell them to enable the Auto Media (⚡) toggle in the top toolbar first."
+        )
 
     if app_mode and local_fs_state is not None:
         base += local_fs_tools.build_local_app_mode_prompt(local_fs_state, active_file=active_file)
@@ -4907,8 +4914,8 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
 
     # Check if user explicitly asked for an image (English or Turkish)
     user_img_verbs = (
-        "generate an image", "generate image", "create an image", "create image",
-        "make an image", "make a picture", "draw ", "draw me", "paint ",
+        "generate an image", "generate image", "generate ai image", "create an image", "create image", "create ai image",
+        "make an image", "make ai image", "make a picture", "draw ", "draw me", "paint ",
         "render an image", "generate a photo", "create a photo", "show me a picture",
         "görsel oluştur", "gorsel olustur", "görseli oluştur", "gorseli olustur",
         "görsel üret", "gorsel uret", "resim çiz", "resim ciz", "resmi çiz", "resmi ciz",
@@ -4931,6 +4938,7 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
         "i've created the image", "i have created the image", "image has been generated",
         "image is ready", "here is the illustration", "here's the illustration",
         "here is a picture", "here's a picture", "generated image:", "image generated",
+        "fresh ai image done", "ai image done", "generating a brand new one", "there she is", "there it is",
         "görseli oluşturdum", "gorseli olusturdum", "görsel oluşturuldu", "gorsel olusturuldu",
         "resmi çizdim", "resmi cizdim", "resmi oluşturdum", "resmi olusturdum",
         "işte görsel", "iste gorsel", "işte resim", "iste resim", "görseliniz hazır", "gorseliniz hazir"
