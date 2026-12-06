@@ -7038,6 +7038,8 @@ def api_assistant_send_stream():
                 if recovered:
                     reply = recovered
                     has_media_tag = True
+            if not auto_media and not generated_files and not has_local_outputs:
+                reply = _append_auto_media_off_notice_if_fake(reply, auto_media=auto_media, has_files=bool(generated_files))
             if (not media_already_processed and has_web_img_tag) or (auto_media and has_media_tag):
                 for kind, payload in process_assistant_auto_media(
                     user, chat, reply,
