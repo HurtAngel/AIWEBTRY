@@ -177,9 +177,9 @@
     <!-- HEADER -->
     <header class="panel-surface min-h-[64px] px-4 lg:px-6 py-2 flex items-center justify-between gap-3 sticky top-0 z-30 border-x-0 border-t-0">
         <div class="flex items-center gap-3 min-w-0">
-            <a href="/" class="icon-btn w-9 h-9 shrink-0" title="Back to App" aria-label="Back to App">
+            <button type="button" onclick="backToMainApp()" class="icon-btn w-9 h-9 shrink-0" title="Back to App" aria-label="Back to App">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="5" y1="12" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-            </a>
+            </button>
             <div class="min-w-0">
                 <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">Aethel // Admin Panel</h1>
                 <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">Pricing &amp; AI Sync, Usage Logs, Users, Keys &amp; Backups</p>
@@ -651,24 +651,51 @@
             }).catch(() => {});
         }
 
-        async function loadAdmin() {
-            const res = await fetch("/api/admin/state");
-            ADMIN_DATA = await res.json();
-            document.getElementById("ramBadge").innerText = ADMIN_DATA.ram_usage_mb;
-            const vb = document.getElementById("adminVeniceBalance");
-            if (vb) {
-                vb.innerText = (ADMIN_DATA.venice_balance !== null && ADMIN_DATA.venice_balance !== undefined)
-                    ? `$${Number(ADMIN_DATA.venice_balance).toFixed(2)}`
-                    : "$--";
+        let _adminFetchCtrl = null;
+        function backToMainApp() {
+            if (_adminFetchCtrl) {
+                try { _adminFetchCtrl.abort(); } catch (_) {}
+                _adminFetchCtrl = null;
             }
+            window.location.replace("/");
+        }
 
-            renderPricingConfig();
-            renderModels();
-            renderUsageLogs();
-            renderUsers();
-            renderAccessKeysAndDevices();
-            renderRamItems();
-            renderSettings();
+        async function loadAdmin() {
+            if (_adminFetchCtrl) {
+                try { _adminFetchCtrl.abort(); } catch (_) {}
+            }
+            const ctrl = new AbortController();
+            _adminFetchCtrl = ctrl;
+            const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 12000);
+            try {
+                const res = await fetch("/api/admin/state?t=" + Date.now(), {
+                    cache: "no-store",
+                    signal: ctrl.signal
+                });
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                ADMIN_DATA = await res.json();
+                document.getElementById("ramBadge").innerText = ADMIN_DATA.ram_usage_mb;
+                const vb = document.getElementById("adminVeniceBalance");
+                if (vb) {
+                    vb.innerText = (ADMIN_DATA.venice_balance !== null && ADMIN_DATA.venice_balance !== undefined)
+                        ? `$${Number(ADMIN_DATA.venice_balance).toFixed(2)}`
+                        : "$--";
+                }
+
+                renderPricingConfig();
+                renderModels();
+                renderUsageLogs();
+                renderUsers();
+                renderAccessKeysAndDevices();
+                renderRamItems();
+                renderSettings();
+            } catch (err) {
+                if (err && err.name === "AbortError") return;
+                console.warn("loadAdmin error:", err);
+            } finally {
+                clearTimeout(timer);
+                if (_adminFetchCtrl === ctrl) _adminFetchCtrl = null;
+            }
         }
 
         let UNCENSORED_CHAIN = [];

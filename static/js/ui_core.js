@@ -1320,6 +1320,94 @@ async function clearUserActivityNow() {
     }
 }
 
+let _lastCreditRefreshAt = 0;
+let _creditRefreshInFlight = false;
+
+function showAppToast(msg, durationMs = 2600) {
+    if (!msg) return;
+    let el = document.getElementById("aethelAppToast");
+    if (!el) {
+        el = document.createElement("div");
+        el.id = "aethelAppToast";
+        el.className = "fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-[#202226]/95 border border-white/15 text-[#eceef1] text-xs font-medium shadow-xl pointer-events-none transition-opacity duration-200 opacity-0";
+        document.body.appendChild(el);
+    }
+    el.textContent = String(msg);
+    el.style.opacity = "1";
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => {
+        el.style.opacity = "0";
+    }, durationMs);
+}
+
+async function refreshCreditsAndState(force = false) {
+    if (!STATE.user || _creditRefreshInFlight) return;
+    const now = Date.now();
+    if (!force && (now - _lastCreditRefreshAt) < 3000) return;
+    _lastCreditRefreshAt = now;
+    _creditRefreshInFlight = true;
+    try {
+        const res = await fetch("/api/user/credit-summary?t=" + now, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.success) return;
+        if (data.is_admin) {
+            STATE.venice_balance = data.venice_balance;
+        } else if (data.credits !== undefined) {
+            STATE.user.credits = data.credits;
+        }
+        renderHeader();
+        const modal = document.getElementById("creditPopoverModal");
+        if (modal && !modal.classList.contains("hidden")) {
+            const balEl = document.getElementById("creditPopBalance");
+            if (balEl && !data.is_admin && data.credits !== undefined) {
+                balEl.innerText = `${Number(data.credits || 0).toLocaleString()} cr`;
+            }
+        }
+    } catch (_) {
+        // Silent retry on next visibility/focus tick
+    } finally {
+        _creditRefreshInFlight = false;
+    }
+}
+
+function _onAppForegroundResume(fromBfcache = false) {
+    if (document.visibilityState === "hidden") return;
+    if (fromBfcache) {
+        const astBtn = document.getElementById("astSendBtn");
+        const rpBtn = document.getElementById("rpSendBtn");
+        if (astBtn) { astBtn.disabled = false; astBtn.innerHTML = ICON.send; }
+        if (rpBtn) { rpBtn.disabled = false; rpBtn.innerHTML = ICON.send; }
+        loadInit();
+        return;
+    }
+    refreshCreditsAndState(false);
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+        _onAppForegroundResume(false);
+    }
+});
+
+window.addEventListener("pageshow", (e) => {
+    _onAppForegroundResume(Boolean(e && e.persisted));
+});
+
+window.addEventListener("focus", () => {
+    _onAppForegroundResume(false);
+});
+
+window.addEventListener("online", () => {
+    refreshCreditsAndState(true);
+});
+
+setInterval(() => {
+    if (document.visibilityState === "visible" && STATE.user) {
+        refreshCreditsAndState(false);
+    }
+}, 30000);
+
 window.addEventListener("pagehide", () => {
     if (STATE.user && STATE.user.save_data_enabled === false) {
         try { localStorage.removeItem("aethel_user_prefs"); } catch (e) {}

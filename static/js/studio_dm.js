@@ -286,25 +286,40 @@ async function generateMedia(type) {
             strength: parseFloat(str || 0.65)
         };
 
-        const res = await fetch("/api/media/generate", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        if (!res.ok || data.error) {
-            alert(data.error || "An error occurred during media generation.");
-            return;
+        let wasBg = (document.visibilityState === "hidden");
+        const _visWatch = () => { if (document.visibilityState === "hidden") wasBg = true; };
+        document.addEventListener("visibilitychange", _visWatch);
+        try {
+            const res = await fetch("/api/media/generate", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                alert(data.error || "An error occurred during media generation.");
+                return;
+            }
+            if (data.media) {
+                STATE.media.unshift(data.media);
+            }
+            if (typeof data.credits !== "undefined") {
+                STATE.user.credits = data.credits;
+            }
+            renderHeader();
+            renderMediaGalleries();
+        } finally {
+            document.removeEventListener("visibilitychange", _visWatch);
         }
-        if (data.media) {
-            STATE.media.unshift(data.media);
-        }
-        if (typeof data.credits !== "undefined") {
-            STATE.user.credits = data.credits;
-        }
-        renderHeader();
-        renderMediaGalleries();
     } catch (err) {
+        if (document.visibilityState === "hidden" || /network|fetch|load failed|aborted/i.test(String(err?.message || ""))) {
+            try {
+                await new Promise(r => setTimeout(r, 500));
+                await loadInit();
+                if (typeof showAppToast === "function") showAppToast("Bağlantı yenilendi");
+                return;
+            } catch (_) {}
+        }
         alert("Server connection lost or timed out: " + err.message);
     } finally {
         btn.disabled = false;

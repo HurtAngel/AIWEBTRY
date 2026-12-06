@@ -216,6 +216,54 @@ async function generateRpSceneImage() {
     }
 }
 
+function _isTransientStreamNetErr(err, wasBackgrounded) {
+    if (wasBackgrounded || document.visibilityState === "hidden") return true;
+    const msg = String((err && err.message) || err || "");
+    const name = String((err && err.name) || "");
+    if (name === "AbortError" || name === "TypeError") {
+        return /network|fetch|load failed|aborted|connection|body|stream|reset|eof/i.test(msg);
+    }
+    return /network error|failed to fetch|load failed|connection lost|err_network/i.test(msg);
+}
+
+async function _recoverAfterBackgroundDisconnect(kind, prevChatId) {
+    if (document.visibilityState === "hidden") {
+        await new Promise(resolve => {
+            const onVis = () => {
+                if (document.visibilityState === "visible") {
+                    document.removeEventListener("visibilitychange", onVis);
+                    resolve();
+                }
+            };
+            document.addEventListener("visibilitychange", onVis);
+            setTimeout(() => { document.removeEventListener("visibilitychange", onVis); resolve(); }, 15000);
+        });
+    }
+    await new Promise(r => setTimeout(r, 450));
+    try {
+        await loadInit();
+        if (kind === "ast" && prevChatId && Array.isArray(STATE.assistant_chats)) {
+            const match = STATE.assistant_chats.find(c => c.id === prevChatId);
+            if (match) {
+                STATE.activeAstChat = match;
+                renderAssistantSidebar();
+                renderAssistantMessages();
+            }
+        } else if (kind === "rp" && prevChatId && Array.isArray(STATE.chats)) {
+            const match = STATE.chats.find(c => c.id === prevChatId);
+            if (match) {
+                STATE.activeRpChat = match;
+                renderRpSidebar();
+                renderRpMessages();
+            }
+        }
+        if (typeof showAppToast === "function") showAppToast("Bağlantı yenilendi");
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 async function sendRpMessage() {
     if (!STATE.activeRpChat) return alert("Please select a character from the sidebar first!");
     const input = document.getElementById("rpInput");
@@ -226,6 +274,7 @@ async function sendRpMessage() {
     btn.disabled = true; btn.innerHTML = ICON.spinner;
 
     const box = document.getElementById("rpMessagesBox");
+    const rpChatId = STATE.activeRpChat.id;
     const tempUserId = "tmp_u_" + Date.now();
     const tempAiId = "tmp_a_" + Date.now();
     STATE.activeRpChat.messages.push({ id: tempUserId, role: "user", content, swipes: [content], active_swipe: 0 });
@@ -252,8 +301,11 @@ async function sendRpMessage() {
     };
 
     let completedCleanly = false;
+    let wasBackgrounded = (document.visibilityState === "hidden");
+    const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
+    document.addEventListener("visibilitychange", _visWatch);
     try {
-        const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/message/stream`, {
+        const res = await fetch(`/api/rp/chats/${rpChatId}/message/stream`, {
             method: "POST", headers: {"Content-Type": "application/json"},
             body: JSON.stringify({ content, model_id: document.getElementById("rpModelSelect").value })
         });
@@ -293,12 +345,20 @@ async function sendRpMessage() {
             if (done) break;
         }
     } catch (err) {
+        if (_isTransientStreamNetErr(err, wasBackgrounded)) {
+            const ok = await _recoverAfterBackgroundDisconnect("rp", rpChatId);
+            if (ok) {
+                completedCleanly = true;
+                return;
+            }
+        }
         if (!streamText) {
             STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
             renderRpMessages();
         }
         alert("Error sending message: " + err.message);
     } finally {
+        document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && streamText) {
             flushRpStreamDom();
         }
@@ -309,6 +369,7 @@ async function sendRpMessage() {
 async function regenerateLastRp() {
     if (!STATE.activeRpChat || !STATE.activeRpChat.messages.length) return;
     const box = document.getElementById("rpMessagesBox");
+    const rpChatId = STATE.activeRpChat.id;
     const msgs = STATE.activeRpChat.messages;
     const lastMsg = msgs[msgs.length - 1];
     const hasTrailingAi = (lastMsg && lastMsg.role === "assistant");
@@ -340,8 +401,11 @@ async function regenerateLastRp() {
     };
 
     let completedCleanly = false;
+    let wasBackgrounded = (document.visibilityState === "hidden");
+    const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
+    document.addEventListener("visibilitychange", _visWatch);
     try {
-        const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/regenerate/stream`, {
+        const res = await fetch(`/api/rp/chats/${rpChatId}/regenerate/stream`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({model_id: document.getElementById("rpModelSelect").value})
@@ -382,8 +446,16 @@ async function regenerateLastRp() {
             if (done) break;
         }
     } catch (err) {
+        if (_isTransientStreamNetErr(err, wasBackgrounded)) {
+            const ok = await _recoverAfterBackgroundDisconnect("rp", rpChatId);
+            if (ok) {
+                completedCleanly = true;
+                return;
+            }
+        }
         alert("Error: " + err.message);
     } finally {
+        document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && STATE.activeRpChat) {
             if (!hasTrailingAi && STATE.activeRpChat.messages.length && String(STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1].id || "").startsWith("tmp_rp_")) {
                 STATE.activeRpChat.messages.pop();
@@ -2052,6 +2124,10 @@ async function runAstStreamFetch(url, bodyObj) {
     };
 
     let completedCleanly = false;
+    const astChatId = STATE.activeAstChat?.id || null;
+    let wasBackgrounded = (document.visibilityState === "hidden");
+    const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
+    document.addEventListener("visibilitychange", _visWatch);
     try {
         const res = await fetch(url, {
             method: "POST",
@@ -2142,8 +2218,16 @@ async function runAstStreamFetch(url, bodyObj) {
             if (done) break;
         }
     } catch (err) {
+        if (_isTransientStreamNetErr(err, wasBackgrounded)) {
+            const ok = await _recoverAfterBackgroundDisconnect("ast", astChatId);
+            if (ok) {
+                completedCleanly = true;
+                return;
+            }
+        }
         alert("Connection error: " + err.message);
     } finally {
+        document.removeEventListener("visibilitychange", _visWatch);
         if (!completedCleanly && STATE.activeAstChat) {
             const msgs = STATE.activeAstChat.messages;
             if (msgs.length) delete msgs[msgs.length - 1]._streamTarget;
