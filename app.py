@@ -9101,17 +9101,20 @@ def api_download_media(media_id):
     return "Dosya bulunamadı.", 404
 
 
+_ADMIN_VENICE_BAL_CACHE = {"ts": 0.0, "val": None}
+
+
 @app.route("/api/admin/state", methods=["GET"])
 @admin_required
 def api_admin_state():
     ram_items = []
-    for cid, c in DB["chats"].items():
-        sz = round(len(json.dumps(c, ensure_ascii=False).encode("utf-8")) / 1024.0, 2)
+    for cid, c in list(DB.get("chats", {}).items())[-30:]:
+        sz = round(len(json.dumps(c, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) / 1024.0, 2)
         ram_items.append({"id": cid, "category": "rp_chat", "size_kb": sz, "label": f"RP: {c.get('title')} ({c.get('user')})"})
-    for aid, a in DB["assistant_chats"].items():
-        sz = round(len(json.dumps(a, ensure_ascii=False).encode("utf-8")) / 1024.0, 2)
+    for aid, a in list(DB.get("assistant_chats", {}).items())[-30:]:
+        sz = round(len(json.dumps(a, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) / 1024.0, 2)
         ram_items.append({"id": aid, "category": "assistant_chat", "size_kb": sz, "label": f"Ast: {a.get('title')} ({a.get('user')})"})
-    for mid, m in DB.get("media", {}).items():
+    for mid, m in list(DB.get("media", {}).items())[-40:]:
         fp = clean_media_path(m.get("file_path", ""))
         ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Media: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
 
@@ -9121,18 +9124,27 @@ def api_admin_state():
         for uname, u in DB.get("users", {}).items()
     }
     enriched_models = [pricing_engine.enrich_model_with_pricing(m, DB) for m in DB.get("models", [])]
-    safe_db = dict(DB)
-    safe_db["users"] = safe_users
-    safe_db["models"] = enriched_models
+    safe_db = {
+        "users": safe_users,
+        "models": enriched_models,
+        "settings": DB.get("settings", {}),
+        "access_keys": DB.get("access_keys", {}),
+        "devices": DB.get("devices", {}),
+    }
+
+    now = time.time()
+    if now - _ADMIN_VENICE_BAL_CACHE["ts"] > 60.0:
+        _ADMIN_VENICE_BAL_CACHE["val"] = get_venice_api_balance()
+        _ADMIN_VENICE_BAL_CACHE["ts"] = now
 
     return jsonify({
         "ram_usage_mb": get_ram_usage_mb(),
         "ram_limit_mb": 512,
         "db": safe_db,
         "pricing_config": pricing_engine.get_pricing_config(DB),
-        "usage_logs": list(reversed(DB.get("usage_logs", [])[-200:])),
+        "usage_logs": list(reversed(DB.get("usage_logs", [])[-60:])),
         "ram_items": ram_items,
-        "venice_balance": get_venice_api_balance()
+        "venice_balance": _ADMIN_VENICE_BAL_CACHE["val"],
     })
 
 

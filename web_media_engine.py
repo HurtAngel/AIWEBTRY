@@ -100,7 +100,7 @@ def img_cache_get(url, ttl_sec=600):
         return val
 
 
-def img_cache_put(url, val, ttl_sec=600, max_entries=64):
+def img_cache_put(url, val, ttl_sec=600, max_entries=24):
     """Store an image tuple in the short-lived TTL RAM cache."""
     if not url or val is None:
         return
