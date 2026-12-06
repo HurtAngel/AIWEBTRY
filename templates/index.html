@@ -387,6 +387,11 @@
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 <span class="hidden sm:inline">Agent</span>
                             </label>
+                            <label class="pill-toggle" title="Uygulama Modu (Cihaz Klasörü + RAM İndirme)">
+                                <input id="astAppMode" type="checkbox" onchange="onAstAppModeToggle(); saveUserPreferences();">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                                <span class="hidden sm:inline">App</span>
+                            </label>
                             <button onclick="toggleAstParams()" class="icon-btn w-8 h-8" title="Model Parameters" aria-label="Parameters">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="1" x2="7" y1="14" y2="14"/><line x1="9" x2="15" y1="8" y2="8"/><line x1="17" x2="23" y1="16" y2="16"/></svg>
                             </button>
@@ -498,8 +503,15 @@
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
                                 <span class="hidden sm:inline">VM</span>
                             </button>
+                            <button onclick="setAstWsView('local')" id="wsTabLocalMedia" class="icon-btn px-2.5 h-8 rounded-lg gap-1.5 text-xs font-medium" title="Uygulama Özel Klasörü & RAM Dosyaları">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                                <span class="hidden sm:inline">Klasör</span>
+                            </button>
                         </div>
                         <div class="flex items-center gap-1">
+                            <button onclick="toggleWorkspaceSearchBar()" class="icon-btn w-8 h-8" title="Ara (Ctrl+F)">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/></svg>
+                            </button>
                             <button onclick="createWorkspaceFile()" class="icon-btn w-8 h-8" title="New File">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                             </button>
@@ -515,12 +527,36 @@
                         </div>
                     </div>
 
+                    <div id="astWsProjectBar" class="hidden px-2.5 py-1.5 border-b border-white/[0.07] flex items-center justify-between gap-2 text-xs bg-[#15161a] shrink-0">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span class="text-[11px] text-[#a8c7fa] font-medium shrink-0">Proje:</span>
+                            <select id="astLocalProjectSelect" onchange="selectLocalProject(this.value)" class="rounded-lg px-2 py-1 text-xs font-mono bg-[#101114] border border-white/10 text-[#eceef1] max-w-[170px] truncate"></select>
+                            <button type="button" onclick="createLocalProjectPrompt()" class="px-2 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium shrink-0">+ Klasör</button>
+                            <button type="button" onclick="deleteCurrentLocalProject()" class="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-[11px] font-medium shrink-0">Sil</button>
+                        </div>
+                        <button type="button" id="astLocalFolderBtn" onclick="AethelLocalFS.bindOrOpenOsFolder().then(()=>refreshLocalProjectsUi())" class="px-2 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#9aa0a6] hover:text-white text-[11px] shrink-0">Klasör Seç/Aç</button>
+                    </div>
+
+                    <div id="astWsSearchBar" class="hidden px-2.5 py-2 border-b border-white/[0.08] bg-[#16171c] space-y-1.5 shrink-0">
+                        <div class="flex items-center gap-1.5">
+                            <input id="astWsSearchInput" type="text" oninput="runWorkspaceKeywordSearch()" onkeydown="if(event.key==='Escape')toggleWorkspaceSearchBar(false);" placeholder="Ctrl+F kelime veya regex: ara..." class="flex-1 rounded-lg px-2.5 py-1 text-xs font-mono bg-[#0f1013] border border-white/10 text-white outline-none">
+                            <button type="button" id="astWsSearchScopeBtn" onclick="toggleWorkspaceSearchScope()" class="px-2 py-1 rounded-lg bg-[#202226] text-[11px] text-[#a8c7fa] font-medium shrink-0">Tüm Dosyalar</button>
+                            <span id="astWsSearchCount" class="text-[11px] text-[#9aa0a6] tabular-nums shrink-0">0 eşleşme</span>
+                            <button type="button" onclick="toggleWorkspaceSearchBar(false)" class="icon-btn w-6 h-6 shrink-0" title="Kapat">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                            </button>
+                        </div>
+                        <div id="astWsSearchResults" class="hidden max-h-36 overflow-y-auto space-y-0.5 border-t border-white/[0.06] pt-1"></div>
+                    </div>
+
                     <div id="astWsFileTabs" class="px-2.5 py-1.5 border-b border-white/[0.07] flex items-center gap-1.5 overflow-x-auto scrollbar-hide shrink-0 bg-[#121316]"></div>
 
                     <div id="astWsEditorWrap" class="flex-1 min-h-0 flex overflow-hidden bg-[#121316]">
                         <pre id="astWsLineNumbers" class="m-0 py-3 px-2.5 text-right font-mono text-[12.5px] leading-[1.6] text-[#555a63] bg-[#141518] border-r border-white/[0.07] select-none overflow-hidden min-w-[2.75rem]">1</pre>
                         <textarea id="astWsEditor" spellcheck="false" oninput="onWorkspaceEditorInput()" onscroll="syncWorkspaceLineScroll()" placeholder="Select or create file..." class="composer-input flex-1 w-full h-full p-3 font-mono text-[12.5px] leading-[1.6] text-[#eceef1] resize-none whitespace-pre overflow-auto"></textarea>
                     </div>
+
+                    <div id="astWsLocalMediaWrap" class="hidden flex-1 min-h-0 flex flex-col bg-[#121316]"></div>
 
                     <div id="astVmOutputWrap" class="hidden border-t border-white/[0.08] bg-[#0e0f11] p-3 max-h-52 overflow-y-auto shrink-0 font-mono text-xs space-y-2">
                         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9aa0a6] border-b border-white/[0.07] pb-2">
@@ -1331,8 +1367,9 @@
         </div>
     </div>
 
-        <script src="/static/js/ui_core.js?v=20261205e"></script>
-    <script src="/static/js/chat_rp_ast.js?v=20261205e"></script>
-    <script src="/static/js/studio_dm.js?v=20261205e"></script>
+        <script src="/static/js/ui_core.js?v=20261206a"></script>
+    <script src="/static/js/local_app_mode.js?v=20261206a"></script>
+    <script src="/static/js/chat_rp_ast.js?v=20261206a"></script>
+    <script src="/static/js/studio_dm.js?v=20261206a"></script>
 </body>
 </html>

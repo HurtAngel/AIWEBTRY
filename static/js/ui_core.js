@@ -391,6 +391,17 @@ async function loadInit() {
         if (!STATE.activeAstChat && STATE.assistant_chats.length > 0) selectAstChat(STATE.assistant_chats[0].id);
         else renderAssistantMessages();
 
+        if (typeof AethelLocalFS !== "undefined") {
+            AethelLocalFS.init().then(() => {
+                if (document.getElementById("astAppMode")?.checked && typeof onAstAppModeToggle === "function") {
+                    onAstAppModeToggle();
+                } else if (typeof refreshLocalProjectsUi === "function") {
+                    refreshLocalProjectsUi();
+                }
+                if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
+            }).catch(() => {});
+        }
+
         if (STATE.user && STATE.user.needs_recovery_key && !STATE._recoveryKeyPrompted) {
             STATE._recoveryKeyPrompted = true;
             openMissingRecoveryKeyModal();
@@ -669,6 +680,12 @@ function applyUserPreferences() {
     if (typeof prefs.ast_agent_mode === "boolean" && document.getElementById("astAgentMode")) {
         document.getElementById("astAgentMode").checked = prefs.ast_agent_mode;
     }
+    if (document.getElementById("astAppMode")) {
+        const hasPref = (typeof prefs.ast_app_mode === "boolean");
+        const appOn = hasPref ? prefs.ast_app_mode : (typeof AethelLocalFS !== "undefined" && AethelLocalFS.isNativeAppEnv());
+        document.getElementById("astAppMode").checked = appOn;
+        STATE.astAppMode = appOn;
+    }
     syncModelPickerButtons();
 }
 
@@ -683,7 +700,8 @@ function saveUserPreferences() {
         ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
         ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),
         ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked),
-        ast_agent_mode: Boolean(document.getElementById("astAgentMode")?.checked)
+        ast_agent_mode: Boolean(document.getElementById("astAgentMode")?.checked),
+        ast_app_mode: Boolean(document.getElementById("astAppMode")?.checked)
     };
     try { localStorage.setItem("aethel_user_prefs", JSON.stringify(prefs)); } catch (e) {}
     if (STATE.user) STATE.user.preferences = prefs;

@@ -17,13 +17,14 @@ from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from urllib.parse import urlparse, urljoin, parse_qs
-from flask import Flask, render_template, request, jsonify, session, send_file, send_from_directory, Response, make_response
+from flask import Flask, render_template, request, jsonify, session, send_file, send_from_directory, Response, make_response, stream_with_context
 from dotenv import load_dotenv
 
 import security_utils
 import pricing_engine
 import attachment_store
 import pdf_engine
+import local_fs_tools
 
 try:
     import psycopg2
@@ -2028,7 +2029,7 @@ def api_update_preferences():
     prefs = user.setdefault("preferences", {})
     allowed_keys = (
         "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
-        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode", "ast_context_limit",
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode", "ast_app_mode", "ast_context_limit",
         "default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations"
     )
     for k in allowed_keys:
@@ -2835,7 +2836,7 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None):
     platform_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
@@ -2918,6 +2919,9 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "Keep your surrounding text concise and clear."
         )
 
+    if app_mode and local_fs_state is not None:
+        base += local_fs_tools.build_local_app_mode_prompt(local_fs_state, active_file=active_file)
+
     if not code_mode:
         return base
 
@@ -2949,7 +2953,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     )
 
     files_ctx = ""
-    if isinstance(workspace_files, dict) and workspace_files:
+    if not app_mode and isinstance(workspace_files, dict) and workspace_files:
         parts = ["\n\n[MEVCUT ÇALIŞMA ALANI DOSYALARI (SATIR NUMARALI)]"]
         for fpath, fcontent in list(workspace_files.items())[:15]:
             lines = str(fcontent or "").splitlines()
@@ -5317,6 +5321,7 @@ def _clean_agent_final_text(text):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
+    out = local_fs_tools.strip_local_fs_and_relay_tags(out)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
 
@@ -5328,6 +5333,7 @@ def _strip_non_agent_status_tags(text):
     for full_tag, _, _ in list(_iter_tool_tag_matches(out, ("STATUS", "HEADLINE", "ERROR_REPORT", "REPORT"))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
+    out = local_fs_tools.strip_local_fs_and_relay_tags(out)
     out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
 
@@ -5344,7 +5350,9 @@ def _detect_hallucinated_media_attachment(
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "FIRECRAWL_SCRAPE", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
-        "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE", "READ_FILE"
+        "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE", "READ_FILE",
+        "FETCH_MEDIA", "DOWNLOAD_FILE", "RELAY_MEDIA", "ATTACH_VIDEO", "ATTACH_FILE",
+        "FS_WRITE", "FS_PATCH", "FS_SEARCH", "FS_READ", "FS_LIST", "FS_MKDIR", "FS_DELETE"
     ))):
         return None
     if re.search(r'!\[[^\]]*\]\(https?://[^)]+\)|https?://[^\s<>"\'\)\]]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s<>"\'\)\]]*)?', reply, re.IGNORECASE):
@@ -5429,7 +5437,8 @@ def _apply_goal_updates(goals_list, raw_json_str):
 def run_assistant_agent_loop(
     user, chat, prompt_msgs, model_obj,
     temperature=None, max_tokens=None, venice_override=None,
-    auto_media=False, image_detail="auto", user_query_text=""
+    auto_media=False, image_detail="auto", user_query_text="",
+    app_mode=False, local_fs_state=None
 ):
     """
     Dynamic Autonomous Agentic Loop:
@@ -5568,6 +5577,13 @@ def run_assistant_agent_loop(
         # Check explicit [FINAL_ANSWER] or tolerant autonomous tool triggers
         has_final_tag = bool(re.search(r'\[FINAL_ANSWER\]', step_reply, re.IGNORECASE))
         tags = _extract_tool_tags(step_reply)
+        lfs_parsed = (
+            local_fs_tools.extract_local_fs_and_relay_tags(step_reply)
+            if (app_mode and local_fs_state is not None)
+            else {}
+        )
+        has_lfs_code = local_fs_tools.has_fs_code_tags(lfs_parsed)
+        lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
         image_searches = tags["image_searches"]
         firecrawl_urls = tags["firecrawl_urls"]
         web_searches = tags["web_searches"]
@@ -5576,18 +5592,36 @@ def run_assistant_agent_loop(
         read_files = tags["read_files"]
         read_memories = tags["read_memories"]
         has_discovery_tools = bool(
-            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images or read_files or read_memories
+            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images or read_files or read_memories or has_lfs_code
         )
         has_web_img_tag = _reply_needs_web_image_processing(
             step_reply, discovered_image_urls if has_final_tag else None, u_txt_ref,
             allow_blind_discovered_fallback=(not inspected_any)
         )
-        has_media_tag = has_web_img_tag or any(
+        has_media_tag = has_web_img_tag or bool(lfs_fetch_medias) or any(
             tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")
         )
 
         if (has_final_tag and not has_discovery_tools) or (not has_discovery_tools and not has_media_tag) or step == max_steps:
-            candidate = _clean_agent_final_text(step_reply)
+            candidate_raw = step_reply
+            cand_lfs = local_fs_tools.extract_local_fs_and_relay_tags(candidate_raw) if (app_mode and local_fs_state is not None) else {}
+            cand_fms = (cand_lfs.get("fetch_medias") or []) if isinstance(cand_lfs, dict) else []
+            if app_mode and local_fs_state is not None and cand_fms:
+                for mu, mtitle in cand_fms[:4]:
+                    state["headline"] = f"Medya cihaz belleğine yönlendiriliyor: {mu[:45]}..."
+                    yield _emit_state()
+                    rmeta, rerr = local_fs_tools.probe_remote_media_meta(
+                        mu, suggested_title=mtitle,
+                        requests_mod=requests, safe_url_fn=_is_safe_public_url,
+                        referer_fn=_resolve_image_referer
+                    )
+                    if rmeta:
+                        local_fs_state.setdefault("relay_files", []).append(rmeta)
+                        yield ("local_relay_file", rmeta)
+                        _push_log(step, "tool", f"RAM yönlendirme: {rmeta.get('filename')}", mu)
+                    else:
+                        _push_log(step, "error", "Uzak dosya/medya alınamadı", f"{mu} ({rerr or ''})")
+            candidate = _clean_agent_final_text(candidate_raw)
             cand_up = candidate.upper()
             cand_has_web_img = _reply_needs_web_image_processing(
                 candidate, discovered_image_urls, u_txt_ref,
@@ -5778,6 +5812,34 @@ def run_assistant_agent_loop(
                     obs_texts.append(f"[READ_FILE '{rfid}']: File ID not found.")
                     _push_log(step, "error", "Dosya ID bulunamadı", rfid)
 
+        if app_mode and local_fs_state is not None and has_lfs_code:
+            state["headline"] = "Cihaz klasörü analiz ediliyor / güncelleniyor..."
+            yield _emit_state()
+            obs_lfs, new_ops, lfs_fail = local_fs_tools.execute_local_fs_tools(local_fs_state, lfs_parsed)
+            for l_op in new_ops:
+                yield ("local_fs_op", l_op)
+            if obs_lfs:
+                obs_texts.extend(obs_lfs)
+                _push_log(step, "error" if lfs_fail else "tool", "Cihaz klasörü aracı çalıştı", "; ".join(x.splitlines()[0][:55] for x in obs_lfs[:3]))
+
+        if app_mode and local_fs_state is not None and lfs_fetch_medias:
+            for mu, mtitle in lfs_fetch_medias[:4]:
+                state["headline"] = f"Medya cihaz belleğine yönlendiriliyor: {mu[:45]}..."
+                yield _emit_state()
+                rmeta, rerr = local_fs_tools.probe_remote_media_meta(
+                    mu, suggested_title=mtitle,
+                    requests_mod=requests, safe_url_fn=_is_safe_public_url,
+                    referer_fn=_resolve_image_referer
+                )
+                if rmeta:
+                    local_fs_state.setdefault("relay_files", []).append(rmeta)
+                    yield ("local_relay_file", rmeta)
+                    obs_texts.append(f"[FETCH_MEDIA '{mu}']: Ready and relaying '{rmeta.get('filename')}' ({rmeta.get('kind')}) to device RAM.")
+                    _push_log(step, "tool", f"RAM yönlendirme: {rmeta.get('filename')}", mu)
+                else:
+                    obs_texts.append(f"[FETCH_MEDIA '{mu}' FAILED]: {rerr or 'Unavailable'}")
+                    _push_log(step, "error", "Uzak dosya/medya alınamadı", f"{mu} ({rerr or ''})")
+
         if (auto_media and has_media_tag) or _reply_needs_web_image_processing(step_reply, None, ""):
             wants_pdf = "GENERATE_PDF" in step_reply.upper()
             wants_img = any(t in step_reply.upper() for t in ("GENERATE_IMAGE", "EDIT_IMAGE", "GENERATE_VIDEO"))
@@ -5871,15 +5933,17 @@ def run_assistant_agent_loop(
 def _run_non_agent_tool_passes(
     user, chat, prompt_msgs, initial_reply, active_model,
     temperature=None, max_tokens=None, venice_override=None,
-    image_detail="auto", max_passes=6, user_query="", auto_media=False
+    image_detail="auto", max_passes=6, user_query="", auto_media=False,
+    app_mode=False, local_fs_state=None
 ):
     """
     Quiet Multi-Pass Tool Executor for Normal Mode and Regenerate.
     - Never acts agentic on normal messages; runs anchor-first visual verification when
-      searching specific subjects (people/accounts/products/characters/etc.) and retries
-      when tools fail or visual verification rejects candidates (up to max_passes=6).
+      searching specific subjects (people/accounts/products/characters/etc.), executes
+      on-device App Mode folder tools ([FS_*], [FETCH_MEDIA]), and retries on failures.
     - Caches full-res bytes from [INSPECT_IMAGE] for instant [ATTACH_IMAGE] reuse.
-    Yields: ("status", str) | ("reset_stream", True) | ("delta", str)
+    Yields: ("status", str) | ("local_fs_op", dict) | ("local_relay_file", dict)
+         | ("reset_stream", True) | ("delta", str)
          | ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache, inspected_any))
     """
     reply = initial_reply
@@ -5896,6 +5960,7 @@ def _run_non_agent_tool_passes(
     media_already_processed = False
     inspected_any = False
     attach_retries = 0
+    fetch_media_retries = 0
     had_discovery_in_turn = False
     hallucination_retries = 0
 
@@ -5910,10 +5975,76 @@ def _run_non_agent_tool_passes(
         retries_left = (max_passes - 1) - pass_idx
 
         tags = _extract_tool_tags(reply)
-        has_discovery = any(tags.values())
+        lfs_parsed = (
+            local_fs_tools.extract_local_fs_and_relay_tags(reply)
+            if (app_mode and local_fs_state is not None)
+            else {}
+        )
+        has_lfs_code = local_fs_tools.has_fs_code_tags(lfs_parsed)
+        lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
+        has_discovery = any(tags.values()) or has_lfs_code
 
         if not has_discovery:
             attach_hits = list(_iter_tool_tag_matches(reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
+
+            if lfs_fetch_medias and app_mode and local_fs_state is not None:
+                fm_ok = 0
+                fm_failed = []
+                for mu, mtitle in lfs_fetch_medias[:4]:
+                    yield ("status", "Medya/dosya cihaz belleğine yönlendiriliyor...")
+                    rmeta, rerr = local_fs_tools.probe_remote_media_meta(
+                        mu, suggested_title=mtitle,
+                        requests_mod=requests, safe_url_fn=_is_safe_public_url,
+                        referer_fn=_resolve_image_referer
+                    )
+                    if rmeta:
+                        local_fs_state.setdefault("relay_files", []).append(rmeta)
+                        yield ("local_relay_file", rmeta)
+                        fm_ok += 1
+                    else:
+                        fm_failed.append(f"{mu[:65]} -> {rerr or 'Unavailable'}")
+
+                reply = local_fs_tools.strip_local_fs_and_relay_tags(reply)
+                if fm_ok == 0 and fm_failed and not attach_hits and retries_left > 0 and fetch_media_retries < 3:
+                    fetch_media_retries += 1
+                    yield ("status", f"Medya kaynağı engellendi — alternatif deneniyor ({fetch_media_retries}/3)...")
+                    fm_retry_prompt = (
+                        f"[FETCH_MEDIA FAILED — {retries_left} step(s) left]\n"
+                        f"Could not reach/relay URL(s): {'; '.join(fm_failed)}\n"
+                        "Do NOT reuse broken URLs. Briefly tell the user if needed and try [WEB_SEARCH: ...] or [FIRECRAWL_SCRAPE: https://...] for direct downloadable media links."
+                    )
+                    conv_msgs = conv_msgs + [
+                        {"role": "assistant", "content": reply},
+                        {"role": "user", "content": fm_retry_prompt}
+                    ]
+                    usage_fm = {}
+                    meta_fm = {"used_model": active_model}
+                    parts_fm = []
+                    yield ("reset_stream", True)
+                    for delta_fm in _stream_llm_with_vision_fallback(
+                        conv_msgs, active_model,
+                        temperature=temperature, max_tokens=max_tokens,
+                        venice_params_override=venice_override,
+                        usage_out=usage_fm, meta_out=meta_fm
+                    ):
+                        if meta_fm.get("needs_reset"):
+                            meta_fm["needs_reset"] = False
+                            parts_fm.clear()
+                            yield ("reset_stream", True)
+                        parts_fm.append(delta_fm)
+                        yield ("delta", delta_fm)
+                    active_model = meta_fm.get("used_model") or active_model
+                    reply = sanitize_model_leak(strip_thinking_tags("".join(parts_fm))).strip()
+                    add_in += int(usage_fm.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
+                    add_out += int(usage_fm.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+                    continue
+
+                if fm_failed and not attach_hits:
+                    if not any(k in reply.lower() for k in ("indirilemedi", "eklenemedi", "failed", "unreachable", "blocked")):
+                        reply = (reply + f"\n\n*(Not: {len(fm_failed)} uzak dosya/medya kaynağına erişilemedi.)*").strip()
+                if not attach_hits:
+                    break
+
             if not attach_hits:
                 halluc_reason = _detect_hallucinated_media_attachment(
                     reply,
@@ -6170,23 +6301,58 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
                 loaded_any = True
 
+        if app_mode and local_fs_state is not None and has_lfs_code:
+            yield ("status", "Cihaz klasörü analiz ediliyor / güncelleniyor...")
+            obs_lfs, new_ops, lfs_fail = local_fs_tools.execute_local_fs_tools(local_fs_state, lfs_parsed)
+            for l_op in new_ops:
+                yield ("local_fs_op", l_op)
+            for ob_t in obs_lfs:
+                tool_parts.append({"type": "text", "text": ob_t})
+            if lfs_fail:
+                pass_had_failures = True
+            if obs_lfs:
+                loaded_any = True
+
+        if app_mode and local_fs_state is not None and lfs_fetch_medias:
+            for mu, mtitle in lfs_fetch_medias[:4]:
+                key = ("fm", mu)
+                if key in executed_keys:
+                    continue
+                executed_keys.add(key)
+                yield ("status", "Medya/dosya cihaz belleği için hazırlanıyor...")
+                rmeta, rerr = local_fs_tools.probe_remote_media_meta(
+                    mu, suggested_title=mtitle,
+                    requests_mod=requests, safe_url_fn=_is_safe_public_url,
+                    referer_fn=_resolve_image_referer
+                )
+                if rmeta:
+                    local_fs_state.setdefault("relay_files", []).append(rmeta)
+                    yield ("local_relay_file", rmeta)
+                    tool_parts.append({"type": "text", "text": f"[FETCH_MEDIA '{mu}']: Verified and relaying '{rmeta.get('filename')}' ({rmeta.get('kind')}) straight to device RAM (zero server storage)."})
+                else:
+                    pass_had_failures = True
+                    tool_parts.append({"type": "text", "text": f"[FETCH_MEDIA '{mu}' FAILED]: {rerr or 'Unavailable'}"})
+                loaded_any = True
+
         if not loaded_any:
             break
         had_discovery_in_turn = True
 
-        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"]):
+        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"] or has_lfs_code):
             yield ("status", "Reading memory / session file...")
+
+        has_lfs_reads = bool(has_lfs_code and (lfs_parsed.get("fs_searches") or lfs_parsed.get("fs_reads") or lfs_parsed.get("fs_lists")))
+        has_lfs_writes = bool(has_lfs_code and (lfs_parsed.get("fs_writes") or lfs_parsed.get("fs_patches") or lfs_parsed.get("fs_mkdirs") or lfs_parsed.get("fs_deletes")))
 
         if retries_left <= 0:
             hdr_txt = (
                 "Tool pass complete. Do NOT emit discovery tool tags again. "
-                "Attach ONLY visually verified matches via [ATTACH_IMAGE: https://exact-url | Short Caption] if ready, "
-                "or honestly explain any failed/unverified results without guessing or attaching wrong photos."
+                "Reply cleanly to the user with what was completed/verified, or honestly note any failed sources."
             )
         elif pass_had_failures:
             hdr_txt = (
                 f"Some tool calls above failed or returned empty (up to {retries_left} step(s) left). "
-                "If you still need verified results, try a smarter refined query or different authoritative domain now; "
+                "If you still need verified results, try a smarter refined query or different authoritative domain/path now; "
                 "otherwise answer directly with what succeeded and briefly tell the user what failed."
             )
         elif tags["inspect_images"]:
@@ -6197,6 +6363,17 @@ def _run_non_agent_tool_passes(
                 "If this was your baseline anchor image, now run a refined search and verify candidates with [INSPECT_IMAGE: https://...]. "
                 "If candidates matched, attach ONLY the verified ones via [ATTACH_IMAGE: https://exact-url | Short Caption]. "
                 "If any candidate did NOT match, do NOT attach it — immediately refine your query/source and inspect better candidates."
+            )
+        elif has_lfs_reads and not has_lfs_writes:
+            hdr_txt = (
+                f"Local device folder search/read output returned above ({retries_left} step(s) left). "
+                "Inspect the exact lines and apply targeted edits via [FS_PATCH: path]...[/FS_PATCH], create/update files via [FS_WRITE: path]...[/FS_WRITE], "
+                "or answer the user directly."
+            )
+        elif has_lfs_writes:
+            hdr_txt = (
+                "Local device folder edits above have been applied and synced to the user's device. "
+                "Give a clear, concise summary to the user (or inspect/patch more files only if further changes are still needed — do NOT rewrite files already saved)."
             )
         elif pass_found_candidate_imgs:
             hdr_txt = (
@@ -6258,14 +6435,23 @@ def api_assistant_send_stream():
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
     agent_mode = bool(data.get("agent_mode", False))
+    app_mode = bool(data.get("app_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 32768)
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
+    local_fs_state = None
+    if app_mode:
+        local_fs_state = local_fs_tools.init_local_fs_state(
+            data.get("local_project_name"),
+            data.get("local_project_list"),
+            data.get("local_project_files"),
+        )
+        workspace_files = None
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and (code_mode or agent_mode):
+    if max_tokens is None and (code_mode or agent_mode or app_mode):
         max_tokens = 4096
 
     if not content and not attachments and not referenced_file_ids:
@@ -6295,11 +6481,11 @@ def api_assistant_send_stream():
             "title": str(title_src)[:32],
             "messages": [],
             "session_files": [],
-            "workspace_files": workspace_files or {},
+            "workspace_files": (workspace_files or {}) if not app_mode else {},
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }
         DB["assistant_chats"][chat_id] = chat
-    elif workspace_files is not None:
+    elif workspace_files is not None and not app_mode:
         chat["workspace_files"] = workspace_files
 
     api_user_content = prepare_assistant_turn_payload(
@@ -6309,12 +6495,14 @@ def api_assistant_send_stream():
     )
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
-        workspace_files=chat.get("workspace_files") or workspace_files,
+        workspace_files=(None if app_mode else (chat.get("workspace_files") or workspace_files)),
         active_file=active_file,
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
         auto_media=auto_media,
-        chat=chat
+        chat=chat,
+        app_mode=app_mode,
+        local_fs_state=local_fs_state
     )
     if web_search:
         ws_ctx = build_web_search_context(content)
@@ -6343,19 +6531,33 @@ def api_assistant_send_stream():
                     user, chat, prompt_msgs, model_obj,
                     temperature=temperature, max_tokens=max_tokens,
                     venice_override=venice_override, auto_media=auto_media,
-                    image_detail=image_detail, user_query_text=content
+                    image_detail=image_detail, user_query_text=content,
+                    app_mode=app_mode, local_fs_state=local_fs_state
                 ):
                     if kind == "agent_state":
                         yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "local_fs_op":
+                        yield f"data: {json.dumps({'local_fs_op': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "local_relay_file":
+                        yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
                         reply, generated_files, total_in, total_out, active_model, agent_trace = payload
 
-                if not (reply or "").strip() and not generated_files:
+                if app_mode and local_fs_state is not None:
+                    for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
+                        yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
+                has_local_ag = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+                if not (reply or "").strip() and not generated_files and not has_local_ag:
                     chat["messages"].pop()
                     yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                     return
+                if not (reply or "").strip() and local_fs_state:
+                    if local_fs_state.get("relay_files"):
+                        reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                    elif local_fs_state.get("ops"):
+                        reply = "Cihaz klasörü güncellendi."
 
                 if reply:
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
@@ -6371,6 +6573,8 @@ def api_assistant_send_stream():
                 msg_obj = {"role": "assistant", "content": reply}
                 if generated_files:
                     msg_obj["generated_files"] = generated_files
+                if local_fs_state and local_fs_state.get("relay_files"):
+                    msg_obj["local_relay_files"] = local_fs_state["relay_files"]
                 if agent_trace:
                     msg_obj["agent_trace"] = agent_trace
                 chat["messages"].append(msg_obj)
@@ -6409,10 +6613,15 @@ def api_assistant_send_stream():
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=6, user_query=content, auto_media=auto_media
+                max_passes=6, user_query=content, auto_media=auto_media,
+                app_mode=app_mode, local_fs_state=local_fs_state
             ):
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "local_fs_op":
+                    yield f"data: {json.dumps({'local_fs_op': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "local_relay_file":
+                    yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
@@ -6439,7 +6648,8 @@ def api_assistant_send_stream():
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
-            if not reply and not pre_generated_files:
+            has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+            if not reply and not pre_generated_files and not has_local_outputs:
                 chat["messages"].pop()
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
@@ -6459,7 +6669,7 @@ def api_assistant_send_stream():
                 allow_blind_discovered_fallback=(not inspected_any)
             )
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
+            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files and not has_local_outputs:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
                 if recovered:
                     reply = recovered
@@ -6479,10 +6689,20 @@ def api_assistant_send_stream():
                         generated_files.extend(extra_files)
                 new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
 
+            if app_mode and local_fs_state is not None:
+                for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
+                    yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
             reply = _strip_non_agent_status_tags(reply)
+            if not reply and local_fs_state:
+                if local_fs_state.get("relay_files"):
+                    reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                elif local_fs_state.get("ops"):
+                    reply = "Cihaz klasörü güncellendi."
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
+            if local_fs_state and local_fs_state.get("relay_files"):
+                msg_obj["local_relay_files"] = local_fs_state["relay_files"]
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
@@ -6745,6 +6965,99 @@ def api_assistant_import_image(chat_id):
     })
 
 
+@app.route("/api/assistant/relay-download", methods=["GET", "POST"])
+@login_required
+def api_assistant_relay_download():
+    """
+    Zero-storage streaming proxy: relays remote video/PDF/audio/files straight to
+    device RAM or download without writing any file bytes to server disk or DB.
+    """
+    body = request.get_json(silent=True) or {}
+    raw_url = (request.args.get("url") or body.get("url") or "").strip()
+    req_filename = (request.args.get("filename") or body.get("filename") or "").strip()
+    as_attach = str(request.args.get("download") or body.get("download") or "").lower() in ("1", "true", "yes")
+
+    clean_url = _clean_extracted_url(raw_url)
+    if not clean_url or not _is_safe_public_url(clean_url):
+        return jsonify({"error": "Invalid or restricted media URL."}), 400
+
+    MAX_RELAY_BYTES = 150 * 1024 * 1024
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    site_ref = _resolve_image_referer(clean_url)
+    attempts = []
+    if site_ref:
+        attempts.append({"User-Agent": ua, "Accept": "*/*", "Referer": site_ref})
+    attempts.append({"User-Agent": ua, "Accept": "*/*"})
+
+    upstream_resp = None
+    last_status = 502
+    last_err = "Could not connect to upstream source."
+    for hdrs in attempts:
+        try:
+            r = requests.get(clean_url, headers=hdrs, stream=True, timeout=(12, 60), allow_redirects=True)
+            if r.status_code in (200, 206):
+                upstream_resp = r
+                break
+            last_status = r.status_code
+            last_err = f"Upstream returned HTTP {r.status_code}."
+            r.close()
+            if r.status_code not in (401, 403):
+                break
+        except Exception as e:
+            last_err = sanitize_user_error(e)
+
+    if upstream_resp is None:
+        return jsonify({"error": last_err}), 403 if last_status in (401, 403) else 502
+
+    final_url = str(getattr(upstream_resp, "url", "") or clean_url)
+    if not _is_safe_public_url(final_url):
+        try:
+            upstream_resp.close()
+        except Exception:
+            pass
+        return jsonify({"error": "Redirect destination blocked by security policy."}), 400
+
+    ctype = str(upstream_resp.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()
+    cl_hdr = str(upstream_resp.headers.get("Content-Length") or "").strip()
+    if cl_hdr.isdigit() and int(cl_hdr) > MAX_RELAY_BYTES:
+        try:
+            upstream_resp.close()
+        except Exception:
+            pass
+        return jsonify({"error": "Remote file exceeds 150 MB relay limit."}), 413
+
+    out_name = os.path.basename(req_filename) if req_filename else ""
+    if not out_name:
+        out_name = os.path.basename(urlparse(final_url).path or "") or "aethel_media.bin"
+    safe_disp_name = re.sub(r'["\\\r\n;]+', "_", out_name)[:120] or "aethel_media.bin"
+
+    def _stream_chunks():
+        sent = 0
+        try:
+            for chunk in upstream_resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                sent += len(chunk)
+                if sent > MAX_RELAY_BYTES:
+                    break
+                yield chunk
+        finally:
+            try:
+                upstream_resp.close()
+            except Exception:
+                pass
+
+    disp_type = "attachment" if as_attach else "inline"
+    resp_headers = {
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'{disp_type}; filename="{safe_disp_name}"',
+    }
+    if cl_hdr.isdigit():
+        resp_headers["Content-Length"] = cl_hdr
+    return Response(stream_with_context(_stream_chunks()), content_type=ctype or "application/octet-stream", headers=resp_headers)
+
+
 @app.route("/api/assistant/chats/<chat_id>/message/<int:msg_idx>", methods=["PUT", "DELETE"])
 @login_required
 def api_assistant_edit_or_delete_message(chat_id, msg_idx):
@@ -6790,13 +7103,22 @@ def api_assistant_regenerate_stream(chat_id):
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
     agent_mode = bool(data.get("agent_mode", False))
+    app_mode = bool(data.get("app_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
     active_file = (data.get("active_file") or "").strip()
+    local_fs_state = None
+    if app_mode:
+        local_fs_state = local_fs_tools.init_local_fs_state(
+            data.get("local_project_name"),
+            data.get("local_project_list"),
+            data.get("local_project_files"),
+        )
+        workspace_files = None
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and (code_mode or agent_mode):
+    if max_tokens is None and (code_mode or agent_mode or app_mode):
         max_tokens = 4096
 
     model_obj = (
@@ -6817,12 +7139,14 @@ def api_assistant_regenerate_stream(chat_id):
 
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
-        workspace_files=workspace_files or chat.get("workspace_files"),
+        workspace_files=(None if app_mode else (workspace_files or chat.get("workspace_files"))),
         active_file=active_file,
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
         auto_media=auto_media,
-        chat=chat
+        chat=chat,
+        app_mode=app_mode,
+        local_fs_state=local_fs_state
     )
     if web_search:
         last_user_q = next((m.get("content", "") for m in reversed(chat["messages"]) if m.get("role") == "user"), "")
@@ -6850,18 +7174,32 @@ def api_assistant_regenerate_stream(chat_id):
                     user, chat, prompt_msgs, model_obj,
                     temperature=temperature, max_tokens=max_tokens,
                     venice_override=venice_override, auto_media=auto_media,
-                    user_query_text=last_user_q
+                    image_detail=image_detail, user_query_text=last_user_q,
+                    app_mode=app_mode, local_fs_state=local_fs_state
                 ):
                     if kind == "agent_state":
                         yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "local_fs_op":
+                        yield f"data: {json.dumps({'local_fs_op': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "local_relay_file":
+                        yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
                         reply, generated_files, in_tok, out_tok, active_model, agent_trace = payload
 
-                if not (reply or "").strip() and not generated_files:
+                if app_mode and local_fs_state is not None:
+                    for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
+                        yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
+                has_local_ag = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+                if not (reply or "").strip() and not generated_files and not has_local_ag:
                     yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                     return
+                if not (reply or "").strip() and local_fs_state:
+                    if local_fs_state.get("relay_files"):
+                        reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                    elif local_fs_state.get("ops"):
+                        reply = "Cihaz klasörü güncellendi."
                 if reply:
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
@@ -6875,6 +7213,8 @@ def api_assistant_regenerate_stream(chat_id):
                 msg_obj = {"role": "assistant", "content": reply}
                 if generated_files:
                     msg_obj["generated_files"] = generated_files
+                if local_fs_state and local_fs_state.get("relay_files"):
+                    msg_obj["local_relay_files"] = local_fs_state["relay_files"]
                 if agent_trace:
                     msg_obj["agent_trace"] = agent_trace
                 chat["messages"].append(msg_obj)
@@ -6913,10 +7253,15 @@ def api_assistant_regenerate_stream(chat_id):
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=6, user_query=last_user_q, auto_media=auto_media
+                max_passes=6, user_query=last_user_q, auto_media=auto_media,
+                app_mode=app_mode, local_fs_state=local_fs_state
             ):
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "local_fs_op":
+                    yield f"data: {json.dumps({'local_fs_op': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "local_relay_file":
+                    yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
@@ -6942,7 +7287,8 @@ def api_assistant_regenerate_stream(chat_id):
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
-            if not reply and not pre_generated_files:
+            has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+            if not reply and not pre_generated_files and not has_local_outputs:
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, in_tok, out_tok, DB)
@@ -6959,7 +7305,7 @@ def api_assistant_regenerate_stream(chat_id):
                 allow_blind_discovered_fallback=(not inspected_any)
             )
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
+            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files and not has_local_outputs:
                 last_user_txt = ""
                 for _m in reversed(chat.get("messages", [])):
                     if _m.get("role") == "user":
@@ -6984,10 +7330,20 @@ def api_assistant_regenerate_stream(chat_id):
                         generated_files.extend(extra_files)
                 new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
 
+            if app_mode and local_fs_state is not None:
+                for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
+                    yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
             reply = _strip_non_agent_status_tags(reply)
+            if not reply and local_fs_state:
+                if local_fs_state.get("relay_files"):
+                    reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                elif local_fs_state.get("ops"):
+                    reply = "Cihaz klasörü güncellendi."
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
+            if local_fs_state and local_fs_state.get("relay_files"):
+                msg_obj["local_relay_files"] = local_fs_state["relay_files"]
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()

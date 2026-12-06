@@ -616,26 +616,41 @@ function setAstWsView(view) {
     STATE.astWsView = view;
     const edWrap = document.getElementById("astWsEditorWrap");
     const pvWrap = document.getElementById("astWsPreviewWrap");
+    const localWrap = document.getElementById("astWsLocalMediaWrap");
+    const tabsEl = document.getElementById("astWsFileTabs");
     const bEd = document.getElementById("wsTabEditor");
     const bPv = document.getElementById("wsTabPreview");
+    const bLocal = document.getElementById("wsTabLocalMedia");
+    if (bEd) bEd.classList.remove("active");
+    if (bPv) bPv.classList.remove("active");
+    if (bLocal) bLocal.classList.remove("active");
+    if (edWrap) edWrap.classList.add("hidden");
+    if (pvWrap) { pvWrap.classList.add("hidden"); pvWrap.classList.remove("flex"); }
+    if (localWrap) { localWrap.classList.add("hidden"); localWrap.classList.remove("flex"); }
+
     if (view === "preview") {
-        edWrap.classList.add("hidden");
-        pvWrap.classList.remove("hidden");
-        pvWrap.classList.add("flex");
-        if (bEd) bEd.classList.remove("active");
+        if (tabsEl) tabsEl.classList.remove("hidden");
+        if (pvWrap) { pvWrap.classList.remove("hidden"); pvWrap.classList.add("flex"); }
         if (bPv) bPv.classList.add("active");
         runWorkspacePreview();
+    } else if (view === "local") {
+        if (tabsEl) tabsEl.classList.add("hidden");
+        if (localWrap) { localWrap.classList.remove("hidden"); localWrap.classList.add("flex"); }
+        if (bLocal) bLocal.classList.add("active");
+        if (typeof renderLocalMediaTab === "function") renderLocalMediaTab();
     } else {
-        pvWrap.classList.add("hidden");
-        pvWrap.classList.remove("flex");
-        edWrap.classList.remove("hidden");
+        if (tabsEl) tabsEl.classList.remove("hidden");
+        if (edWrap) edWrap.classList.remove("hidden");
         if (bEd) bEd.classList.add("active");
-        if (bPv) bPv.classList.remove("active");
         renderWorkspaceUI();
     }
 }
 
 function syncWorkspaceFromActiveChat() {
+    if (document.getElementById("astAppMode")?.checked && typeof onAstAppModeToggle === "function") {
+        onAstAppModeToggle();
+        return;
+    }
     if (STATE.activeAstChat && STATE.activeAstChat.workspace_files && typeof STATE.activeAstChat.workspace_files === "object") {
         STATE.astWorkspace = { ...STATE.activeAstChat.workspace_files };
     } else {
@@ -649,6 +664,7 @@ function syncWorkspaceFromActiveChat() {
 }
 
 function renderWorkspaceUI() {
+    if (typeof refreshLocalProjectsUi === "function") refreshLocalProjectsUi();
     const tabsEl = document.getElementById("astWsFileTabs");
     const editorEl = document.getElementById("astWsEditor");
     if (!tabsEl || !editorEl) return;
@@ -694,7 +710,11 @@ function createWorkspaceFile() {
     toggleAstWorkspace(true);
     setAstWsView("editor");
     renderWorkspaceUI();
-    saveWorkspaceToServer(false);
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        AethelLocalFS.writeProjectFile(STATE.astLocalProject || "default", clean, STATE.astWorkspace[clean]);
+    } else {
+        saveWorkspaceToServer(false);
+    }
 }
 
 function deleteWorkspaceFile(fpath) {
@@ -704,7 +724,11 @@ function deleteWorkspaceFile(fpath) {
         STATE.astActiveFile = Object.keys(STATE.astWorkspace)[0] || "";
     }
     renderWorkspaceUI();
-    saveWorkspaceToServer(false);
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        AethelLocalFS.deleteProjectFile(STATE.astLocalProject || "default", fpath);
+    } else {
+        saveWorkspaceToServer(false);
+    }
 }
 
 function onWorkspaceEditorInput() {
@@ -714,6 +738,15 @@ function onWorkspaceEditorInput() {
     }
     STATE.astWorkspace[STATE.astActiveFile] = editorEl.value;
     updateWorkspaceLineNumbers();
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        const activeFile = STATE.astActiveFile;
+        const val = editorEl.value;
+        const proj = STATE.astLocalProject || "default";
+        clearTimeout(window._astLocalSaveTimer);
+        window._astLocalSaveTimer = setTimeout(() => {
+            AethelLocalFS.writeProjectFile(proj, activeFile, val);
+        }, 350);
+    }
 }
 
 function updateWorkspaceLineNumbers() {
@@ -733,6 +766,20 @@ function syncWorkspaceLineScroll() {
 }
 
 async function saveWorkspaceToServer(showNotice = false) {
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        const proj = STATE.astLocalProject || "default";
+        try {
+            await AethelLocalFS.init();
+            await AethelLocalFS.createProject(proj);
+            for (const [p, c] of Object.entries(STATE.astWorkspace || {})) {
+                await AethelLocalFS.writeProjectFile(proj, p, c);
+            }
+            if (showNotice) alert("Proje cihazdaki özel klasöre kaydedildi: " + proj);
+        } catch (e) {
+            if (showNotice) alert("Cihaza kaydedilemedi: " + e.message);
+        }
+        return;
+    }
     if (STATE.activeAstChat) {
         STATE.activeAstChat.workspace_files = { ...STATE.astWorkspace };
         if (STATE.activeAstChat.id) {
@@ -942,7 +989,11 @@ function saveCodeBlockToWorkspace(idx, openPreview = false) {
     STATE.astActiveFile = targetPath;
     toggleAstWorkspace(true);
     renderWorkspaceUI();
-    saveWorkspaceToServer(false);
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        AethelLocalFS.writeProjectFile(STATE.astLocalProject || "default", targetPath, STATE.astWorkspace[targetPath]);
+    } else {
+        saveWorkspaceToServer(false);
+    }
     if (openPreview) setAstWsView("preview");
     else setAstWsView("editor");
 }
@@ -1028,7 +1079,11 @@ function applyLinePatchBlock(idx, btnEl) {
     toggleAstWorkspace(true);
     renderWorkspaceUI();
     if (STATE.astWsView === "preview") runWorkspacePreview();
-    saveWorkspaceToServer(false);
+    if (document.getElementById("astAppMode")?.checked && typeof AethelLocalFS !== "undefined") {
+        AethelLocalFS.writeProjectFile(STATE.astLocalProject || "default", targetPath, STATE.astWorkspace[targetPath]);
+    } else {
+        saveWorkspaceToServer(false);
+    }
     if (btnEl) {
         btnEl.innerText = "Applied";
         setTimeout(() => { btnEl.innerText = "Apply Lines (Patch)"; }, 1800);
@@ -1170,6 +1225,8 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
     if (!rawText) return "";
     let out = String(rawText)
         .replace(/\[\[\s*GENERATE_PDF\s*:[^\]]*\]\][\s\S]*?\[\[\s*\/GENERATE_PDF\s*\]\]/gi, "")
+        .replace(/`?\[{1,2}\s*FS_WRITE\s*:[^\]]*\]{1,2}[\s\S]*?\[{1,2}\s*\/FS_WRITE\s*\]{1,2}`?/gi, "")
+        .replace(/`?\[{1,2}\s*FS_PATCH\s*:[^\]]*\]{1,2}[\s\S]*?\[{1,2}\s*\/FS_PATCH\s*\]{1,2}`?/gi, "")
         .replace(/\[GOALS:\s*\[[\s\S]*?\]\s*\]/gi, "")
         .replace(/\[\s*Assistant\s+Generated\/Attached\s+Media\s*:[^\]]*\]/gi, "");
 
@@ -1177,7 +1234,8 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
         "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|" +
         "IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|" +
         "READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
-        "FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT"
+        "FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|" +
+        "FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE"
     );
     const openRe = new RegExp("`?(\\[{1,2})\\s*(?:" + tagNames + ")\\s*:", "ig");
     let result = "";
@@ -1242,8 +1300,9 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
     if (hideIncompleteTail) {
         result = result
             .replace(/`?\[\[\s*GENERATE_PDF\s*:[\s\S]*$/i, "")
+            .replace(/`?\[{1,2}\s*FS_(?:WRITE|PATCH)\s*:[\s\S]*$/i, "")
             .replace(/`?\[GOALS\s*:[\s\S]*$/i, "")
-            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT)\b[\s\S]*$/i, "");
+            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FS_WRITE|FS_PATCH|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE)\b[\s\S]*$/i, "");
     }
     return result.replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -1271,6 +1330,7 @@ function formatInlineMarkdown(text) {
                     `<span class="truncate">${cleanAlt}</span>` +
                     `<div class="flex items-center gap-1 shrink-0">` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag to Model">Tag</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="AethelRamMedia.saveRemoteUrlCardToDeviceFolder(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Cihazdaki Özel Klasöre Kaydet">Kaydet</button>` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>` +
                         `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Open Original">${ICON.eye}</a>` +
                     `</div>` +
@@ -1698,6 +1758,12 @@ function renderAssistantMessages() {
             genHtml = `<div class="space-y-3 pt-2">${parts.join("")}</div>`;
         }
 
+        const relayList = Array.isArray(m.local_relay_files) ? m.local_relay_files : [];
+        let relayHtml = "";
+        if (relayList.length && typeof AethelRamMedia !== "undefined") {
+            relayHtml = `<div class="space-y-2.5 pt-2">${relayList.map(rf => AethelRamMedia.renderLocalRelayCardHtml(rf)).join("")}</div>`;
+        }
+
         const traceId = m._streamTarget ? "ast_trace_live" : `ast_trace_${idx}`;
         const traceHtml = m._streamTarget
             ? `<div id="astLiveTraceBox" class="mb-2">${renderAgentTraceHtml(m.agent_trace, traceId, true, !m.content)}</div>`
@@ -1730,6 +1796,7 @@ function renderAssistantMessages() {
                 ${attHtml}
                 ${bodyHtml}
                 ${genHtml}
+                ${relayHtml}
                 <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
                     <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
                     ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
@@ -1739,6 +1806,7 @@ function renderAssistantMessages() {
         </div>`;
     }).join("") + `</div>`;
     box.scrollTop = box.scrollHeight;
+    if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
 }
 
 window._AST_CURTAIN_OPEN = window._AST_CURTAIN_OPEN || {};
@@ -1836,20 +1904,25 @@ function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAn
 }
 
 function getAstParamsPayload() {
+    const appOn = Boolean(document.getElementById("astAppMode")?.checked);
     return {
         model_id: document.getElementById("astModelSelect").value,
         code_mode: document.getElementById("astCodeMode")?.checked ?? false,
         web_search: document.getElementById("astWebSearch")?.checked ?? false,
         auto_media: document.getElementById("astAutoMedia")?.checked ?? false,
         agent_mode: document.getElementById("astAgentMode")?.checked ?? false,
+        app_mode: appOn,
         image_detail: document.getElementById("astImageDetail")?.value || "auto",
         temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
         max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),
         context_limit: parseInt(document.getElementById("astContextLimit")?.value || "16384", 10),
         system_prompt: (document.getElementById("astSystemPrompt")?.value || "").trim(),
-        workspace_files: STATE.astWorkspace,
+        workspace_files: appOn ? undefined : STATE.astWorkspace,
         active_file: STATE.astActiveFile,
-        referenced_file_ids: (STATE.astReferencedFileIds || []).slice()
+        referenced_file_ids: (STATE.astReferencedFileIds || []).slice(),
+        local_project_name: appOn ? (STATE.astLocalProject || "default") : undefined,
+        local_project_list: appOn ? (STATE.astLocalProjects || ["default"]) : undefined,
+        local_project_files: appOn ? STATE.astWorkspace : undefined
     };
 }
 
@@ -1916,6 +1989,21 @@ async function runAstStreamFetch(url, bodyObj) {
                     if (msgs.length) msgs[msgs.length - 1].content = "";
                     flushAstStreamDom();
                 }
+                if (evt.local_fs_op && typeof AethelLocalFS !== "undefined") {
+                    AethelLocalFS.applyRemoteOp(evt.local_fs_op);
+                }
+                if (evt.local_relay_file && evt.local_relay_file.relay_id) {
+                    const msgs = STATE.activeAstChat?.messages;
+                    if (msgs && msgs.length) {
+                        const lastM = msgs[msgs.length - 1];
+                        if (!Array.isArray(lastM.local_relay_files)) lastM.local_relay_files = [];
+                        if (!lastM.local_relay_files.some(x => x.relay_id === evt.local_relay_file.relay_id)) {
+                            lastM.local_relay_files.push(evt.local_relay_file);
+                        }
+                    }
+                    if (STATE._liveRelayIds) STATE._liveRelayIds.add(evt.local_relay_file.relay_id);
+                    if (typeof AethelRamMedia !== "undefined") AethelRamMedia.fetchRelayToRam(evt.local_relay_file);
+                }
                 if (evt.agent_state) {
                     const msgs = STATE.activeAstChat.messages;
                     if (msgs.length) msgs[msgs.length - 1].agent_trace = evt.agent_state;
@@ -1948,9 +2036,12 @@ async function runAstStreamFetch(url, bodyObj) {
                     if (idx > -1) STATE.assistant_chats[idx] = evt.chat;
                     else STATE.assistant_chats.unshift(evt.chat);
                     STATE.activeAstChat = evt.chat;
-                    syncWorkspaceFromActiveChat();
+                    if (!document.getElementById("astAppMode")?.checked) {
+                        syncWorkspaceFromActiveChat();
+                    }
                     if (evt.credits !== undefined) STATE.user.credits = evt.credits;
                     renderHeader(); renderAssistantSidebar(); renderAssistantMessages();
+                    if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
                 }
             }
         };
