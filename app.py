@@ -4957,6 +4957,23 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
     return (cleaned + "\n\n" + tag).strip() if cleaned else tag
 
 
+def _append_auto_media_off_notice_if_fake(reply, auto_media=False, has_files=False):
+    if auto_media or has_files or not reply:
+        return reply
+    rp_l = reply.lower()
+    fake_claims = (
+        "here you go —", "here you go:", "widening ", "generating a brand new one",
+        "fresh ai image done", "ai image done", "done —", "image is ready",
+        "image has been generated", "i've generated", "i have generated",
+        "görseli oluşturdum", "görseliniz hazır", "resmi çizdim", "yeni görsel hazır",
+    )
+    if any(p in rp_l for p in fake_claims):
+        notice = "\n\n*(Not: Üst çubuktaki **⚡ Auto Media** butonu kapalı olduğu için gerçek görsel üretilmedi/düzenlenmedi. Görsel üretmek için **⚡** butonunu açın.)*"
+        if "auto media" not in rp_l:
+            return (reply + notice).strip()
+    return reply
+
+
 def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query="", image_cache=None, allow_blind_discovered_fallback=True):
     """
     Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
