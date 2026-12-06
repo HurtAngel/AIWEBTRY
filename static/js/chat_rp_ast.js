@@ -1047,6 +1047,54 @@ function downloadCodeBlock(idx) {
     downloadTextFile(fname, item.code);
 }
 
+function closeHtmlPreviewModal() {
+    const modal = document.getElementById("aethelHtmlPreviewModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    const frame = document.getElementById("aethelHtmlPreviewFrame");
+    if (frame) frame.srcdoc = "";
+}
+
+function openHtmlPreviewModal(idx) {
+    const item = CODE_BLOCKS_STORE[idx];
+    if (!item) return;
+    let modal = document.getElementById("aethelHtmlPreviewModal");
+    if (!modal) {
+        modal = document.createElement("div");
+        modal.id = "aethelHtmlPreviewModal";
+        modal.className = "fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex flex-col p-2 sm:p-5";
+        modal.innerHTML = `
+            <div class="w-full max-w-6xl mx-auto flex-1 flex flex-col rounded-2xl overflow-hidden border border-[#2f3136] bg-[#131417] shadow-2xl">
+                <div class="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#25272c] bg-[#18191d] shrink-0">
+                    <span id="aethelHtmlPreviewTitle" class="text-xs sm:text-sm font-medium text-[#e3e3e3] truncate">HTML Önizleme</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1">
+                            ${ICON.download}<span>İndir</span>
+                        </button>
+                        <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1">
+                            ${ICON.save}<span>Çalışma Alanı</span>
+                        </button>
+                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-2.5 py-1 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Kapat</button>
+                    </div>
+                </div>
+                <iframe id="aethelHtmlPreviewFrame" class="w-full flex-1 bg-white border-0" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
+            </div>`;
+        modal.addEventListener("click", (e) => {
+            if (e.target === modal) closeHtmlPreviewModal();
+        });
+        document.body.appendChild(modal);
+    }
+    const titleEl = document.getElementById("aethelHtmlPreviewTitle");
+    if (titleEl) titleEl.textContent = item.filename ? `Önizleme: ${item.filename}` : "HTML Canlı Önizleme";
+    const dlBtn = document.getElementById("aethelHtmlPreviewDownloadBtn");
+    if (dlBtn) dlBtn.onclick = () => downloadCodeBlock(idx);
+    const wsBtn = document.getElementById("aethelHtmlPreviewWsBtn");
+    if (wsBtn) wsBtn.onclick = () => { closeHtmlPreviewModal(); saveCodeBlockToWorkspace(idx, true); };
+    const frame = document.getElementById("aethelHtmlPreviewFrame");
+    if (frame) frame.srcdoc = item.code || "";
+    modal.classList.remove("hidden");
+}
+
 function saveCodeBlockToWorkspace(idx, openPreview = false) {
     const item = CODE_BLOCKS_STORE[idx];
     if (!item) return;
@@ -1467,10 +1515,14 @@ function formatAssistantContent(rawText) {
             : (isPatch
                 ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Uygula</button>
                    <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>`
-                : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
-                   <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>
-                   <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="İndir">${ICON.download}</button>
-                   ${isHtml ? `<button onclick="saveCodeBlockToWorkspace(${blockIdx}, true)" class="icon-btn w-7 h-7" title="Canlı Önizle">${ICON.eye}</button>` : ""}`);
+                : (isHtml
+                    ? `<button onclick="openHtmlPreviewModal(${blockIdx})" class="px-2.5 py-1 rounded-lg bg-[#27462d] hover:bg-[#325b3a] text-[#d3f9d8] text-xs font-medium flex items-center gap-1" title="Site İçinde Aç">${ICON.eye}<span>Aç</span></button>
+                       <button onclick="downloadCodeBlock(${blockIdx})" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium flex items-center gap-1" title="HTML İndir">${ICON.download}<span>İndir</span></button>
+                       <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
+                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>`
+                    : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
+                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>
+                       <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="İndir">${ICON.download}</button>`));
 
         out += `
         <div class="code-card">
