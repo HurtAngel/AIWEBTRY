@@ -2855,7 +2855,9 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"...\"}] is also accepted.)\n"
         "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
         "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
+        "- Live Progress / Issue Note (emit alongside retry tool tags so the user sees what happened): [STATUS: 1 concise sentence in the user's language]\n"
         "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, either answer/comment on them or emit [ATTACH_IMAGE: https://exact-url | Short Caption] if the user wants the image sent.\n"
+        "SMART RETRY & TRANSPARENCY RULE: Never give up after 1 bad/blocked batch and NEVER ask the user 'want me to try round 2/3?' while retries remain! If a tool fails (HTTP 403/404, empty results) OR the returned results do not match what the user actually wanted (e.g. AI-generated slop when hand-drawn/real requested, wrong subject, low quality, blocked CDN): (1) Emit [STATUS: concise 1-sentence note explaining what went wrong and what alternative you are trying next], (2) Immediately retry autonomously (up to 4 retries) with a SMARTER strategy — change query wording, exclude noisy/AI sites (e.g. -pixai -ai -midjourney), target a different working source/domain, or run [WEB_SEARCH: ...] followed by [FIRECRAWL_SCRAPE: https://...] and [INSPECT_IMAGE: https://...]. Only stop early when you have verified results that match the user's request, or after exhausting retries (in which case clearly explain every obstacle encountered and the best next step).\n"
         "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, ALWAYS use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given) and then immediately attach 1–4 best direct image URLs via [ATTACH_IMAGE: https://... | caption] so images render directly in chat. NEVER just paste raw links saying 'I found them'.\n"
         "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask: 'Görselleri doğrudan sohbete atmamı ister misin?' (in the user's language)."
     )
@@ -3944,24 +3946,58 @@ def search_images_web(query, limit=6):
     return combined[:limit]
 
 
+def _resolve_image_referer(url):
+    try:
+        pu = urlparse(url or "")
+        host = (pu.hostname or "").lower()
+        ref_map = (
+            ("donmai.us", "https://danbooru.donmai.us/"),
+            ("pximg.net", "https://www.pixiv.net/"),
+            ("redd.it", "https://www.reddit.com/"),
+            ("redditmedia.com", "https://www.reddit.com/"),
+            ("gelbooru.com", "https://gelbooru.com/"),
+            ("safebooru.org", "https://safebooru.org/"),
+            ("zerochan.net", "https://www.zerochan.net/"),
+            ("twimg.com", "https://x.com/"),
+            ("pinimg.com", "https://www.pinterest.com/"),
+            ("artstation.com", "https://www.artstation.com/"),
+            ("wikia.nocookie.net", "https://www.fandom.com/"),
+        )
+        for suffix, ref_url in ref_map:
+            if host == suffix or host.endswith("." + suffix):
+                return ref_url
+        if pu.scheme and pu.netloc:
+            return f"{pu.scheme}://{pu.netloc}/"
+    except Exception:
+        pass
+    return ""
+
+
 def fetch_web_image_bytes(url, max_bytes=10 * 1024 * 1024, min_dim=16, _depth=0):
     """
     Safely download an image from a public http(s) URL, validate with Pillow,
     and return (raw_bytes, mime, data_url, error_str).
-    Includes Referer header retries and og:image extraction if the URL is an HTML page.
+    Includes domain-matched Referer header retries and og:image extraction if the URL is an HTML page.
     """
     clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
         return None, "", "", "Invalid or restricted image URL."
 
-    parsed_u = urlparse(clean_url)
-    origin_ref = f"{parsed_u.scheme}://{parsed_u.netloc}/" if parsed_u.netloc else ""
+    site_ref = _resolve_image_referer(clean_url)
     ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    header_attempts = [
-        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8", "Referer": origin_ref},
-        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,tr;q=0.8"},
-        {"User-Agent": ua, "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8", "Referer": "https://www.google.com/"},
-    ]
+    base_img_hdrs = {
+        "User-Agent": ua,
+        "Accept": "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,tr;q=0.8",
+        "Sec-Fetch-Dest": "image",
+        "Sec-Fetch-Mode": "no-cors",
+        "Sec-Fetch-Site": "cross-site",
+    }
+    header_attempts = []
+    if site_ref:
+        header_attempts.append(dict(base_img_hdrs, Referer=site_ref))
+    header_attempts.append(dict(base_img_hdrs))
+    header_attempts.append(dict(base_img_hdrs, Referer="https://www.google.com/"))
 
     last_err = "Could not fetch image."
     for hdrs in header_attempts:
@@ -4605,7 +4641,7 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
     return (cleaned + "\n\n" + tag).strip() if cleaned else tag
 
 
-def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query=""):
+def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, user_query="", image_cache=None):
     """
     Modules 4 & 5: Executes autonomous rich PDFs (with embedded user attachments & parallel AI images),
     parallel multi-image generation (default singular, capped at max_images_per_turn),
@@ -5014,7 +5050,14 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
             if not clean_u.lower().startswith(("http://", "https://")) or clean_u in seen_urls:
                 return False, "Duplicate or invalid URL."
             seen_urls.add(clean_u)
-            w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(clean_u)
+            cached_hit = image_cache.get(clean_u) if isinstance(image_cache, dict) else None
+            if cached_hit and len(cached_hit) == 3 and cached_hit[0] and cached_hit[2]:
+                w_bytes, w_mime, w_data_url = cached_hit
+                w_err = None
+            else:
+                w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(clean_u)
+                if w_bytes and w_data_url and isinstance(image_cache, dict):
+                    image_cache[clean_u] = (w_bytes, w_mime, w_data_url)
             if w_bytes and w_data_url:
                 media_id, public_url, size_kb = save_media_file_helper(w_data_url, "image")
                 title_lbl = (cap or os.path.basename(urlparse(clean_u).path) or "Web Image")[:70]
@@ -5097,6 +5140,8 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         if attach_matches or failed_attaches:
             yield ("attach_report", {"attached": fetched_count, "failed": failed_attaches})
 
+    clean_reply = _strip_non_agent_status_tags(clean_reply)
+    clean_reply = re.sub(r'\n{3,}', '\n\n', clean_reply)
     yield ("result", (clean_reply.strip(), generated_files))
 
 
@@ -5131,7 +5176,7 @@ def _clean_agent_final_text(text):
     out = re.sub(r'\[THOUGHT\][\s\S]*?\[/THOUGHT\]', '', out, flags=re.IGNORECASE)
     out = re.sub(r'\[/?FINAL_ANSWER\]', '', out, flags=re.IGNORECASE)
     for full_tag, _, _ in list(_iter_tool_tag_matches(out, (
-        "HEADLINE", "ERROR_REPORT", "REPORT",
+        "STATUS", "HEADLINE", "ERROR_REPORT", "REPORT",
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL",
@@ -5140,6 +5185,17 @@ def _clean_agent_final_text(text):
     ))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[GOALS:\s*\[[\s\S]*?\]\s*\]', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'\n{3,}', '\n\n', out)
+    return sanitize_model_leak(out).strip()
+
+
+def _strip_non_agent_status_tags(text):
+    if not text:
+        return ""
+    out = str(text)
+    for full_tag, _, _ in list(_iter_tool_tag_matches(out, ("STATUS", "HEADLINE", "ERROR_REPORT", "REPORT"))):
+        out = out.replace(full_tag, "")
+    out = re.sub(r'\n{3,}', '\n\n', out)
     return sanitize_model_leak(out).strip()
 
 
@@ -5578,13 +5634,16 @@ def run_assistant_agent_loop(
 def _run_non_agent_tool_passes(
     user, chat, prompt_msgs, initial_reply, active_model,
     temperature=None, max_tokens=None, venice_override=None,
-    image_detail="auto", max_passes=3
+    image_detail="auto", max_passes=5, user_query="", auto_media=False
 ):
     """
-    Multi-pass autonomous tool executor for Normal Mode and Regenerate.
-    Supports chained [IMAGE_SEARCH], [WEB_SEARCH], [FIRECRAWL_SCRAPE], [FETCH_URL], [READ_FILE], [READ_MEMORY].
-    Yields: ("status", str) | ("reset_stream", True) | ("delta", str)
-         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls))
+    Smart Multi-Pass Autonomous Tool & Retry Executor for Normal Mode and Regenerate.
+    Up to `max_passes - 1` automatic retries (default 4 retries / 5 total passes):
+    - Logs every attempt, block/403, empty search, and fallback strategy transparently to the UI trace
+    - Handles [ATTACH_IMAGE] download failures inside the retry loop so the model tries better sources
+    - Caches bytes from [INSPECT_IMAGE] for instant [ATTACH_IMAGE] reuse
+    Yields: ("agent_state", dict) | ("status", str) | ("reset_stream", True) | ("delta", str)
+         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, tool_trace, media_already_processed, image_cache))
     """
     reply = initial_reply
     add_in = 0
@@ -5595,6 +5654,32 @@ def _run_non_agent_tool_passes(
     executed_keys = set()
     discovered_image_urls = []
     discovered_seen = set()
+    image_cache = {}
+    pre_generated_files = []
+    media_already_processed = False
+
+    trace = {
+        "active": True,
+        "step": 0,
+        "max_steps": max_passes,
+        "headline": "Araçlar hazırlanıyor...",
+        "goals": [],
+        "logs": []
+    }
+    used_tools = False
+
+    def _emit_trace():
+        return ("agent_state", json.loads(json.dumps(trace, ensure_ascii=False)))
+
+    def _log(step_num, kind, headline, detail=""):
+        trace["logs"].append({
+            "step": step_num,
+            "type": kind,
+            "headline": str(headline or "")[:160],
+            "detail": sanitize_user_error(str(detail or ""))[:600] if kind == "error" else str(detail or "")[:600]
+        })
+        if len(trace["logs"]) > 40:
+            trace["logs"] = trace["logs"][-40:]
 
     def _remember_imgs(urls):
         for u in (urls or []):
@@ -5604,9 +5689,110 @@ def _run_non_agent_tool_passes(
                 discovered_image_urls.append(cu)
 
     for pass_idx in range(max_passes):
+        step_num = pass_idx + 1
+        retries_left = (max_passes - 1) - pass_idx
+
+        status_notes = []
+        for _, _, s_inner in _iter_tool_tag_matches(reply, ("STATUS", "HEADLINE", "ERROR_REPORT", "REPORT")):
+            s_clean = s_inner.strip().strip('"').strip("'")
+            if s_clean:
+                status_notes.append(s_clean)
+        model_status_note = status_notes[-1] if status_notes else ""
+
         tags = _extract_tool_tags(reply)
-        if not any(tags.values()):
-            break
+        has_discovery = any(tags.values())
+
+        if not has_discovery:
+            attach_hits = list(_iter_tool_tag_matches(reply, ("ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE")))
+            if not attach_hits:
+                break
+
+            used_tools = True
+            trace["step"] = step_num
+            if model_status_note:
+                _log(step_num, "report", model_status_note)
+            trace["headline"] = "Görseller doğrulanıyor ve sohbete ekleniyor..."
+            yield _emit_trace()
+
+            cleaned_reply = reply
+            new_files = []
+            attach_rep = {}
+            for kind, payload in process_assistant_auto_media(
+                user, chat, reply,
+                discovered_image_urls=discovered_image_urls,
+                user_query=user_query,
+                image_cache=image_cache
+            ):
+                if kind == "status":
+                    yield ("status", payload)
+                elif kind == "attach_report":
+                    attach_rep = payload or {}
+                elif kind == "result":
+                    cleaned_reply, new_files = payload
+
+            if new_files or not attach_rep.get("failed") or retries_left <= 0:
+                reply = _strip_non_agent_status_tags(cleaned_reply)
+                pre_generated_files.extend(new_files)
+                media_already_processed = True
+                if new_files:
+                    _log(step_num, "tool", f"{len(new_files)} görsel eklendi", ", ".join(f.get("title", "")[:40] for f in new_files))
+                if attach_rep.get("failed"):
+                    fail_txt = "; ".join(f"{x.get('url', '')[:55]} ({x.get('error', '')})" for x in attach_rep["failed"][:3])
+                    _log(step_num, "error", "Bazı görseller indirilemedi", fail_txt)
+                break
+
+            # All ATTACH_IMAGE targets failed & retries remain -> inform user + ask model to retry smarter
+            fail_summary = "; ".join(f"{x.get('url', '')[:65]} -> {x.get('error', '')}" for x in attach_rep["failed"][:4])
+            trace["headline"] = f"Görsel indirilemedi — alternatif kaynak deneniyor ({step_num}/{max_passes - 1})..."
+            _log(step_num, "error", "Görsel ekleme başarısız — tekrar deneniyor", fail_summary)
+            yield _emit_trace()
+            yield ("status", trace["headline"])
+
+            retry_prompt = (
+                f"[ATTACH_IMAGE FAILED — {retries_left} automatic retry attempt(s) remaining]\n"
+                f"None of those image URLs could be downloaded/verified: {fail_summary}\n"
+                "Do NOT retry the failed URL(s) above and do NOT give up or ask the user for another round. "
+                "Emit a concise [STATUS: 1-sentence explanation in the user's language of what blocked/failed and what alternative you are trying next] "
+                "and immediately run [IMAGE_SEARCH: ...], [WEB_SEARCH: ...], or [FIRECRAWL_SCRAPE: https://...] targeting a DIFFERENT working source or query, "
+                "then attach verified images."
+            )
+            conv_msgs = conv_msgs + [
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": retry_prompt}
+            ]
+            usage_r = {}
+            meta_r = {"used_model": active_model}
+            parts_r = []
+            yield ("reset_stream", True)
+            for delta_r in _stream_llm_with_vision_fallback(
+                conv_msgs,
+                active_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                venice_params_override=venice_override,
+                usage_out=usage_r,
+                meta_out=meta_r
+            ):
+                if meta_r.get("needs_reset"):
+                    meta_r["needs_reset"] = False
+                    parts_r.clear()
+                    yield ("reset_stream", True)
+                parts_r.append(delta_r)
+                yield ("delta", delta_r)
+            active_model = meta_r.get("used_model") or active_model
+            reply = sanitize_model_leak(strip_thinking_tags("".join(parts_r))).strip()
+            add_in += int(usage_r.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
+            add_out += int(usage_r.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+            continue
+
+        # Case B: Discovery tools present
+        used_tools = True
+        trace["step"] = step_num
+        if model_status_note:
+            trace["headline"] = _extract_first_sentence(model_status_note, max_len=125)
+            _log(step_num, "report", trace["headline"])
+            yield _emit_trace()
+            yield ("status", trace["headline"])
 
         tool_parts = []
         loaded_any = False
@@ -5616,7 +5802,9 @@ def _run_non_agent_tool_passes(
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", f"Görseller aranıyor ({iq[:40]})...")
+            trace["headline"] = f"Görseller aranıyor: {iq[:45]}..."
+            yield _emit_trace()
+            yield ("status", trace["headline"])
             img_hits = search_images_web(iq, limit=6)
             if img_hits:
                 _remember_imgs([x["url"] for x in img_hits])
@@ -5626,8 +5814,10 @@ def _run_non_agent_tool_passes(
                 )
                 tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}'] (Verified direct image URLs):\n{formatted}"})
                 save_chat_memory_artifact(chat, "image_search", iq, formatted)
+                _log(step_num, "tool", f"Görsel araması: {len(img_hits)} aday URL bulundu", iq)
             else:
                 tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}']: No direct image URLs found."})
+                _log(step_num, "error", "Görsel araması boş döndü", iq)
             loaded_any = True
 
         for wq in tags["web_searches"][:2]:
@@ -5635,7 +5825,9 @@ def _run_non_agent_tool_passes(
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", f"Web araması yapılıyor ({wq[:40]})...")
+            trace["headline"] = f"Web araması yapılıyor: {wq[:45]}..."
+            yield _emit_trace()
+            yield ("status", trace["headline"])
             fc_s = firecrawl_search(wq, sources=["web", "images"], limit=5)
             w_res = fc_s.get("web") or search_yandex_web(wq, max_results=5)
             w_imgs = fc_s.get("images") or []
@@ -5645,13 +5837,15 @@ def _run_non_agent_tool_passes(
             if w_res:
                 lines_w.append("\n".join(f"  - {r['title']} | {r['url']} | {r['snippet']}" for r in w_res))
             if w_imgs:
-                lines_w.append("  [Extracted Image URLs (usable in ATTACH_IMAGE)]:\n" + "\n".join(f"  - {im['url']}" for im in w_imgs[:5]))
+                lines_w.append("  [Extracted Image URLs (usable in INSPECT_IMAGE or ATTACH_IMAGE)]:\n" + "\n".join(f"  - {im['url']}" for im in w_imgs[:5]))
             if lines_w:
                 txt_w = "\n".join(lines_w)
                 tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}']:\n{txt_w}"})
                 save_chat_memory_artifact(chat, "web_search", wq, txt_w)
+                _log(step_num, "tool", f"Web araması: {len(w_res)} sayfa, {len(w_imgs)} görsel", wq)
             else:
                 tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}']: No results found."})
+                _log(step_num, "error", "Web araması sonuç vermedi", wq)
             loaded_any = True
 
         for fcu in tags["firecrawl_urls"][:3]:
@@ -5659,14 +5853,19 @@ def _run_non_agent_tool_passes(
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", f"Firecrawl ile sayfa taranıyor ({fcu[:40]})...")
+            trace["headline"] = f"Firecrawl ile sayfa taranıyor: {fcu[:42]}..."
+            yield _emit_trace()
+            yield ("status", trace["headline"])
             fc_rich = firecrawl_scrape_rich(fcu, max_chars=6000, include_images=True)
             _remember_imgs(fc_rich.get("images"))
             if fc_rich.get("text"):
-                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}']:\n{fc_rich['text']}"})
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}'] ({fc_rich.get('source', 'firecrawl')}):\n{fc_rich['text']}"})
                 save_chat_memory_artifact(chat, "firecrawl", fcu, fc_rich["text"])
+                _log(step_num, "tool", f"Firecrawl kazıma tamamlandı ({len(fc_rich.get('images') or [])} görsel)", fcu)
             else:
-                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}']: Could not scrape content ({fc_rich.get('error') or 'unavailable'})."})
+                err_note = fc_rich.get("error") or "unavailable"
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}' FAILED]: Could not scrape content ({err_note})."})
+                _log(step_num, "error", "Firecrawl kazıma başarısız", f"{fcu} ({err_note})")
             loaded_any = True
 
         for fu in tags["fetch_urls"][:3]:
@@ -5674,14 +5873,18 @@ def _run_non_agent_tool_passes(
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", f"Web verisi çekiliyor ({fu[:42]})...")
+            trace["headline"] = f"Web verisi çekiliyor: {fu[:42]}..."
+            yield _emit_trace()
+            yield ("status", trace["headline"])
             scraped, scraped_imgs = _fetch_web_data_with_images(fu, max_chars=4000, include_images=True)
             _remember_imgs(scraped_imgs)
             if scraped:
                 tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']:\n{scraped}"})
                 save_chat_memory_artifact(chat, "url_fetch", fu, scraped)
+                _log(step_num, "tool", "URL verisi alındı", fu)
             else:
-                tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}']: Could not fetch content."})
+                tool_parts.append({"type": "text", "text": f"[FETCH_URL '{fu}' FAILED]: Could not fetch content."})
+                _log(step_num, "error", "URL verisi çekilemedi", fu)
             loaded_any = True
 
         for iu in tags["inspect_images"][:4]:
@@ -5689,14 +5892,20 @@ def _run_non_agent_tool_passes(
             if key in executed_keys:
                 continue
             executed_keys.add(key)
-            yield ("status", f"Görsel inceleniyor ({iu[:42]})...")
-            _, _, w_data_url, w_err = fetch_web_image_bytes(iu)
-            if w_data_url:
+            trace["headline"] = f"Görsel inceleniyor: {iu[:42]}..."
+            yield _emit_trace()
+            yield ("status", trace["headline"])
+            w_bytes, w_mime, w_data_url, w_err = fetch_web_image_bytes(iu)
+            if w_bytes and w_data_url:
                 _remember_imgs([iu])
+                image_cache[iu] = (w_bytes, w_mime, w_data_url)
                 tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}'] (Loaded for visual analysis/comparison only — NOT attached to chat):"})
                 tool_parts.append({"type": "image_url", "image_url": {"url": w_data_url, "detail": image_detail}})
+                _log(step_num, "tool", "Görsel analiz için yüklendi", iu)
             else:
-                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}']: Could not load image ({w_err or 'unavailable'})."})
+                err_txt = w_err or "unavailable"
+                tool_parts.append({"type": "text", "text": f"[INSPECT_IMAGE '{iu}' FAILED]: Could not load image ({err_txt})."})
+                _log(step_num, "error", "Görsel yüklenemedi (ör. 403/engelli)", f"{iu} ({err_txt})")
             loaded_any = True
 
         for rfid in tags["read_files"][:3]:
@@ -5711,6 +5920,7 @@ def _run_non_agent_tool_passes(
                     if frec.get("kind") == "image":
                         tool_parts.append({"type": "text", "text": f"[RE-LOADED SESSION IMAGE: {rfid} — {frec.get('name')}]"})
                     tool_parts.append(part)
+                    _log(step_num, "tool", f"Sohbet dosyası yeniden incelendi: {frec.get('name', rfid)}")
                     loaded_any = True
 
         for mid in tags["read_memories"][:3]:
@@ -5721,27 +5931,31 @@ def _run_non_agent_tool_passes(
             mrec = mem_by_id.get(mid.strip())
             if mrec:
                 tool_parts.append({"type": "text", "text": f"[READ_MEMORY '{mid}' — {mrec.get('title')}]:\n{mrec.get('content', '')[:6000]}"})
+                _log(step_num, "tool", f"Arşiv hafıza açıldı: {mrec.get('title', mid)[:45]}")
                 loaded_any = True
 
         if not loaded_any:
             break
 
-        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"]):
+        yield _emit_trace()
+        if (tags["read_files"] or tags["read_memories"]) and not (tags["image_searches"] or tags["web_searches"] or tags["firecrawl_urls"] or tags["fetch_urls"] or tags["inspect_images"]):
             yield ("status", "Reading memory / session file...")
 
-        if pass_idx == max_passes - 1:
+        if retries_left <= 0:
             hdr_txt = (
-                "Here are the fetched results and direct image URLs above. "
-                "Do NOT emit IMAGE_SEARCH, WEB_SEARCH, FIRECRAWL_SCRAPE, FETCH_URL, READ_FILE, or READ_MEMORY again. "
-                "Now give your complete final answer to the user, and immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] "
-                "for 1-4 best verified image URLs if showing photos."
+                "Final tool pass complete (no automatic retries remaining). "
+                "Do NOT emit IMAGE_SEARCH, WEB_SEARCH, FIRECRAWL_SCRAPE, FETCH_URL, INSPECT_IMAGE, READ_FILE, or READ_MEMORY again. "
+                "Deliver your complete final answer to the user now, attaching 1-4 best verified matching images via [ATTACH_IMAGE: https://exact-url | Short Caption] if appropriate, "
+                "and clearly explain what blocked or failed on earlier attempts if anything could not be retrieved."
             )
         else:
             hdr_txt = (
-                "Here are the requested results and verified image URLs. "
-                "If you need to inspect one of the found page URLs, you may emit [FIRECRAWL_SCRAPE: https://...]; "
-                "otherwise answer the user completely now and immediately emit [ATTACH_IMAGE: https://exact-url | Short Caption] "
-                "for 1-4 best verified image URLs you want rendered in chat."
+                f"Here are the results so far ({retries_left} automatic retry attempt(s) remaining).\n"
+                "Critically check whether these results ACTUALLY satisfy everything the user asked for.\n"
+                "- If any URL returned an error/403 OR the candidates are wrong/AI-slop/mismatched: DO NOT give up and DO NOT ask 'want me to try round 2/3?'. "
+                "Instead, emit `[STATUS: 1 concise sentence in the user's language explaining what failed/didn't fit and what alternative you are trying next]` "
+                "and IMMEDIATELY try a smarter alternative (`[IMAGE_SEARCH: ...]` with different keywords or `-pixai -ai` exclusions, `[WEB_SEARCH: ...]` + `[FIRECRAWL_SCRAPE: https://...]` on a different working site, or `[INSPECT_IMAGE: https://...]`).\n"
+                "- If you already have verified, matching results: answer clearly now and attach 1-4 best verified images via `[ATTACH_IMAGE: https://exact-url | Short Caption]` (or comment without attaching if the user only asked for analysis)."
             )
 
         conv_msgs = conv_msgs + [
@@ -5772,7 +5986,15 @@ def _run_non_agent_tool_passes(
         add_in += int(usage_p.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
         add_out += int(usage_p.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
-    yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls))
+    reply = _strip_non_agent_status_tags(reply)
+    final_trace = None
+    if used_tools:
+        trace["active"] = False
+        trace["headline"] = "Tamamlandı"
+        yield _emit_trace()
+        final_trace = trace
+
+    yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, final_trace, media_already_processed, image_cache))
 
 
 
@@ -5933,20 +6155,26 @@ def api_assistant_send_stream():
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
             discovered_image_urls = []
+            pre_generated_files = []
+            tool_trace = None
+            media_already_processed = False
+            image_cache = {}
             for kind, payload in _run_non_agent_tool_passes(
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=3
+                max_passes=5, user_query=content, auto_media=auto_media
             ):
-                if kind == "status":
+                if kind == "agent_state":
+                    yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
-                    reply, active_model, add_in, add_out, discovered_image_urls = payload
+                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, tool_trace, media_already_processed, image_cache = payload
                     total_in += add_in
                     total_out += add_out
 
@@ -5961,12 +6189,13 @@ def api_assistant_send_stream():
                 if fb_reply and fb_model:
                     reply = fb_reply
                     active_model = fb_model
+                    media_already_processed = False
                     total_in += int((fb_usage or {}).get("prompt_tokens") or 0)
                     total_out += int((fb_usage or {}).get("completion_tokens") or 0)
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
-            if not reply:
+            if not reply and not pre_generated_files:
                 chat["messages"].pop()
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
@@ -5979,30 +6208,35 @@ def api_assistant_send_stream():
                 "raw_usd_cost": raw_usd
             })
 
-            generated_files = []
-            reply_upper = reply.upper()
+            generated_files = list(pre_generated_files or [])
+            reply_upper = (reply or "").upper()
             has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, content)
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag and not has_web_img_tag:
+            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
                 if recovered:
                     reply = recovered
                     has_media_tag = True
-            if has_web_img_tag or (auto_media and has_media_tag):
+            if (not media_already_processed and has_web_img_tag) or (auto_media and has_media_tag):
                 for kind, payload in process_assistant_auto_media(
                     user, chat, reply,
                     discovered_image_urls=discovered_image_urls,
-                    user_query=content
+                    user_query=content,
+                    image_cache=image_cache
                 ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
-                        reply, generated_files = payload
+                        reply, extra_files = payload
+                        generated_files.extend(extra_files)
                 new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
 
+            reply = _strip_non_agent_status_tags(reply)
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
+            if tool_trace:
+                msg_obj["agent_trace"] = tool_trace
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
@@ -6369,20 +6603,26 @@ def api_assistant_regenerate_stream(chat_id):
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
 
             discovered_image_urls = []
+            pre_generated_files = []
+            tool_trace = None
+            media_already_processed = False
+            image_cache = {}
             for kind, payload in _run_non_agent_tool_passes(
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=3
+                max_passes=5, user_query=last_user_q, auto_media=auto_media
             ):
-                if kind == "status":
+                if kind == "agent_state":
+                    yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
-                    reply, active_model, add_in, add_out, discovered_image_urls = payload
+                    reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, tool_trace, media_already_processed, image_cache = payload
                     in_tok += add_in
                     out_tok += add_out
 
@@ -6396,12 +6636,13 @@ def api_assistant_regenerate_stream(chat_id):
                 if fb_reply and fb_model:
                     reply = fb_reply
                     active_model = fb_model
+                    media_already_processed = False
                     in_tok += int((fb_usage or {}).get("prompt_tokens") or 0)
                     out_tok += int((fb_usage or {}).get("completion_tokens") or 0)
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
-            if not reply:
+            if not reply and not pre_generated_files:
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, in_tok, out_tok, DB)
@@ -6411,11 +6652,11 @@ def api_assistant_regenerate_stream(chat_id):
                 "raw_usd_cost": raw_usd
             })
 
-            generated_files = []
-            reply_upper = reply.upper()
+            generated_files = list(pre_generated_files or [])
+            reply_upper = (reply or "").upper()
             has_web_img_tag = _reply_needs_web_image_processing(reply, discovered_image_urls, last_user_q)
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
-            if auto_media and not has_media_tag and not has_web_img_tag:
+            if auto_media and not has_media_tag and not has_web_img_tag and not generated_files:
                 last_user_txt = ""
                 for _m in reversed(chat.get("messages", [])):
                     if _m.get("role") == "user":
@@ -6425,21 +6666,26 @@ def api_assistant_regenerate_stream(chat_id):
                 if recovered:
                     reply = recovered
                     has_media_tag = True
-            if has_web_img_tag or (auto_media and has_media_tag):
+            if (not media_already_processed and has_web_img_tag) or (auto_media and has_media_tag):
                 for kind, payload in process_assistant_auto_media(
                     user, chat, reply,
                     discovered_image_urls=discovered_image_urls,
-                    user_query=last_user_q
+                    user_query=last_user_q,
+                    image_cache=image_cache
                 ):
                     if kind == "status":
                         yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                     elif kind == "result":
-                        reply, generated_files = payload
+                        reply, extra_files = payload
+                        generated_files.extend(extra_files)
                 new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
 
+            reply = _strip_non_agent_status_tags(reply)
             msg_obj = {"role": "assistant", "content": reply}
             if generated_files:
                 msg_obj["generated_files"] = generated_files
+            if tool_trace:
+                msg_obj["agent_trace"] = tool_trace
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()

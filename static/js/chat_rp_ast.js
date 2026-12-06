@@ -1056,7 +1056,7 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
         "GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|" +
         "IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|" +
         "READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
-        "FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT"
+        "FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT"
     );
     const openRe = new RegExp("`?(\\[{1,2})\\s*(?:" + tagNames + ")\\s*:", "ig");
     let result = "";
@@ -1122,9 +1122,9 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
         result = result
             .replace(/`?\[\[\s*GENERATE_PDF\s*:[\s\S]*$/i, "")
             .replace(/`?\[GOALS\s*:[\s\S]*$/i, "")
-            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|HEADLINE|ERROR_REPORT|REPORT)\b[\s\S]*$/i, "");
+            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT)\b[\s\S]*$/i, "");
     }
-    return result.trim();
+    return result.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function formatInlineMarkdown(text) {
@@ -1614,7 +1614,7 @@ function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAn
     const isOpen = Boolean(window._AST_CURTAIN_OPEN[traceId]);
     const goals = Array.isArray(trace.goals) ? trace.goals : [];
     const logs = Array.isArray(trace.logs) ? trace.logs : [];
-    const headline = trace.headline || (isStreaming ? "Çalışılıyor..." : "Ajan süreci tamamlandı");
+    const headline = trace.headline || (isStreaming ? "Çalışılıyor..." : "İşlem tamamlandı");
     const stepCount = trace.step || logs.length || 1;
     const activePulse = isStreaming && trace.active !== false;
 
