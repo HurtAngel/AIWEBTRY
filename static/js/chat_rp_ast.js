@@ -1345,6 +1345,7 @@ function formatInlineMarkdown(text) {
     safe = safe.replace(/^### (.+)$/gm, '<div class="text-[15px] font-semibold text-white mt-3 mb-1">$1</div>');
     safe = safe.replace(/^## (.+)$/gm, '<div class="text-base font-semibold text-white mt-3.5 mb-1.5">$1</div>');
     safe = safe.replace(/^# (.+)$/gm, '<div class="text-lg font-semibold text-white mt-4 mb-2">$1</div>');
+    safe = safe.replace(/\^([0-9,.\-\s]{1,16})\^/g, '<sup class="text-[10px] text-[#a8c7fa] ml-0.5">$1</sup>');
     safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
     safe = safe.replace(/\*([^*\n]+)\*/g, '<em class="text-[#c4c7c5] italic">$1</em>');
     safe = linkifySafeHtml(safe);

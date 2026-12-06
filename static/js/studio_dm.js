@@ -338,7 +338,7 @@ function renderMediaGalleries() {
                     </div>
                 </div>
             </div>`;
-        }).join("") || `<p class="text-xs text-[#6c727a]">No generated images yet.</p>`;
+        }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş görsel yok.</p>`;
     }
 
     const vidBox = document.getElementById("videoGallery");
@@ -362,7 +362,7 @@ function renderMediaGalleries() {
                     </div>
                 </div>
             </div>`;
-        }).join("") || `<p class="text-xs text-[#6c727a]">No generated videos yet.</p>`;
+        }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş video yok.</p>`;
     }
 }
 
