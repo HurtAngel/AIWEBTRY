@@ -1062,22 +1062,22 @@ function openHtmlPreviewModal(idx) {
     if (!modal) {
         modal = document.createElement("div");
         modal.id = "aethelHtmlPreviewModal";
-        modal.className = "fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex flex-col p-2 sm:p-5";
+        modal.className = "fixed inset-0 z-[200] w-full h-[100dvh] bg-[#131417] flex flex-col p-0 m-0";
         modal.innerHTML = `
-            <div class="w-full max-w-6xl mx-auto flex-1 flex flex-col rounded-2xl overflow-hidden border border-[#2f3136] bg-[#131417] shadow-2xl">
+            <div class="w-full h-full flex flex-col overflow-hidden bg-[#131417]">
                 <div class="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#25272c] bg-[#18191d] shrink-0">
                     <span id="aethelHtmlPreviewTitle" class="text-xs sm:text-sm font-medium text-[#e3e3e3] truncate">HTML Önizleme</span>
                     <div class="flex items-center gap-1.5 shrink-0">
-                        <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1">
+                        <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1">
                             ${ICON.download}<span>İndir</span>
                         </button>
-                        <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1">
+                        <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1">
                             ${ICON.save}<span>Çalışma Alanı</span>
                         </button>
-                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-2.5 py-1 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Kapat</button>
+                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-3 py-1.5 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Kapat</button>
                     </div>
                 </div>
-                <iframe id="aethelHtmlPreviewFrame" class="w-full flex-1 bg-white border-0" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
+                <iframe id="aethelHtmlPreviewFrame" class="w-full flex-1 min-h-0 bg-white border-0" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
             </div>`;
         modal.addEventListener("click", (e) => {
             if (e.target === modal) closeHtmlPreviewModal();
