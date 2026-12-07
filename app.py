@@ -58,6 +58,17 @@ if os.path.exists(LEGACY_MEDIA_DIR):
 
 db_lock = threading.RLock()
 
+DEFAULT_FIRECRAWL_API_KEY = "fc-cfb449d844644bd580adac9251e0bada"
+_RETIRED_FIRECRAWL_KEYS = {"fc-e97a31147c9840c3a399c38e394aecf8"}
+
+
+def _pick_active_firecrawl_key(*candidates):
+    for cand in candidates:
+        s = str(cand or "").strip()
+        if s and s not in _RETIRED_FIRECRAWL_KEYS:
+            return s
+    return DEFAULT_FIRECRAWL_API_KEY
+
 
 def get_default_db():
     return {
@@ -71,6 +82,7 @@ def get_default_db():
             "image_edit_endpoint": "https://api.venice.ai/api/v1/image/edit",
             "video_endpoint": "https://api.venice.ai/api/v1/video/queue",
             "venice_api_key": os.getenv("VENICE_API_KEY", ""),
+            "firecrawl_api_key": _pick_active_firecrawl_key(os.getenv("FIRECRAWL_API_KEY", "")),
             "credit_per_usd": str(pricing_engine.DEFAULT_CREDIT_PER_USD),
             "profit_margin": str(pricing_engine.DEFAULT_PROFIT_MARGIN),
             "pricing_auto_sync_hours": "0",
@@ -173,6 +185,10 @@ def ensure_db_compatibility(loaded):
 
     if loaded["settings"].get("image_endpoint") == "https://api.venice.ai/api/v1/images/generations":
         loaded["settings"]["image_endpoint"] = "https://api.venice.ai/api/v1/image/generate"
+
+    cur_fc_key = str(loaded["settings"].get("firecrawl_api_key") or "").strip()
+    if not cur_fc_key or cur_fc_key in _RETIRED_FIRECRAWL_KEYS:
+        loaded["settings"]["firecrawl_api_key"] = _pick_active_firecrawl_key(os.getenv("FIRECRAWL_API_KEY", ""))
 
     if "Admin" not in loaded["users"]:
         loaded["users"]["Admin"] = default["users"]["Admin"]
@@ -1007,7 +1023,7 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
 _ACTION_TAG_RE = re.compile(
     r"(?is)\[{1,2}\s*(?:"
     r"IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|"
-    r"WEB_SEARCH|SEARCH_WEB|FIRECRAWL_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL|WEB_SCRAPE|FETCH_URL|"
+    r"WEB_SEARCH|SEARCH_WEB|FIRECRAWL_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|WEB_SCRAPE|FETCH_URL|"
     r"INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|"
     r"ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|"
     r"GENERATE_IMAGE|EDIT_IMAGE|GENERATE_VIDEO|GENERATE_PDF|"
@@ -2987,18 +3003,28 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         base += build_chat_memory_context(chat)
 
     base += (
-        "\n\n[WEB SEARCH, FIRECRAWL SCRAPE & IMAGE TOOLS ENABLED]\n"
-        "CONVERSATION-FIRST RULE: In Normal Mode, respond naturally and directly like a helpful conversational assistant. Do NOT run multi-step searches, scrapes, or extra tool chains unless the user genuinely needs live web info, provided a URL, or asked for real photos/files.\n"
-        "When you DO need an external tool, emit exact literal tags without wrapping them in code blocks or backticks:\n"
-        "- Search Real Photos / Images: [IMAGE_SEARCH: concise search query]\n"
-        "- Live Web Search: [WEB_SEARCH: concise search query]\n"
-        "- Firecrawl Deep Page Scrape (JS-rendered clean Markdown + extracted page images): [FIRECRAWL_SCRAPE: https://full-url]\n"
-        "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): [FETCH_URL: https://full-url]\n"
-        "- Attach Real Web Image through our system into Chat: [ATTACH_IMAGE: https://exact-image-url | Clear Descriptive Title]\n"
-        "  (JSON syntax [ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Clear Descriptive Title\"}] is also accepted.)\n"
-        "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: [INSPECT_IMAGE: https://exact-image-url]\n"
+        "\n\n[WEB SEARCH & FULL FIRECRAWL v2 SUITE ENABLED — ALL PERMISSIONS GRANTED]\n"
+        "You have FULL permission and direct access to the complete Firecrawl v2 Web Intelligence Suite alongside fast image/web search. "
+        "CONVERSATION-FIRST RULE: In Normal Mode, respond naturally and directly for normal chat. Do NOT trigger multi-step searches/crawls unless the user needs live web info, provided a URL/domain, or asked for real photos/files/research.\n"
+        "When you DO need live web/site/media tools, emit exact literal tags WITHOUT wrapping them in code blocks or backticks:\n"
+        "- Search Real Photos / Images: `[IMAGE_SEARCH: concise search query]` (or `[FIRECRAWL_IMAGES: query]`)\n"
+        "- Firecrawl Web / News / Image Search: `[WEB_SEARCH: query]` or JSON `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"images\", \"news\"], \"limit\": 8, \"tbs\": \"qdr:w\"}]` (`tbs`: `qdr:h` hour, `qdr:d` day, `qdr:w` week, `qdr:m` month, `qdr:y` year)\n"
+        "- Firecrawl Site Map (discover ALL subpages, galleries, docs, or endpoints on a domain BEFORE guessing URLs): `[FIRECRAWL_MAP: https://site-url]` or JSON `[FIRECRAWL_MAP: {\"url\": \"https://site-url\", \"search\": \"gallery\", \"limit\": 40, \"includeSubdomains\": false}]`\n"
+        "- Firecrawl Multi-Page Deep Crawl (collect Markdown, links & images across up to 10 subpages in 1 call): `[FIRECRAWL_CRAWL: https://site-url]` or JSON `[FIRECRAWL_CRAWL: {\"url\": \"https://site-url\", \"limit\": 6, \"maxDiscoveryDepth\": 2, \"includePaths\": [\"/docs/.*\"]}]`\n"
+        "- Firecrawl Deep Page Scrape (JS-rendered Markdown + images + page links + optional browser actions/screenshot): `[FIRECRAWL_SCRAPE: https://full-url]` or JSON `[FIRECRAWL_SCRAPE: {\"url\": \"https://...\", \"onlyMainContent\": false, \"waitFor\": 2500, \"mobile\": false, \"screenshot\": false, \"actions\": [{\"type\": \"scroll\", \"direction\": \"down\"}]}]`\n"
+        "- Firecrawl AI Structured Extract (pull clean JSON tables, prices, specs, bios, or media lists from 1–5 URLs): `[FIRECRAWL_EXTRACT: {\"urls\": [\"https://...\"], \"prompt\": \"Extract product names, prices, specs, and direct image URLs\"}]`\n"
+        "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): `[FETCH_URL: https://full-url]`\n"
+        "- Attach Real Web Image through our system into Chat: `[ATTACH_IMAGE: https://exact-image-url | Clear Descriptive Title]`\n"
+        "  (JSON syntax `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Clear Descriptive Title\"}]` is also accepted.)\n"
+        "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: `[INSPECT_IMAGE: https://exact-image-url]`\n"
         "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
         "- Recall, Search, Browse & Label Earlier Session Files/Images: `[SEARCH_FILES: keyword]`, `[LIST_FILES: 1-30]` (or `[LIST_FILES: first 15]` / `images`), `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[LABEL_FILE: file_id | Clear Descriptive Title]`, and `[SHOW_FILE: file_id | Caption]` (re-send an earlier image cleanly).\n"
+        "FIRECRAWL TRAINING & STRATEGY GUIDE:\n"
+        "  1. Given a domain/site to explore or find hidden pages/docs/galleries: start with `[FIRECRAWL_MAP: ...]` (instant URL discovery), then `[FIRECRAWL_SCRAPE: ...]` or `[FIRECRAWL_CRAWL: ...]` on the exact best pages.\n"
+        "  2. Need latest news or time-filtered web results: use `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"news\", \"images\"], \"tbs\": \"qdr:w\", \"limit\": 8}]`.\n"
+        "  3. Dynamic JS page missing images, galleries, menus, or comments: re-scrape with `onlyMainContent: false`, higher `waitFor: 3000`, `actions: [{\"type\": \"scroll\", \"direction\": \"down\"}]`, or `screenshot: true` so you can visually inspect the rendered page via `[INSPECT_IMAGE: ...]`.\n"
+        "  4. Comparing structured data across multiple URLs (prices, specs, lists): use `[FIRECRAWL_EXTRACT: ...]`.\n"
+        "  5. HTML Interactive Delivery Tip: When the user wants scraped web links/galleries/data turned into a rich interactive webpage they can open full-screen directly inside the site without external hosting, output a complete self-contained ```html code block (our UI renders explicit full-screen 'Aç' & 'İndir' buttons on every HTML block).\n"
         "SYSTEM IMAGE DELIVERY & NAMING RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]` (always pass a meaningful descriptive title/caption, never a generic hash) — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls. Also emit `[LABEL_FILE: file_id | Clear Title]` to give clear descriptive titles to unnamed uploads or inspected images for future recall. NEVER write \"[Assistant Generated/Attached Media: ...]\", NEVER write \"(Delivered in this turn: ...)\" yourself, NEVER fabricate file_ids (e.g. file_12345678), and NEVER claim \"here are the photos / attached / grinding now\" unless you actually emit literal [ATTACH_IMAGE: ...] / [SHOW_FILE: ...] / discovery tags in the SAME message.\n"
         "CHRONOLOGICAL SESSION HISTORY & EXACT IMAGE PICKING RULE: In Session Files Directory, `#1` / `Img #1` is ALWAYS the EARLIEST image/file in the conversation, and the highest number is the MOST RECENT. When the user asks for earlier, first, numbered, or specific titled images from history (e.g. 'baştaki görsellerden PDF yap', 'ilk 3 resmi kullan', '2. görseli getir'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (or inspect/browse hidden items with `[LIST_FILES: first 15]` / `[SEARCH_FILES: keyword]` / `[READ_FILE: ...]`). NEVER lazily substitute the newest images!\n"
         "AUTONOMOUS VISUAL VERIFICATION & ANCHOR-FIRST PROTOCOL:\n"
@@ -3600,15 +3626,12 @@ def _strip_html_tags(raw_html):
     return text
 
 
-DEFAULT_FIRECRAWL_API_KEY = "fc-e97a31147c9840c3a399c38e394aecf8"
-
-
 def _get_firecrawl_api_key():
-    return (
-        DB.get("settings", {}).get("firecrawl_api_key")
-        or os.getenv("FIRECRAWL_API_KEY")
-        or DEFAULT_FIRECRAWL_API_KEY
-    ).strip()
+    settings = DB.get("settings", {}) if isinstance(DB.get("settings"), dict) else {}
+    return _pick_active_firecrawl_key(
+        settings.get("firecrawl_api_key"),
+        os.getenv("FIRECRAWL_API_KEY"),
+    )
 
 
 def _clean_extracted_url(raw_u):
@@ -3950,6 +3973,8 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
     md = str(data.get("markdown") or "").strip()
     html_main = str(data.get("html") or "")
     raw_html_str = str(data.get("rawHtml") or "")
+    json_data = data.get("json")
+    screenshot_url = str(data.get("screenshot") or meta.get("screenshot") or "").strip()
 
     parts = []
     if title:
@@ -3957,10 +3982,17 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
     if desc:
         parts.append(f"Description: {desc}")
     parts.append(f"Source URL: {clean_url}")
+    if json_data:
+        try:
+            parts.append(f"\n[Structured JSON Extracted]:\n{json.dumps(json_data, ensure_ascii=False, indent=2)[:max_chars]}")
+        except Exception:
+            pass
     if md:
         parts.append(f"\n[Scraped Content (Markdown)]:\n{md[:max_chars]}")
 
     imgs = []
+    media_files = []
+    links = []
     if include_images:
         seen = set()
 
@@ -3970,6 +4002,9 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
                 seen.add(u)
                 imgs.append(u)
 
+        if screenshot_url.lower().startswith(("http://", "https://")):
+            _add_img(screenshot_url)
+            parts.append(f"\n[Rendered Page Screenshot (usable in INSPECT_IMAGE or ATTACH_IMAGE)]:\n- {screenshot_url}")
         for k in ("ogImage", "twitterImage", "og:image", "og:image:secure_url", "twitter:image"):
             val = meta.get(k)
             if isinstance(val, str) and val.strip():
@@ -3984,11 +4019,31 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
         for u in _extract_image_urls_from_markdown(md, clean_url, max_images=16):
             _add_img(u)
         if html_main:
+            _, h_files = web_media_engine.extract_html_media_and_files(
+                html_main, clean_url,
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                pick_srcset_fn=_pick_best_srcset_url,
+                max_images=16, max_files=10,
+            )
             for u in _extract_image_urls_from_html(html_main, clean_url, max_images=16):
                 _add_img(u)
+            media_files.extend(h_files or [])
         if raw_html_str and raw_html_str != html_main:
+            _, rh_files = web_media_engine.extract_html_media_and_files(
+                raw_html_str, clean_url,
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                pick_srcset_fn=_pick_best_srcset_url,
+                max_images=16, max_files=10,
+            )
             for u in _extract_image_urls_from_html(raw_html_str, clean_url, max_images=16):
                 _add_img(u)
+            seen_mf = {f.get("url") for f in media_files if isinstance(f, dict)}
+            for mf in (rh_files or []):
+                if isinstance(mf, dict) and mf.get("url") not in seen_mf:
+                    seen_mf.add(mf.get("url"))
+                    media_files.append(mf)
 
         imgs = imgs[:16]
         if imgs:
@@ -3996,16 +4051,38 @@ def _format_firecrawl_scrape_result(data, clean_url, max_chars=6000, include_ima
                 "\n[Extracted Direct Image URLs (use directly in ATTACH_IMAGE)]:\n"
                 + "\n".join(f"- {u}" for u in imgs)
             )
+        media_files = media_files[:10]
+        if media_files:
+            parts.append(
+                "\n[Extracted Direct Video / File URLs (usable in FETCH_MEDIA)]:\n"
+                + "\n".join(f"- [{f['type']}] {f['url']}" + (f" ({f['label']})" if f.get('label') else "") for f in media_files)
+            )
+
+    raw_links = data.get("links")
+    if isinstance(raw_links, list):
+        seen_l = set()
+        img_set = set(imgs)
+        for ln in raw_links:
+            lu = _clean_extracted_url(ln.get("url") if isinstance(ln, dict) else str(ln or ""))
+            lu_path = (urlparse(lu).path or "").lower() if lu else ""
+            is_img_file = lu_path.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".avif", ".bmp", ".ico"))
+            if lu.lower().startswith(("http://", "https://")) and lu not in seen_l and lu not in img_set and not is_img_file:
+                seen_l.add(lu)
+                links.append(lu)
+                if len(links) >= 20:
+                    break
+        if links:
+            parts.append("\n[Extracted Page Links (usable in FIRECRAWL_SCRAPE / FIRECRAWL_MAP)]:\n" + "\n".join(f"- {u}" for u in links[:15]))
 
     text_out = "\n".join(parts).strip()
-    return {"text": text_out, "images": imgs, "source": source, "error": ""}
+    return {"text": text_out, "images": imgs, "media_files": media_files, "links": links, "source": source, "error": ""}
 
 
 _FIRECRAWL_QUOTA_CACHE = {"key": "", "until": 0.0}
 
 
 def _is_firecrawl_quota_exhausted(fc_key):
-    if not fc_key:
+    if not fc_key or fc_key in _RETIRED_FIRECRAWL_KEYS:
         return True
     return (
         _FIRECRAWL_QUOTA_CACHE.get("key") == fc_key
@@ -4014,7 +4091,9 @@ def _is_firecrawl_quota_exhausted(fc_key):
 
 
 def _mark_firecrawl_quota_exhausted(fc_key, status_code):
-    if status_code == 402 and fc_key:
+    if status_code == 200 and fc_key and _FIRECRAWL_QUOTA_CACHE.get("key") == fc_key:
+        _FIRECRAWL_QUOTA_CACHE["until"] = 0.0
+    elif status_code in (401, 402) and fc_key:
         _FIRECRAWL_QUOTA_CACHE["key"] = fc_key
         _FIRECRAWL_QUOTA_CACHE["until"] = time.time() + 900.0
 
@@ -4146,17 +4225,19 @@ def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
     }
 
 
-def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True):
+def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_content=True, scrape_opts=None):
     """
-    Web scraping & media extraction tool.
+    Full-permission Firecrawl v2 web scraping, browser-actions, screenshot & media extraction tool.
     Uses Firecrawl when quota is available; seamlessly uses free rich HTTP + JSON-LD +
-    media/file extraction + Jina Reader fallback when exhausted/failing, while
+    media/file extraction + Venice/Jina Reader fallback when exhausted/failing, while
     detecting and reporting anti-bot/CAPTCHA gates without bypassing them.
-    Returns dict: {"text", "images", "source", "error"} (and optional "media_files"/"blocked").
     """
     clean_url = _clean_extracted_url(url)
     if not _is_safe_public_url(clean_url):
-        return {"text": "", "images": [], "source": "invalid", "error": "Invalid or restricted URL."}
+        return {"text": "", "images": [], "links": [], "source": "invalid", "error": "Invalid or restricted URL."}
+
+    opts = scrape_opts if isinstance(scrape_opts, dict) else {}
+    effective_only_main = bool(opts.get("onlyMainContent")) if "onlyMainContent" in opts else bool(only_main_content)
 
     fc_key = _get_firecrawl_api_key()
     if _is_firecrawl_quota_exhausted(fc_key):
@@ -4169,21 +4250,56 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
     sess = web_media_engine.get_http_session() or requests
     last_err = ""
 
-    # Attempt 1: Firecrawl v2 /scrape
+    # Attempt 1: Firecrawl v2 /scrape with full parameters (links, actions, mobile, waitFor, screenshot)
     try:
+        base_formats = ["markdown", "images", "links", "html", "rawHtml"] if include_images else ["markdown", "links"]
+        custom_formats = opts.get("formats")
+        if isinstance(custom_formats, list) and custom_formats:
+            formats_out = list(custom_formats)
+            for req_fmt in ("markdown", "images", "links"):
+                if (include_images or req_fmt != "images") and req_fmt not in formats_out:
+                    formats_out.append(req_fmt)
+        else:
+            formats_out = base_formats
+
+        if opts.get("fullPageScreenshot"):
+            if not any((isinstance(f, dict) and f.get("type") == "screenshot") or f == "screenshot" for f in formats_out):
+                formats_out.append({"type": "screenshot", "fullPage": True})
+        elif opts.get("screenshot"):
+            if "screenshot" not in formats_out:
+                formats_out.append("screenshot")
+
+        wait_ms = 1500 if include_images else 0
+        if "waitFor" in opts:
+            try:
+                wait_ms = max(0, min(int(opts.get("waitFor") or 0), 10000))
+            except Exception:
+                pass
+
         v2_body = {
             "url": clean_url,
-            "formats": ["markdown", "images", "html", "rawHtml"] if include_images else ["markdown"],
-            "onlyMainContent": bool(only_main_content),
+            "formats": formats_out,
+            "onlyMainContent": effective_only_main,
             "removeBase64Images": True,
             "blockAds": True,
-            "timeout": 25000,
+            "timeout": 30000,
         }
-        if include_images:
-            v2_body["waitFor"] = 1500
-        resp = sess.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=30)
+        if wait_ms > 0:
+            v2_body["waitFor"] = wait_ms
+        if "mobile" in opts:
+            v2_body["mobile"] = bool(opts.get("mobile"))
+        if isinstance(opts.get("actions"), list) and opts["actions"]:
+            v2_body["actions"] = opts["actions"][:8]
+        if isinstance(opts.get("includeTags"), list) and opts["includeTags"]:
+            v2_body["includeTags"] = [str(t) for t in opts["includeTags"][:16]]
+        if isinstance(opts.get("excludeTags"), list) and opts["excludeTags"]:
+            v2_body["excludeTags"] = [str(t) for t in opts["excludeTags"][:16]]
+        if isinstance(opts.get("location"), dict):
+            v2_body["location"] = opts["location"]
+
+        resp = sess.post("https://api.firecrawl.dev/v2/scrape", headers=fc_headers, json=v2_body, timeout=35)
         _mark_firecrawl_quota_exhausted(fc_key, resp.status_code)
-        if resp.status_code == 402:
+        if resp.status_code in (401, 402):
             return _free_rich_scrape(clean_url, max_chars=max_chars, include_images=include_images)
         if resp.status_code == 200:
             payload = resp.json() if resp.content else {}
@@ -4200,13 +4316,13 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
         last_err = str(e)
         print(f"[FIRECRAWL v2->fallback]: {clean_url} -> {last_err}")
 
-    # Attempt 2: Firecrawl v1 /scrape fallback (skip if 402 triggered)
+    # Attempt 2: Firecrawl v1 /scrape fallback (skip if 401/402 triggered)
     if not _is_firecrawl_quota_exhausted(fc_key):
         try:
             v1_body = {
                 "url": clean_url,
                 "formats": ["markdown", "html"] if include_images else ["markdown"],
-                "onlyMainContent": bool(only_main_content),
+                "onlyMainContent": effective_only_main,
                 "timeout": 25000,
             }
             resp1 = sess.post("https://api.firecrawl.dev/v1/scrape", headers=fc_headers, json=v1_body, timeout=30)
@@ -4222,11 +4338,11 @@ def firecrawl_scrape_rich(url, max_chars=6000, include_images=True, only_main_co
         except Exception as e:
             last_err = str(e)
 
-    # Attempt 3: Free rich HTTP + Jina Reader fallback
+    # Attempt 3: Free rich HTTP + Venice / Jina Reader fallback
     fb = _free_rich_scrape(clean_url, max_chars=max_chars, include_images=include_images)
     if fb.get("text") or fb.get("images") or fb.get("media_files") or fb.get("blocked"):
         return fb
-    return {"text": "", "images": [], "source": "failed", "error": last_err or fb.get("error") or "Could not scrape URL."}
+    return {"text": "", "images": [], "links": [], "source": "failed", "error": last_err or fb.get("error") or "Could not scrape URL."}
 
 
 def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content=True):
@@ -4236,19 +4352,341 @@ def firecrawl_scrape(url, max_chars=6000, include_images=True, only_main_content
     ).get("text", "")
 
 
-def firecrawl_search(query, sources=None, limit=6):
+def firecrawl_map(url, search=None, limit=40, include_subdomains=False):
     """
-    Search the web and/or images via Firecrawl /v2/search with automatic
-    free concurrent fallback (DuckDuckGo/Jina/Wikipedia/Bing/Openverse/Wikimedia)
+    Map / discover URLs across an entire website via Firecrawl /v2/map
+    with seamless link-extraction fallback if Firecrawl is unavailable or exhausted.
+    Returns {"text", "links", "source", "error"}.
+    """
+    clean_url = _clean_extracted_url(url)
+    if not _is_safe_public_url(clean_url):
+        return {"text": "", "links": [], "source": "invalid", "error": "Invalid or restricted URL."}
+
+    cap = max(5, min(int(limit or 40), 100))
+    search_q = str(search or "").strip()[:200]
+
+    def _fallback_map():
+        links = []
+        seen = set()
+        try:
+            sess = web_media_engine.get_http_session() or requests
+            resp = sess.get(
+                clean_url,
+                timeout=12,
+                headers={"User-Agent": web_media_engine.BROWSER_HEADERS["User-Agent"]},
+                allow_redirects=True,
+            )
+            if resp.status_code == 200 and resp.text:
+                base_u = resp.url or clean_url
+                for m in re.finditer(r'href=["\']([^"\'#]+)["\']', resp.text, flags=re.I):
+                    lu = _clean_extracted_url(urljoin(base_u, m.group(1)))
+                    if lu.lower().startswith(("http://", "https://")) and _is_safe_public_url(lu) and lu not in seen:
+                        if not search_q or search_q.lower() in lu.lower():
+                            seen.add(lu)
+                            links.append(lu)
+                            if len(links) >= cap:
+                                break
+        except Exception:
+            pass
+        if not links:
+            v_key = _get_venice_api_key()
+            if v_key:
+                vs = web_media_engine.venice_scrape_page(clean_url, v_key, max_chars=5000, include_images=False, clean_url_fn=_clean_extracted_url, safe_url_fn=_is_safe_public_url)
+                for m in re.finditer(r'\[[^\]]*\]\((https?://[^)\s]+)\)', vs.get("content") or ""):
+                    lu = _clean_extracted_url(m.group(1))
+                    if lu and lu not in seen:
+                        if not search_q or search_q.lower() in lu.lower():
+                            seen.add(lu)
+                            links.append(lu)
+                            if len(links) >= cap:
+                                break
+        if links:
+            txt = f"[FIRECRAWL_MAP '{clean_url}'] (fallback_links, {len(links)} URLs):\n" + "\n".join(f"- {u}" for u in links)
+            return {"text": txt, "links": links, "source": "fallback_map", "error": ""}
+        return {"text": "", "links": [], "source": "failed", "error": "Could not map website URLs."}
+
+    fc_key = _get_firecrawl_api_key()
+    if _is_firecrawl_quota_exhausted(fc_key):
+        return _fallback_map()
+
+    sess = web_media_engine.get_http_session() or requests
+    body = {
+        "url": clean_url,
+        "limit": cap,
+        "includeSubdomains": bool(include_subdomains),
+    }
+    if search_q:
+        body["search"] = search_q
+    try:
+        resp = sess.post(
+            "https://api.firecrawl.dev/v2/map",
+            headers={"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"},
+            json=body,
+            timeout=25,
+        )
+        _mark_firecrawl_quota_exhausted(fc_key, resp.status_code)
+        if resp.status_code != 200:
+            return _fallback_map()
+        data = resp.json() if resp.content else {}
+        raw_links = data.get("links") or (data.get("data") if isinstance(data.get("data"), list) else []) or []
+        links = []
+        formatted = []
+        seen = set()
+        for item in raw_links:
+            if isinstance(item, dict):
+                lu = _clean_extracted_url(item.get("url") or item.get("link") or "")
+                ttl = str(item.get("title") or "").strip()[:90]
+            else:
+                lu = _clean_extracted_url(str(item or ""))
+                ttl = ""
+            if not lu.lower().startswith(("http://", "https://")) or lu in seen:
+                continue
+            seen.add(lu)
+            links.append(lu)
+            formatted.append(f"- {lu}" + (f" | {ttl}" if ttl else ""))
+            if len(links) >= cap:
+                break
+        if not links:
+            return _fallback_map()
+        txt = f"[FIRECRAWL_MAP '{clean_url}'] (firecrawl_v2, {len(links)} URLs discovered):\n" + "\n".join(formatted)
+        return {"text": txt, "links": links, "source": "firecrawl_map", "error": ""}
+    except Exception:
+        return _fallback_map()
+
+
+def firecrawl_crawl(url, limit=5, max_depth=2, include_paths=None, exclude_paths=None, prompt=None):
+    """
+    Multi-page autonomous website crawl via Firecrawl /v2/crawl (+ polling),
+    collecting Markdown summaries, links, and direct image URLs across subpages.
+    Falls back to mapping + concurrent page scraping if Firecrawl is unavailable or exhausted.
+    """
+    clean_url = _clean_extracted_url(url)
+    if not _is_safe_public_url(clean_url):
+        return {"text": "", "images": [], "links": [], "source": "invalid", "error": "Invalid or restricted URL."}
+
+    cap = max(1, min(int(limit or 5), 12))
+    depth = max(1, min(int(max_depth or 2), 3))
+
+    def _fallback_crawl():
+        mapped = firecrawl_map(clean_url, limit=cap * 2)
+        targets = [clean_url]
+        for u in (mapped.get("links") or []):
+            if u not in targets and len(targets) < min(cap, 4):
+                targets.append(u)
+        pages_txt = []
+        all_imgs = []
+        seen_i = set()
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            futs = [pool.submit(_free_rich_scrape, u, 2200, True) for u in targets]
+            for idx, fut in enumerate(futs):
+                try:
+                    res = fut.result() or {}
+                    if res.get("text"):
+                        pages_txt.append(f"=== Page {idx+1}: {targets[idx]} ===\n{res['text'][:1800]}")
+                    for iu in (res.get("images") or []):
+                        if iu not in seen_i:
+                            seen_i.add(iu)
+                            all_imgs.append(iu)
+                except Exception:
+                    pass
+        if pages_txt or all_imgs:
+            return {
+                "text": "\n\n".join(pages_txt)[:9000],
+                "images": all_imgs[:18],
+                "links": targets,
+                "source": "fallback_crawl",
+                "error": "",
+            }
+        return {"text": "", "images": [], "links": [], "source": "failed", "error": "Could not crawl target website."}
+
+    fc_key = _get_firecrawl_api_key()
+    if _is_firecrawl_quota_exhausted(fc_key):
+        return _fallback_crawl()
+
+    sess = web_media_engine.get_http_session() or requests
+    fc_headers = {"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"}
+    body = {
+        "url": clean_url,
+        "limit": cap,
+        "maxDiscoveryDepth": depth,
+        "scrapeOptions": {
+            "formats": ["markdown", "images", "links"],
+            "onlyMainContent": True,
+            "removeBase64Images": True,
+        },
+    }
+    if isinstance(include_paths, list) and include_paths:
+        body["includePaths"] = [str(p) for p in include_paths[:12]]
+    if isinstance(exclude_paths, list) and exclude_paths:
+        body["excludePaths"] = [str(p) for p in exclude_paths[:12]]
+    if prompt and str(prompt).strip():
+        body["prompt"] = str(prompt).strip()[:400]
+
+    try:
+        start_resp = sess.post("https://api.firecrawl.dev/v2/crawl", headers=fc_headers, json=body, timeout=25)
+        _mark_firecrawl_quota_exhausted(fc_key, start_resp.status_code)
+        if start_resp.status_code != 200:
+            return _fallback_crawl()
+        start_data = start_resp.json() if start_resp.content else {}
+        job_id = str(start_data.get("id") or "").strip()
+        if not job_id:
+            return _fallback_crawl()
+
+        pages_data = []
+        deadline = time.time() + 36.0
+        while time.time() < deadline:
+            time.sleep(1.5)
+            poll_resp = sess.get(f"https://api.firecrawl.dev/v2/crawl/{job_id}", headers=fc_headers, timeout=15)
+            if poll_resp.status_code != 200:
+                break
+            poll_json = poll_resp.json() if poll_resp.content else {}
+            if isinstance(poll_json.get("data"), list):
+                pages_data = poll_json["data"]
+            st = str(poll_json.get("status") or "").lower()
+            if st in ("completed", "failed", "cancelled"):
+                break
+
+        if not pages_data:
+            return _fallback_crawl()
+
+        per_page_chars = max(900, min(2200, int(7500 / max(1, len(pages_data)))))
+        chunks = []
+        all_imgs = []
+        all_links = []
+        seen_i = set()
+        seen_l = set()
+        for idx, pdata in enumerate(pages_data[:cap]):
+            if not isinstance(pdata, dict):
+                continue
+            meta = pdata.get("metadata") if isinstance(pdata.get("metadata"), dict) else {}
+            purl = _clean_extracted_url(meta.get("sourceURL") or meta.get("url") or clean_url)
+            formatted = _format_firecrawl_scrape_result(pdata, purl or clean_url, max_chars=per_page_chars, include_images=True, source="firecrawl_crawl")
+            if formatted.get("text"):
+                chunks.append(f"=== Crawled Page {idx+1}: {purl} ===\n{formatted['text']}")
+            for iu in (formatted.get("images") or []):
+                if iu not in seen_i:
+                    seen_i.add(iu)
+                    all_imgs.append(iu)
+            for lu in (formatted.get("links") or []):
+                if lu not in seen_l:
+                    seen_l.add(lu)
+                    all_links.append(lu)
+        if not chunks and not all_imgs:
+            return _fallback_crawl()
+        return {
+            "text": "\n\n".join(chunks)[:9500],
+            "images": all_imgs[:20],
+            "links": all_links[:25],
+            "source": "firecrawl_crawl",
+            "error": "",
+        }
+    except Exception:
+        return _fallback_crawl()
+
+
+def firecrawl_extract(urls, prompt="", schema=None, enable_web_search=False):
+    """
+    Structured AI data extraction across 1-5 URLs via Firecrawl /v2/extract (+ polling),
+    with automatic rich-scrape fallback if Firecrawl is unavailable or exhausted.
+    """
+    clean_urls = []
+    for u in (urls if isinstance(urls, (list, tuple)) else [urls]):
+        cu = _clean_extracted_url(u)
+        if cu.lower().startswith(("http://", "https://")) and _is_safe_public_url(cu) and cu not in clean_urls:
+            clean_urls.append(cu)
+    if not clean_urls:
+        return {"text": "", "data": None, "images": [], "source": "invalid", "error": "No valid public URLs provided."}
+
+    pr_clean = str(prompt or "Extract key facts, items, prices, specs, and direct media/image URLs cleanly.").strip()[:1200]
+
+    def _fallback_extract():
+        parts = []
+        imgs = []
+        for target_u in clean_urls[:2]:
+            fr = _free_rich_scrape(target_u, max_chars=3500, include_images=True)
+            if fr.get("text"):
+                parts.append(f"=== Source: {target_u} ===\n{fr['text']}")
+            imgs.extend(fr.get("images") or [])
+        if parts:
+            return {
+                "text": f"[FIRECRAWL_EXTRACT fallback raw content for prompt '{pr_clean[:120]}']:\n" + "\n\n".join(parts)[:7500],
+                "data": None,
+                "images": imgs[:12],
+                "source": "fallback_extract",
+                "error": "",
+            }
+        return {"text": "", "data": None, "images": [], "source": "failed", "error": "Could not extract data from URL(s)."}
+
+    fc_key = _get_firecrawl_api_key()
+    if _is_firecrawl_quota_exhausted(fc_key):
+        return _fallback_extract()
+
+    sess = web_media_engine.get_http_session() or requests
+    fc_headers = {"Authorization": f"Bearer {fc_key}", "Content-Type": "application/json"}
+    body = {
+        "urls": clean_urls[:5],
+        "prompt": pr_clean,
+        "enableWebSearch": bool(enable_web_search),
+    }
+    if isinstance(schema, dict) and schema:
+        body["schema"] = schema
+
+    try:
+        resp = sess.post("https://api.firecrawl.dev/v2/extract", headers=fc_headers, json=body, timeout=30)
+        _mark_firecrawl_quota_exhausted(fc_key, resp.status_code)
+        if resp.status_code != 200:
+            return _fallback_extract()
+        res_json = resp.json() if resp.content else {}
+        extracted_data = res_json.get("data")
+        job_id = str(res_json.get("id") or "").strip()
+        if not extracted_data and job_id:
+            deadline = time.time() + 30.0
+            while time.time() < deadline:
+                time.sleep(1.5)
+                poll_r = sess.get(f"https://api.firecrawl.dev/v2/extract/{job_id}", headers=fc_headers, timeout=15)
+                if poll_r.status_code != 200:
+                    break
+                poll_j = poll_r.json() if poll_r.content else {}
+                if poll_j.get("data"):
+                    extracted_data = poll_j["data"]
+                st = str(poll_j.get("status") or "").lower()
+                if st in ("completed", "failed", "cancelled"):
+                    break
+        if not extracted_data:
+            return _fallback_extract()
+        pretty = json.dumps(extracted_data, ensure_ascii=False, indent=2)[:7000]
+        found_imgs = [
+            _clean_extracted_url(u)
+            for u in re.findall(r'https?://[^\s"\'<>\]\}]+', pretty)
+            if _is_likely_content_image_url(_clean_extracted_url(u))
+        ][:12]
+        return {
+            "text": f"[FIRECRAWL_EXTRACT] (firecrawl_v2):\n{pretty}",
+            "data": extracted_data,
+            "images": found_imgs,
+            "source": "firecrawl_extract",
+            "error": "",
+        }
+    except Exception:
+        return _fallback_extract()
+
+
+def firecrawl_search(query, sources=None, limit=8, search_opts=None):
+    """
+    Search the web, images, and news via Firecrawl /v2/search with time/location/scrape options
+    and automatic concurrent free fallback (Venice/Bing/DDG/Flickr/Wikipedia/Wikimedia/Openverse)
     whenever Firecrawl key is missing, exhausted (HTTP 402), or failing.
-    Returns {"web": [...], "images": [...], "error": "..."}.
+    Returns {"web": [...], "images": [...], "news": [...], "error": "..."}.
     """
     q = (query or "").strip()
     if not q:
-        return {"web": [], "images": [], "error": "Empty query."}
+        return {"web": [], "images": [], "news": [], "error": "Empty query."}
 
-    max_lim = max(1, min(int(limit or 6), 20))
-    src_objs = [{"type": s} if isinstance(s, str) else s for s in (sources or ["web", "images"])]
+    opts = search_opts if isinstance(search_opts, dict) else {}
+    raw_lim = opts.get("limit") if opts.get("limit") is not None else limit
+    max_lim = max(1, min(int(raw_lim or 8), 20))
+    effective_sources = opts.get("sources") if isinstance(opts.get("sources"), list) and opts.get("sources") else (sources or ["web", "images"])
+    src_objs = [{"type": s} if isinstance(s, str) else s for s in effective_sources]
     src_types = {str(o.get("type") or "").lower() for o in src_objs if isinstance(o, dict)}
     want_web = (not src_types) or ("web" in src_types) or ("news" in src_types)
     want_images = (not src_types) or ("images" in src_types) or ("image" in src_types)
@@ -4348,7 +4786,7 @@ def firecrawl_search(query, sources=None, limit=6):
                 if len(img_res) >= max_lim:
                     break
 
-        return {"web": web_res, "images": img_res[:max_lim], "error": ""}
+        return {"web": web_res, "images": img_res[:max_lim], "news": [], "error": ""}
 
     fc_key = _get_firecrawl_api_key()
     if _is_firecrawl_quota_exhausted(fc_key):
@@ -4360,8 +4798,18 @@ def firecrawl_search(query, sources=None, limit=6):
         "limit": max_lim,
         "timeout": 25000,
     }
+    if opts.get("tbs"):
+        payload["tbs"] = str(opts["tbs"])[:32]
+    if opts.get("location"):
+        payload["location"] = str(opts["location"])[:80]
+    if opts.get("country"):
+        payload["country"] = str(opts["country"])[:16]
+    if isinstance(opts.get("scrapeOptions"), dict):
+        payload["scrapeOptions"] = opts["scrapeOptions"]
+
     web_out = []
     img_out = []
+    news_out = []
     seen_web = set()
     seen_imgs = set()
     sess = web_media_engine.get_http_session() or requests
@@ -4393,6 +4841,23 @@ def firecrawl_search(query, sources=None, limit=6):
                     "url": u,
                     "snippet": snip[:350],
                 })
+            for it in (data.get("news") or []):
+                if not isinstance(it, dict):
+                    continue
+                u = _clean_extracted_url(it.get("url") or "")
+                if not u:
+                    continue
+                snip = str(it.get("snippet") or it.get("description") or "").strip()
+                dt = str(it.get("date") or "").strip()
+                news_item = {
+                    "title": str(it.get("title") or u)[:160],
+                    "url": u,
+                    "snippet": ((f"[{dt}] " if dt else "") + snip)[:350],
+                }
+                news_out.append(news_item)
+                if u not in seen_web:
+                    seen_web.add(u)
+                    web_out.append(news_item)
             for it in (data.get("images") or []):
                 if not isinstance(it, dict):
                     continue
@@ -4426,7 +4891,7 @@ def firecrawl_search(query, sources=None, limit=6):
                 web_out.append({"title": str(it.get("title") or u)[:160], "url": u, "snippet": snip[:350]})
         if not web_out and not img_out:
             return _run_free_fallback()
-        return {"web": web_out, "images": img_out, "error": ""}
+        return {"web": web_out, "images": img_out, "news": news_out, "error": ""}
     except Exception as e:
         print(f"[FIRECRAWL SEARCH ERR]: {e}; falling back to free engines")
         return _run_free_fallback()
@@ -4514,16 +4979,44 @@ def search_images_web(query, limit=6):
                 return True
         return False
 
-    # Step 1: Concurrent image engines (Bing, Flickr, Wikipedia PageImages, Wikimedia, Openverse)
-    free_imgs = web_media_engine.free_search_images(
-        q,
-        limit=max(limit * 2, 10),
-        clean_url_fn=_clean_extracted_url,
-        is_img_fn=_is_likely_content_image_url,
-        safe_url_fn=_is_safe_public_url,
-        wikimedia_fn=search_wikimedia_images,
-        venice_api_key=v_key,
-    )
+    # Step 1: Concurrent image engines — Firecrawl Images (when active) + free engines (Bing, Flickr, Wikipedia, Wikimedia, Openverse)
+    fc_key = _get_firecrawl_api_key()
+    fc_active = bool(fc_key and not _is_firecrawl_quota_exhausted(fc_key))
+    fc_imgs = []
+    free_imgs = []
+    if fc_active:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_fc = pool.submit(firecrawl_search, q, ["images"], max(limit * 2, 10))
+            f_free = pool.submit(
+                web_media_engine.free_search_images,
+                q,
+                limit=max(limit * 2, 10),
+                clean_url_fn=_clean_extracted_url,
+                is_img_fn=_is_likely_content_image_url,
+                safe_url_fn=_is_safe_public_url,
+                wikimedia_fn=search_wikimedia_images,
+                venice_api_key=v_key,
+            )
+            try:
+                fc_imgs = (f_fc.result() or {}).get("images") or []
+            except Exception:
+                fc_imgs = []
+            try:
+                free_imgs = f_free.result() or []
+            except Exception:
+                free_imgs = []
+        if _add_items(fc_imgs):
+            return combined[:limit]
+    else:
+        free_imgs = web_media_engine.free_search_images(
+            q,
+            limit=max(limit * 2, 10),
+            clean_url_fn=_clean_extracted_url,
+            is_img_fn=_is_likely_content_image_url,
+            safe_url_fn=_is_safe_public_url,
+            wikimedia_fn=search_wikimedia_images,
+            venice_api_key=v_key,
+        )
     if _add_items(free_imgs):
         return combined[:limit]
 
@@ -5253,7 +5746,12 @@ def _extract_tool_tags(text):
     res = {
         "image_searches": [],
         "web_searches": [],
+        "web_search_opts": {},
         "firecrawl_urls": [],
+        "firecrawl_scrape_opts": {},
+        "firecrawl_maps": [],
+        "firecrawl_crawls": [],
+        "firecrawl_extracts": [],
         "fetch_urls": [],
         "inspect_images": [],
         "read_files": [],
@@ -5264,7 +5762,7 @@ def _extract_tool_tags(text):
     }
     if not text:
         return res
-    seen = {k: set() for k in res}
+    seen = {k: set() for k in res if isinstance(res[k], list)}
 
     def _push(bucket, val):
         v = (val or "").strip()
@@ -5275,7 +5773,7 @@ def _extract_tool_tags(text):
     tag_list = (
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
-        "FIRECRAWL_SCRAPE", "FIRECRAWL",
+        "FIRECRAWL_SCRAPE", "FIRECRAWL_MAP", "FIRECRAWL_CRAWL", "FIRECRAWL_EXTRACT", "FIRECRAWL",
         "FETCH_URL", "WEB_SCRAPE",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
         "READ_FILE", "READ_MEMORY",
@@ -5286,9 +5784,15 @@ def _extract_tool_tags(text):
         if tag_up in ("IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES"):
             _push("image_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
         elif tag_up in ("WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB"):
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                q_str = str(pl.get("query") or pl.get("q") or "").strip()
+                if q_str:
+                    _push("web_searches", q_str)
+                    res["web_search_opts"][q_str] = pl
+                    continue
             _push("web_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
         elif tag_up in ("FIRECRAWL_SCRAPE", "FIRECRAWL"):
-            # Handle JSON with "urls": [...] too
             if inner.startswith("{"):
                 pl = _parse_tag_payload(inner)
                 if isinstance(pl.get("urls"), list):
@@ -5296,6 +5800,12 @@ def _extract_tool_tags(text):
                         cu = _clean_extracted_url(str(u_item))
                         if cu.lower().startswith(("http://", "https://")):
                             _push("firecrawl_urls", cu)
+                            res["firecrawl_scrape_opts"][cu] = pl
+                    continue
+                cu_single = _clean_extracted_url(str(pl.get("url") or pl.get("href") or pl.get("link") or ""))
+                if cu_single.lower().startswith(("http://", "https://")):
+                    _push("firecrawl_urls", cu_single)
+                    res["firecrawl_scrape_opts"][cu_single] = pl
                     continue
             cand = _extract_value_from_tool_inner(inner, prefer_url=True)
             if cand.lower().startswith(("http://", "https://")):
@@ -5304,6 +5814,101 @@ def _extract_tool_tags(text):
                 q_fallback = _extract_value_from_tool_inner(inner, prefer_url=False)
                 if q_fallback:
                     _push("web_searches", q_fallback)
+        elif tag_up == "FIRECRAWL_MAP":
+            map_url = ""
+            map_search = ""
+            map_limit = 40
+            map_subs = False
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                map_url = _clean_extracted_url(str(pl.get("url") or pl.get("href") or ""))
+                map_search = str(pl.get("search") or pl.get("query") or "").strip()
+                try:
+                    if pl.get("limit") is not None:
+                        map_limit = int(pl.get("limit"))
+                except Exception:
+                    pass
+                map_subs = bool(pl.get("includeSubdomains"))
+            else:
+                parts_m = inner.split("|", 1)
+                map_url = _clean_extracted_url(parts_m[0])
+                map_search = parts_m[1].strip().strip('"').strip("'") if len(parts_m) > 1 else ""
+            if map_url.lower().startswith(("http://", "https://")):
+                mkey = f"{map_url}||{map_search}"
+                if mkey not in seen["firecrawl_maps"]:
+                    seen["firecrawl_maps"].add(mkey)
+                    res["firecrawl_maps"].append({
+                        "url": map_url, "search": map_search,
+                        "limit": map_limit, "include_subdomains": map_subs,
+                    })
+        elif tag_up == "FIRECRAWL_CRAWL":
+            c_url = ""
+            c_lim = 5
+            c_depth = 2
+            c_inc = None
+            c_exc = None
+            c_prompt = ""
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                c_url = _clean_extracted_url(str(pl.get("url") or pl.get("href") or ""))
+                try:
+                    if pl.get("limit") is not None:
+                        c_lim = int(pl.get("limit"))
+                except Exception:
+                    pass
+                try:
+                    if pl.get("maxDiscoveryDepth") is not None:
+                        c_depth = int(pl.get("maxDiscoveryDepth"))
+                    elif pl.get("maxDepth") is not None:
+                        c_depth = int(pl.get("maxDepth"))
+                except Exception:
+                    pass
+                if isinstance(pl.get("includePaths"), list):
+                    c_inc = pl["includePaths"]
+                if isinstance(pl.get("excludePaths"), list):
+                    c_exc = pl["excludePaths"]
+                c_prompt = str(pl.get("prompt") or "").strip()
+            else:
+                parts_c = inner.split("|", 1)
+                c_url = _clean_extracted_url(parts_c[0])
+                c_prompt = parts_c[1].strip().strip('"').strip("'") if len(parts_c) > 1 else ""
+            if c_url.lower().startswith(("http://", "https://")) and c_url not in seen["firecrawl_crawls"]:
+                seen["firecrawl_crawls"].add(c_url)
+                res["firecrawl_crawls"].append({
+                    "url": c_url, "limit": c_lim, "max_depth": c_depth,
+                    "include_paths": c_inc, "exclude_paths": c_exc, "prompt": c_prompt,
+                })
+        elif tag_up == "FIRECRAWL_EXTRACT":
+            ex_urls = []
+            ex_prompt = ""
+            ex_schema = None
+            ex_ws = False
+            if inner.startswith("{"):
+                pl = _parse_tag_payload(inner)
+                if isinstance(pl.get("urls"), list):
+                    ex_urls = [_clean_extracted_url(str(u)) for u in pl["urls"] if _clean_extracted_url(str(u)).lower().startswith(("http://", "https://"))]
+                elif isinstance(pl.get("url"), str):
+                    cu = _clean_extracted_url(pl["url"])
+                    if cu.lower().startswith(("http://", "https://")):
+                        ex_urls = [cu]
+                ex_prompt = str(pl.get("prompt") or pl.get("query") or "").strip()
+                if isinstance(pl.get("schema"), dict):
+                    ex_schema = pl["schema"]
+                ex_ws = bool(pl.get("enableWebSearch"))
+            else:
+                parts_e = inner.split("|", 1)
+                cu = _clean_extracted_url(parts_e[0])
+                if cu.lower().startswith(("http://", "https://")):
+                    ex_urls = [cu]
+                ex_prompt = parts_e[1].strip().strip('"').strip("'") if len(parts_e) > 1 else ""
+            if ex_urls:
+                ekey = ",".join(ex_urls[:5]) + "||" + ex_prompt[:80]
+                if ekey not in seen["firecrawl_extracts"]:
+                    seen["firecrawl_extracts"].add(ekey)
+                    res["firecrawl_extracts"].append({
+                        "urls": ex_urls[:5], "prompt": ex_prompt,
+                        "schema": ex_schema, "enable_web_search": ex_ws,
+                    })
         elif tag_up in ("FETCH_URL", "WEB_SCRAPE"):
             cand = _extract_value_from_tool_inner(inner, prefer_url=True)
             if cand.lower().startswith(("http://", "https://")):
@@ -6175,17 +6780,20 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
 
 def build_agent_mode_instructions(max_imgs=4, max_steps=10):
     return (
-        "\n\n[DYNAMIC AUTONOMOUS AGENTIC MODE ENABLED]\n"
+        "\n\n[DYNAMIC AUTONOMOUS AGENTIC MODE ENABLED — FULL FIRECRAWL v2 PERMISSIONS GRANTED]\n"
         f"You are operating in a dynamic multi-step autonomous agent loop (you decide how many steps are needed, up to a limit of {max_steps} steps — finish early when done, or take multiple steps for complex tasks).\n"
         "LIVE UI & SELF-MANAGEMENT TAGS (output these naturally during intermediate steps so the user can follow your progress):\n"
         "1. ONE-SENTENCE THOUGHT HEADLINE (REQUIRED on each step): `[HEADLINE: 1 concise sentence in the user's language summarizing what you are thinking/doing right now]`\n"
         "2. DYNAMIC GOAL CHECKLIST (`[GOALS: ...]`): Manage your sub-goals live! Add goals, mark them `active`, tick completed ones `done`, cross out failed ones `failed`, or delete obsolete ones `remove`:\n"
         "   `[GOALS: [{\"id\":\"g1\",\"text\":\"Kaynakları araştır\",\"status\":\"done\"}, {\"id\":\"g2\",\"text\":\"Görseli ekle\",\"status\":\"active\"}, {\"id\":\"g3\",\"text\":\"Gereksiz adım\",\"status\":\"remove\"}]]`\n"
         "3. REASONING & SELF-ERROR REPORTS: Think inside `[THOUGHT]...[/THOUGHT]`. Whenever a tool fails, returns empty data, or you spot a mistake in your own output, emit `[ERROR_REPORT: short explanation of the issue and your fix]` or `[REPORT: brief note]` and retry.\n"
-        "4. AUTONOMOUS TOOLS (results return in `[OBSERVATION]` — NEVER emit `[FINAL_ANSWER]` on the same step as a search/scrape/read tool!):\n"
-        "   - Search Real Photos / Images (returns verified direct image URLs): `[IMAGE_SEARCH: concise search query]`\n"
-        "   - Live Web Search (run multiple queries if needed): `[WEB_SEARCH: concise search query]`\n"
-        "   - Firecrawl Deep Web Scrape & Image Extractor (JS pages, clean Markdown, page image URLs): `[FIRECRAWL_SCRAPE: https://full-url]`\n"
+        "4. AUTONOMOUS TOOLS — FULL FIRECRAWL & MEDIA SUITE (results return in `[OBSERVATION]` — NEVER emit `[FINAL_ANSWER]` on the same step as a search/map/crawl/scrape/extract/read tool!):\n"
+        "   - Search Real Photos / Images (Firecrawl Images + concurrent image engines): `[IMAGE_SEARCH: concise search query]` (or `[FIRECRAWL_IMAGES: query]`)\n"
+        "   - Firecrawl Live Search (Web, Images & News + time filter): `[WEB_SEARCH: concise search query]` or JSON `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"images\", \"news\"], \"limit\": 8, \"tbs\": \"qdr:w\"}]`\n"
+        "   - Firecrawl Site Map (discover ALL URLs/subpages/galleries/docs on a site BEFORE guessing): `[FIRECRAWL_MAP: https://site-url]` or JSON `[FIRECRAWL_MAP: {\"url\": \"https://...\", \"search\": \"keyword\", \"limit\": 40, \"includeSubdomains\": false}]`\n"
+        "   - Firecrawl Multi-Page Deep Crawl (collect Markdown, links & images across up to 10 subpages in one step): `[FIRECRAWL_CRAWL: https://site-url]` or JSON `[FIRECRAWL_CRAWL: {\"url\": \"https://...\", \"limit\": 6, \"maxDiscoveryDepth\": 2, \"includePaths\": [\"/docs/.*\"]}]`\n"
+        "   - Firecrawl Deep Web Scrape & Browser Actions (JS-rendered Markdown, page links, media URLs, optional scroll/click actions & screenshot): `[FIRECRAWL_SCRAPE: https://full-url]` or JSON `[FIRECRAWL_SCRAPE: {\"url\": \"https://...\", \"onlyMainContent\": false, \"waitFor\": 3000, \"mobile\": false, \"screenshot\": false, \"actions\": [{\"type\": \"scroll\", \"direction\": \"down\"}]}]`\n"
+        "   - Firecrawl AI Structured Extract (structured JSON tables/prices/specs/lists across 1–5 URLs): `[FIRECRAWL_EXTRACT: {\"urls\": [\"https://...\"], \"prompt\": \"Extract structured items, prices, specs, and media URLs\"}]`\n"
         "   - Lightweight Web/JSON Fetch: `[FETCH_URL: https://full-url]`\n"
         "   - Attach Remote Web Image by URL directly as Chat Attachment: `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]`\n"
         "   - Visually Inspect / Compare Web Image WITHOUT attaching it to chat: `[INSPECT_IMAGE: https://exact-url]`\n"
@@ -6195,8 +6803,10 @@ def build_agent_mode_instructions(max_imgs=4, max_steps=10):
         "   - Re-send an Earlier Session Image directly in Chat: `[SHOW_FILE: file_id | Caption]`\n"
         "   - Open Archived Research/Analysis Memory (only when needed): `[READ_MEMORY: mem_id]`\n"
         f"   - Media & Rich PDF Tools (when Auto Media is enabled, max {max_imgs} images, max 2 PDFs): `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, `[GENERATE_VIDEO: ...]`, `[[GENERATE_PDF: Title]]...[[EMBED_FILE: file_id | caption]]...[[EMBED_URL: https://... | caption]]...[[/GENERATE_PDF]]`.\n"
-        "5. ANCHOR-FIRST VISUAL VERIFICATION & EXACT HISTORY PICKING RULE: Whenever asked to find or compare photos of a specific person/account/handle, specific product/vehicle/model/variant, character, artwork, or place: set explicit `[GOALS: ...]` steps to (a) obtain/load a baseline visual anchor (`[READ_FILE: file_id]` from Session Files or profile/canonical `[WEB_SEARCH]`/`[FIRECRAWL_SCRAPE]` + `[INSPECT_IMAGE]`), and (b) visually inspect top candidate URLs via `[INSPECT_IMAGE: https://exact-url]` against that anchor BEFORE emitting `[ATTACH_IMAGE: ...]`. When the user requests earliest/first/numbered images from earlier in chat (e.g. 'baştaki görsellerden PDF yap'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (check via `[LIST_FILES: first 15]` or `[SEARCH_FILES: ...]` if hidden) — NEVER substitute recent images!\n"
-        "6. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include ONLY visually verified `[ATTACH_IMAGE: https://exact-url | Short Caption]` (or `[SHOW_FILE: file_id | Caption]`) items inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
+        "5. ANCHOR-FIRST VISUAL VERIFICATION, FIRECRAWL ORCHESTRATION & EXACT HISTORY PICKING RULE:\n"
+        "   - When exploring a whole domain/site/catalog/docs/gallery: call `[FIRECRAWL_MAP: ...]` first to map exact URLs, then `[FIRECRAWL_SCRAPE: ...]` / `[FIRECRAWL_CRAWL: ...]` / `[FIRECRAWL_EXTRACT: ...]` on the best targets.\n"
+        "   - When finding/comparing photos of a specific person/account/handle, product/model/variant, vehicle, character, artwork, or place: set explicit `[GOALS: ...]` steps to (a) establish a baseline visual anchor (`[READ_FILE: file_id]` or profile/canonical `[WEB_SEARCH]`/`[FIRECRAWL_SCRAPE]` + `[INSPECT_IMAGE]`), and (b) visually inspect top candidate URLs via `[INSPECT_IMAGE: https://exact-url]` against that anchor BEFORE emitting `[ATTACH_IMAGE: ...]`. When the user requests earliest/first/numbered images from earlier in chat (e.g. 'baştaki görsellerden PDF yap'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (check via `[LIST_FILES: first 15]` or `[SEARCH_FILES: ...]` if hidden) — NEVER substitute recent images!\n"
+        "6. FINAL DELIVERY: Once your tools finish and results are verified, mark remaining goals `done` via `[GOALS: ...]`, include ONLY visually verified `[ATTACH_IMAGE: https://exact-url | Short Caption]` (or `[SHOW_FILE: file_id | Caption]`) items inside `[FINAL_ANSWER]...[/FINAL_ANSWER]` (with NO `[THOUGHT]`, `[HEADLINE]`, `[GOALS]`, or search/crawl tags inside `[FINAL_ANSWER]`, and ALWAYS include `https://` on all URLs)."
     )
 
 
@@ -6211,7 +6821,7 @@ def _clean_agent_final_text(text):
         "STATUS", "HEADLINE", "ERROR_REPORT", "REPORT",
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
-        "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL",
+        "WEB_SCRAPE", "FETCH_URL", "FIRECRAWL_SCRAPE", "FIRECRAWL_MAP", "FIRECRAWL_CRAWL", "FIRECRAWL_EXTRACT", "FIRECRAWL",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE",
         "READ_FILE", "READ_MEMORY",
         "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
@@ -6254,7 +6864,7 @@ def _detect_hallucinated_media_attachment(
         "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE",
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
-        "FIRECRAWL_SCRAPE", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
+        "FIRECRAWL_SCRAPE", "FIRECRAWL_MAP", "FIRECRAWL_CRAWL", "FIRECRAWL_EXTRACT", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
         "INSPECT_IMAGE", "VIEW_IMAGE", "ANALYZE_IMAGE", "READ_FILE",
         "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
         "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE",
@@ -6501,6 +7111,9 @@ def run_assistant_agent_loop(
         lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
         image_searches = tags["image_searches"]
         firecrawl_urls = tags["firecrawl_urls"]
+        firecrawl_maps = tags.get("firecrawl_maps", [])
+        firecrawl_crawls = tags.get("firecrawl_crawls", [])
+        firecrawl_extracts = tags.get("firecrawl_extracts", [])
         web_searches = tags["web_searches"]
         web_scrapes = tags["fetch_urls"]
         inspect_images = tags["inspect_images"]
@@ -6509,7 +7122,8 @@ def run_assistant_agent_loop(
         search_files = tags.get("search_files", [])
         list_files = tags.get("list_files", [])
         has_discovery_tools = bool(
-            image_searches or firecrawl_urls or web_searches or web_scrapes or inspect_images
+            image_searches or firecrawl_urls or firecrawl_maps or firecrawl_crawls or firecrawl_extracts
+            or web_searches or web_scrapes or inspect_images
             or read_files or read_memories or search_files or list_files or has_lfs_code
         )
         has_web_img_tag = _reply_needs_web_image_processing(
@@ -6626,29 +7240,92 @@ def run_assistant_agent_loop(
                 obs_texts.append(f"[IMAGE_SEARCH '{iq_clean}']: No direct image URLs found.")
                 _push_log(step, "error", "Görsel araması sonuç vermedi", iq_clean)
 
+        fc_scrape_opts_map = tags.get("firecrawl_scrape_opts") or {}
         for fu in firecrawl_urls[:3]:
             fu_clean = fu.strip()
             state["headline"] = f"Web sayfası derinlemesine taranıyor: {fu_clean[:50]}..."
             yield _emit_state()
-            fc_rich = firecrawl_scrape_rich(fu_clean, max_chars=6000, include_images=True)
+            fc_rich = firecrawl_scrape_rich(
+                fu_clean, max_chars=6000, include_images=True,
+                scrape_opts=fc_scrape_opts_map.get(fu_clean),
+            )
             fc_res = fc_rich.get("text") or ""
             _remember_discovered_imgs(fc_rich.get("images"))
             if fc_res:
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}'] ({fc_rich.get('source', 'firecrawl')}):\n{fc_res}")
                 save_chat_memory_artifact(chat, "firecrawl", fu_clean, fc_res)
-                _push_log(step, "tool", f"Firecrawl kazıma tamamlandı ({len(fc_rich.get('images') or [])} görsel)", fu_clean)
+                _push_log(step, "tool", f"Firecrawl kazıma tamamlandı ({len(fc_rich.get('images') or [])} görsel, {len(fc_rich.get('links') or [])} link)", fu_clean)
             else:
                 err_note = fc_rich.get("error") or "Could not scrape URL content."
                 obs_texts.append(f"[FIRECRAWL_SCRAPE '{fu_clean}']: Failed — {err_note}")
                 _push_log(step, "error", "Firecrawl kazıma başarısız", f"{fu_clean} ({err_note})")
 
+        for mp in firecrawl_maps[:2]:
+            m_url = mp.get("url", "")
+            state["headline"] = f"Site haritası çıkarılıyor: {m_url[:50]}..."
+            yield _emit_state()
+            m_res = firecrawl_map(
+                m_url, search=mp.get("search"),
+                limit=mp.get("limit", 40),
+                include_subdomains=mp.get("include_subdomains", False),
+            )
+            if m_res.get("text"):
+                obs_texts.append(m_res["text"])
+                save_chat_memory_artifact(chat, "firecrawl_map", m_url, m_res["text"])
+                _push_log(step, "tool", f"Site haritası ({len(m_res.get('links') or [])} URL)", m_url)
+            else:
+                obs_texts.append(f"[FIRECRAWL_MAP '{m_url}']: Failed — {m_res.get('error') or 'No links found.'}")
+                _push_log(step, "error", "Site haritası alınamadı", m_url)
+
+        for cr in firecrawl_crawls[:2]:
+            c_url = cr.get("url", "")
+            state["headline"] = f"Site çoklu sayfa taranıyor: {c_url[:50]}..."
+            yield _emit_state()
+            c_res = firecrawl_crawl(
+                c_url,
+                limit=cr.get("limit", 5),
+                max_depth=cr.get("max_depth", 2),
+                include_paths=cr.get("include_paths"),
+                exclude_paths=cr.get("exclude_paths"),
+                prompt=cr.get("prompt"),
+            )
+            _remember_discovered_imgs(c_res.get("images"))
+            if c_res.get("text"):
+                obs_texts.append(f"[FIRECRAWL_CRAWL '{c_url}'] ({c_res.get('source', 'firecrawl_crawl')}):\n{c_res['text']}")
+                save_chat_memory_artifact(chat, "firecrawl_crawl", c_url, c_res["text"])
+                _push_log(step, "tool", f"Çoklu sayfa tarama ({len(c_res.get('images') or [])} görsel)", c_url)
+            else:
+                obs_texts.append(f"[FIRECRAWL_CRAWL '{c_url}']: Failed — {c_res.get('error') or 'No pages crawled.'}")
+                _push_log(step, "error", "Çoklu sayfa tarama başarısız", c_url)
+
+        for ex in firecrawl_extracts[:2]:
+            ex_urls = ex.get("urls") or []
+            ex_label = ex_urls[0] if ex_urls else ""
+            state["headline"] = f"Yapılandırılmış veri çekiliyor: {ex_label[:48]}..."
+            yield _emit_state()
+            ex_res = firecrawl_extract(
+                ex_urls,
+                prompt=ex.get("prompt", ""),
+                schema=ex.get("schema"),
+                enable_web_search=ex.get("enable_web_search", False),
+            )
+            _remember_discovered_imgs(ex_res.get("images"))
+            if ex_res.get("text"):
+                obs_texts.append(ex_res["text"])
+                save_chat_memory_artifact(chat, "firecrawl_extract", ex_label, ex_res["text"])
+                _push_log(step, "tool", "Firecrawl veri çıkarımı tamamlandı", ex_label)
+            else:
+                obs_texts.append(f"[FIRECRAWL_EXTRACT '{ex_label}']: Failed — {ex_res.get('error') or 'Extraction failed.'}")
+                _push_log(step, "error", "Firecrawl veri çıkarımı başarısız", ex_label)
+
+        w_search_opts_map = tags.get("web_search_opts") or {}
         for q in web_searches[:3]:
             q_clean = q.strip()
             if not q_clean:
                 continue
             state["headline"] = f"Web araması yapılıyor: {q_clean[:55]}..."
             yield _emit_state()
-            fc_s = firecrawl_search(q_clean, sources=["web", "images"], limit=5)
+            fc_s = firecrawl_search(q_clean, sources=["web", "images"], limit=6, search_opts=w_search_opts_map.get(q_clean))
             res = fc_s.get("web") or search_yandex_web(q_clean, max_results=5)
             fc_imgs = fc_s.get("images") or []
             if fc_imgs:
@@ -6957,7 +7634,8 @@ def _run_non_agent_tool_passes(
         has_lfs_code = local_fs_tools.has_fs_code_tags(lfs_parsed)
         lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
         discovery_keys = (
-            "image_searches", "web_searches", "firecrawl_urls", "fetch_urls",
+            "image_searches", "web_searches", "firecrawl_urls",
+            "firecrawl_maps", "firecrawl_crawls", "firecrawl_extracts", "fetch_urls",
             "inspect_images", "read_files", "read_memories", "search_files", "list_files",
         )
         has_discovery = any(tags.get(k) for k in discovery_keys) or has_lfs_code
@@ -7181,13 +7859,14 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[IMAGE_SEARCH '{iq}' FAILED]: No direct image URLs found."})
             loaded_any = True
 
+        w_search_opts_na = tags.get("web_search_opts") or {}
         for wq in tags["web_searches"][:2]:
             key = ("web", wq.lower())
             if key in executed_keys:
                 continue
             executed_keys.add(key)
             yield ("status", "Web araması yapılıyor...")
-            fc_s = firecrawl_search(wq, sources=["web", "images"], limit=5)
+            fc_s = firecrawl_search(wq, sources=["web", "images"], limit=6, search_opts=w_search_opts_na.get(wq))
             w_res = fc_s.get("web") or search_yandex_web(wq, max_results=5)
             w_imgs = fc_s.get("images") or []
             if w_imgs:
@@ -7207,13 +7886,17 @@ def _run_non_agent_tool_passes(
                 tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}' FAILED]: No results found."})
             loaded_any = True
 
+        fc_scrape_opts_na = tags.get("firecrawl_scrape_opts") or {}
         for fcu in tags["firecrawl_urls"][:3]:
             key = ("fc", fcu)
             if key in executed_keys:
                 continue
             executed_keys.add(key)
             yield ("status", "Sayfa taranıyor...")
-            fc_rich = firecrawl_scrape_rich(fcu, max_chars=6000, include_images=True)
+            fc_rich = firecrawl_scrape_rich(
+                fcu, max_chars=6000, include_images=True,
+                scrape_opts=fc_scrape_opts_na.get(fcu),
+            )
             _remember_imgs(fc_rich.get("images"))
             if fc_rich.get("images"):
                 pass_found_candidate_imgs = True
@@ -7224,6 +7907,77 @@ def _run_non_agent_tool_passes(
                 pass_had_failures = True
                 err_note = fc_rich.get("error") or "unavailable"
                 tool_parts.append({"type": "text", "text": f"[FIRECRAWL_SCRAPE '{fcu}' FAILED]: Could not scrape content ({err_note})."})
+            loaded_any = True
+
+        for mp in tags.get("firecrawl_maps", [])[:2]:
+            m_url = mp.get("url", "")
+            key = ("fc_map", m_url, mp.get("search", ""))
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Site haritası çıkarılıyor...")
+            m_res = firecrawl_map(
+                m_url, search=mp.get("search"),
+                limit=mp.get("limit", 40),
+                include_subdomains=mp.get("include_subdomains", False),
+            )
+            if m_res.get("text"):
+                tool_parts.append({"type": "text", "text": m_res["text"]})
+                save_chat_memory_artifact(chat, "firecrawl_map", m_url, m_res["text"])
+            else:
+                pass_had_failures = True
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_MAP '{m_url}' FAILED]: {m_res.get('error') or 'unavailable'}"})
+            loaded_any = True
+
+        for cr in tags.get("firecrawl_crawls", [])[:2]:
+            c_url = cr.get("url", "")
+            key = ("fc_crawl", c_url)
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Site çoklu sayfa taranıyor...")
+            c_res = firecrawl_crawl(
+                c_url,
+                limit=cr.get("limit", 5),
+                max_depth=cr.get("max_depth", 2),
+                include_paths=cr.get("include_paths"),
+                exclude_paths=cr.get("exclude_paths"),
+                prompt=cr.get("prompt"),
+            )
+            _remember_imgs(c_res.get("images"))
+            if c_res.get("images"):
+                pass_found_candidate_imgs = True
+            if c_res.get("text"):
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_CRAWL '{c_url}'] ({c_res.get('source', 'firecrawl_crawl')}):\n{c_res['text']}"})
+                save_chat_memory_artifact(chat, "firecrawl_crawl", c_url, c_res["text"])
+            else:
+                pass_had_failures = True
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_CRAWL '{c_url}' FAILED]: {c_res.get('error') or 'unavailable'}"})
+            loaded_any = True
+
+        for ex in tags.get("firecrawl_extracts", [])[:2]:
+            ex_urls = ex.get("urls") or []
+            ex_label = ex_urls[0] if ex_urls else ""
+            key = ("fc_extract", tuple(ex_urls), ex.get("prompt", "")[:60])
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Yapılandırılmış veri çekiliyor...")
+            ex_res = firecrawl_extract(
+                ex_urls,
+                prompt=ex.get("prompt", ""),
+                schema=ex.get("schema"),
+                enable_web_search=ex.get("enable_web_search", False),
+            )
+            _remember_imgs(ex_res.get("images"))
+            if ex_res.get("images"):
+                pass_found_candidate_imgs = True
+            if ex_res.get("text"):
+                tool_parts.append({"type": "text", "text": ex_res["text"]})
+                save_chat_memory_artifact(chat, "firecrawl_extract", ex_label, ex_res["text"])
+            else:
+                pass_had_failures = True
+                tool_parts.append({"type": "text", "text": f"[FIRECRAWL_EXTRACT '{ex_label}' FAILED]: {ex_res.get('error') or 'unavailable'}"})
             loaded_any = True
 
         for fu in tags["fetch_urls"][:3]:
