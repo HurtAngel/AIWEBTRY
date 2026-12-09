@@ -152,11 +152,21 @@ function renderRpMessages() {
 
         const cleanUrl = stripQueryParams(m.media_url);
         const mediaHtml = cleanUrl ? `<img src="${cleanUrl}" onclick="openLightbox('${cleanUrl}', 'image', '${m.media_id || ''}')" class="mt-3 rounded-2xl max-h-80 w-full object-cover border border-white/[0.08] cursor-pointer transition hover:opacity-95">` : "";
+        const atts = Array.isArray(m.attachments) ? m.attachments : [];
+        const attHtml = atts.length ? `<div class="flex flex-wrap gap-2 mb-2">${atts.map(a => {
+            const src = stripQueryParams(a.media_url || a.data_url || "");
+            if (src) {
+                const safeSrc = escapeHtml(src).replace(/'/g, "\\'");
+                return `<img src="${src}" onclick="openLightbox('${safeSrc}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">`;
+            }
+            return "";
+        }).join("")}</div>` : "";
 
         if (isUser) {
             return `
             <div class="flex justify-end group">
                 <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="max-w-[85%] lg:max-w-[75%] rounded-[22px] rounded-br-md px-4 py-3 bg-[#23252a] text-[#eceef1] space-y-1.5">
+                    ${attHtml}
                     <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content)}</div>
                     ${mediaHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
@@ -187,8 +197,91 @@ function renderRpMessages() {
     box.scrollTop = box.scrollHeight;
 }
 
-function toggleSceneDrawer() { document.getElementById("rpSceneDrawer").classList.toggle("hidden"); }
-function toggleMemoryDrawer() { document.getElementById("memoryDrawer").classList.toggle("hidden"); }
+function toggleSceneDrawer() {
+    document.getElementById("rpSceneDrawer")?.classList.toggle("hidden");
+    document.getElementById("memoryDrawer")?.classList.add("hidden");
+    document.getElementById("rpParamsDrawer")?.classList.add("hidden");
+}
+function toggleMemoryDrawer() {
+    document.getElementById("memoryDrawer")?.classList.toggle("hidden");
+    document.getElementById("rpSceneDrawer")?.classList.add("hidden");
+    document.getElementById("rpParamsDrawer")?.classList.add("hidden");
+}
+function toggleRpParams() {
+    document.getElementById("rpParamsDrawer")?.classList.toggle("hidden");
+    document.getElementById("rpSceneDrawer")?.classList.add("hidden");
+    document.getElementById("memoryDrawer")?.classList.add("hidden");
+}
+
+function getRpRequestOptions() {
+    return {
+        temperature: parseFloat(document.getElementById("rpTemp")?.value || "0.85"),
+        context_limit: parseInt(document.getElementById("rpContextLimit")?.value || "16384", 10),
+        memory_keep_recent: parseInt(document.getElementById("rpMemoryKeepRecent")?.value ?? "12", 10),
+        image_detail: document.getElementById("rpImageDetail")?.value || "auto"
+    };
+}
+
+function renderRpAttachStrip() {
+    const strip = document.getElementById("rpAttachStrip");
+    if (!strip) return;
+    const list = Array.isArray(STATE.rpAttachments) ? STATE.rpAttachments : [];
+    if (!list.length) {
+        strip.classList.add("hidden");
+        strip.innerHTML = "";
+        return;
+    }
+    strip.classList.remove("hidden");
+    strip.innerHTML = list.map((att, idx) => `
+        <div class="flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1]">
+            <img src="${att.data_url}" class="w-7 h-7 rounded-lg object-cover">
+            <span class="max-w-[120px] truncate">${escapeHtml(att.name)}</span>
+            <button type="button" onclick="removeRpAttachment(${idx})" class="icon-btn icon-btn-danger w-5 h-5" title="Kaldır">${ICON.close}</button>
+        </div>`
+    ).join("");
+}
+
+function removeRpAttachment(idx) {
+    if (!Array.isArray(STATE.rpAttachments)) return;
+    STATE.rpAttachments.splice(idx, 1);
+    renderRpAttachStrip();
+}
+
+async function handleRpFileSelect(input) {
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    if (!Array.isArray(STATE.rpAttachments)) STATE.rpAttachments = [];
+    for (const f of files) {
+        if (STATE.rpAttachments.length >= 6) {
+            alert("Her mesajda en fazla 6 görsel ekleyebilirsiniz.");
+            break;
+        }
+        if (f.size > 20 * 1024 * 1024) {
+            alert(`${f.name} dosyası 20 MB sınırını aşıyor.`);
+            continue;
+        }
+        const att = await readFileAsAttachment(f);
+        if (att && att.kind === "image") STATE.rpAttachments.push(att);
+    }
+    input.value = "";
+    renderRpAttachStrip();
+}
+
+async function handleRpPaste(event) {
+    const items = Array.from((event.clipboardData && event.clipboardData.items) || []);
+    const imgItems = items.filter(it => it.type && it.type.startsWith("image/"));
+    if (!imgItems.length) return;
+    event.preventDefault();
+    if (!Array.isArray(STATE.rpAttachments)) STATE.rpAttachments = [];
+    for (const it of imgItems) {
+        if (STATE.rpAttachments.length >= 6) break;
+        const file = it.getAsFile();
+        if (!file) continue;
+        const att = await readFileAsAttachment(file);
+        if (att && att.kind === "image") STATE.rpAttachments.push(att);
+    }
+    renderRpAttachStrip();
+}
 
 async function generateRpSceneImage() {
     if (!STATE.activeRpChat) return alert("Lütfen önce bir karakter seçin!");
@@ -268,8 +361,11 @@ async function sendRpMessage() {
     if (!STATE.activeRpChat) return alert("Lütfen önce yan menüden bir karakter seçin!");
     const input = document.getElementById("rpInput");
     const content = input.value.trim();
-    if (!content) return;
+    const attsToSend = Array.isArray(STATE.rpAttachments) ? [...STATE.rpAttachments] : [];
+    if (!content && !attsToSend.length) return;
     input.value = ""; input.style.height = '';
+    STATE.rpAttachments = [];
+    renderRpAttachStrip();
     const btn = document.getElementById("rpSendBtn");
     btn.disabled = true; btn.innerHTML = ICON.spinner;
 
@@ -277,7 +373,7 @@ async function sendRpMessage() {
     const rpChatId = STATE.activeRpChat.id;
     const tempUserId = "tmp_u_" + Date.now();
     const tempAiId = "tmp_a_" + Date.now();
-    STATE.activeRpChat.messages.push({ id: tempUserId, role: "user", content, swipes: [content], active_swipe: 0 });
+    STATE.activeRpChat.messages.push({ id: tempUserId, role: "user", content: content || "(Ekli Görsel)", attachments: attsToSend, swipes: [content || "(Ekli Görsel)"], active_swipe: 0 });
     STATE.activeRpChat.messages.push({ id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0, _streamTarget: true });
     renderRpMessages();
 
@@ -300,6 +396,7 @@ async function sendRpMessage() {
         }
     };
 
+    const rpOpts = getRpRequestOptions();
     let completedCleanly = false;
     let wasBackgrounded = (document.visibilityState === "hidden");
     const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
@@ -307,7 +404,12 @@ async function sendRpMessage() {
     try {
         const res = await fetch(`/api/rp/chats/${rpChatId}/message/stream`, {
             method: "POST", headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({ content, model_id: document.getElementById("rpModelSelect").value })
+            body: JSON.stringify({
+                content,
+                attachments: attsToSend,
+                model_id: document.getElementById("rpModelSelect").value,
+                ...rpOpts
+            })
         });
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -322,6 +424,12 @@ async function sendRpMessage() {
                 if (!trimmed.startsWith("data:")) continue;
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
+                if (evt.reset_stream) {
+                    streamText = "";
+                    const lastMsg = STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1];
+                    if (lastMsg && lastMsg.id === tempAiId) lastMsg.content = "";
+                    scheduleRpUpdate();
+                }
                 if (evt.delta) {
                     streamText += evt.delta;
                     const lastMsg = STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1];
@@ -400,6 +508,7 @@ async function regenerateLastRp() {
         }
     };
 
+    const rpOpts = getRpRequestOptions();
     let completedCleanly = false;
     let wasBackgrounded = (document.visibilityState === "hidden");
     const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
@@ -408,7 +517,7 @@ async function regenerateLastRp() {
         const res = await fetch(`/api/rp/chats/${rpChatId}/regenerate/stream`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({model_id: document.getElementById("rpModelSelect").value})
+            body: JSON.stringify({model_id: document.getElementById("rpModelSelect").value, ...rpOpts})
         });
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -643,7 +752,12 @@ async function deleteRpChat(chatId) {
 }
 async function manualCompressMemory() {
     if (!STATE.activeRpChat) return;
-    const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/compress`, {method: "POST"});
+    const rpOpts = getRpRequestOptions();
+    const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/compress`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ memory_keep_recent: rpOpts.memory_keep_recent })
+    });
     const data = await res.json();
     if (data.error) return alert(data.error);
     updateChatInState(data.chat); alert("Hafıza özetlendi!");

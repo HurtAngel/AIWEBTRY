@@ -57,7 +57,7 @@ let STATE = {
     user: null, users_directory: [], dm_groups: [], settings: {}, models: [], characters: [], trained_models: [],
     chats: [], assistant_chats: [], media: [],
     activeRpChat: null, activeAstChat: null, activeDmUser: null, activeDmGroup: null,
-    dmAttachmentBase64: "", astAttachments: [], astReferencedFileIds: [], avatarBase64: "", charRefBase64: "",
+    dmAttachmentBase64: "", rpAttachments: [], astAttachments: [], astReferencedFileIds: [], avatarBase64: "", charRefBase64: "",
     imgSourceMedia: "", vidSourceMedia: "", activeTab: "rp",
     editingCharId: null, multiEditImages: [],
     topChromeHidden: false, bottomChromeHidden: false,
@@ -659,6 +659,14 @@ function applyUserPreferences() {
     };
 
     selectIfAvailable("rpModelSelect", prefs.rp_model_id);
+    selectIfAvailable("rpMemoryKeepRecent", prefs.rp_memory_keep_recent !== undefined && prefs.rp_memory_keep_recent !== null ? String(prefs.rp_memory_keep_recent) : "");
+    selectIfAvailable("rpContextLimit", prefs.rp_context_limit ? String(prefs.rp_context_limit) : "");
+    selectIfAvailable("rpImageDetail", prefs.rp_image_detail);
+    if (prefs.rp_temp !== undefined && prefs.rp_temp !== null && document.getElementById("rpTemp")) {
+        document.getElementById("rpTemp").value = prefs.rp_temp;
+        const rtv = document.getElementById("rpTempVal");
+        if (rtv) rtv.innerText = parseFloat(prefs.rp_temp).toFixed(2);
+    }
     selectIfAvailable("astModelSelect", prefs.ast_model_id);
     selectIfAvailable("astMaxTokens", prefs.ast_max_tokens ? String(prefs.ast_max_tokens) : "");
     selectIfAvailable("astContextLimit", prefs.ast_context_limit ? String(prefs.ast_context_limit) : "");
@@ -692,6 +700,10 @@ function applyUserPreferences() {
 function saveUserPreferences() {
     const prefs = {
         rp_model_id: document.getElementById("rpModelSelect")?.value || "",
+        rp_memory_keep_recent: parseInt(document.getElementById("rpMemoryKeepRecent")?.value ?? "12", 10),
+        rp_context_limit: parseInt(document.getElementById("rpContextLimit")?.value || "16384", 10),
+        rp_temp: parseFloat(document.getElementById("rpTemp")?.value || "0.85"),
+        rp_image_detail: document.getElementById("rpImageDetail")?.value || "auto",
         ast_model_id: document.getElementById("astModelSelect")?.value || "",
         ast_temp: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
         ast_max_tokens: parseInt(document.getElementById("astMaxTokens")?.value || "4096", 10),

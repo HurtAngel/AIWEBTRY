@@ -1363,20 +1363,52 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
             yield pending
 
 
-def compress_chat_memory_if_needed(chat, force=False):
-    trigger_count = int(DB["settings"].get("memory_trigger_count", 10))
-    keep_recent = int(DB["settings"].get("memory_keep_recent", 4))
+def compress_chat_memory_if_needed(chat, force=False, keep_recent_override=None, trigger_count_override=None):
     msgs = chat.get("messages", [])
-
-    if not force and len(msgs) < trigger_count:
-        return False
-    if len(msgs) <= keep_recent:
+    if not msgs:
         return False
 
-    to_summarize = msgs[:-keep_recent]
-    recent_msgs = msgs[-keep_recent:]
+    if keep_recent_override is not None:
+        try:
+            kr_val = int(keep_recent_override)
+        except Exception:
+            kr_val = None
+    else:
+        kr_val = None
 
-    convo_text = "\n".join([f"{m['role'].upper()}: {m['content']}" for m in to_summarize])
+    # kr_val == 0 means user chose Unlimited (auto-compression disabled)
+    if kr_val == 0 and not force:
+        return False
+
+    default_keep = int(DB["settings"].get("memory_keep_recent", 4) or 4)
+    if force and (kr_val is None or kr_val <= 0):
+        keep_recent = max(2, min(default_keep, len(msgs) - 1)) if len(msgs) > 2 else 1
+    else:
+        keep_recent = kr_val if (kr_val is not None and kr_val > 0) else default_keep
+
+    default_trigger = int(DB["settings"].get("memory_trigger_count", 10) or 10)
+    if trigger_count_override is not None:
+        try:
+            trigger_count = max(int(trigger_count_override), keep_recent + 2)
+        except Exception:
+            trigger_count = max(default_trigger, keep_recent + 2)
+    else:
+        trigger_count = max(default_trigger, keep_recent + 2)
+
+    summarized_count = max(0, min(int(chat.get("memory_summarized_count", 0) or 0), len(msgs)))
+    unsummarized_len = len(msgs) - summarized_count
+
+    if not force and unsummarized_len < trigger_count:
+        return False
+    if unsummarized_len <= keep_recent:
+        return False
+
+    cut_idx = len(msgs) - keep_recent
+    if cut_idx <= summarized_count:
+        return False
+
+    to_summarize = msgs[summarized_count:cut_idx]
+    convo_text = "\n".join([f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in to_summarize])
     existing_summary = chat.get("memory_summary", "")
 
     summarizer_prompt = DB["settings"].get("summarizer_prompt", "Önemli olayları Türkçe maddeler halinde özetle.")
@@ -1395,11 +1427,14 @@ def compress_chat_memory_if_needed(chat, force=False):
     ]
 
     try:
-        new_summary = call_llm_api(prompt_messages, summarizer_model, temperature=0.4, max_tokens=500)
-        chat["memory_summary"] = new_summary
-        chat["messages"] = recent_msgs
-        save_db()
-        return True
+        new_summary = call_llm_api(prompt_messages, summarizer_model, temperature=0.4, max_tokens=600)
+        if (new_summary or "").strip():
+            chat["memory_summary"] = new_summary.strip()
+            chat["memory_summarized_count"] = cut_idx
+            # Never truncate chat["messages"] — keep full history visible in UI
+            save_db()
+            return True
+        return False
     except Exception as e:
         print(f"[HAFIZA ÖZETLEME HATASI]: {e}")
         return False
@@ -2476,7 +2511,71 @@ def api_delete_rp_chat(chat_id):
     return jsonify({"success": True})
 
 
-def build_rp_prompt_messages(user, char, chat):
+def _prepare_rp_turn_attachments(user, chat, content, attachments, image_detail="auto"):
+    """Save uploaded RP images persistently and build multimodal content parts when images are attached."""
+    saved_attachments = []
+    multimodal_parts = []
+    text_body = content or "Ekli görseli incele ve rol yapma sahnesine dahil et."
+    multimodal_parts.append({"type": "text", "text": text_body})
+
+    if isinstance(attachments, list):
+        for att in attachments[:6]:
+            if not isinstance(att, dict):
+                continue
+            fname = str(att.get("name") or "image.png").strip()[:120]
+            mime = str(att.get("mime") or "").strip().lower()
+            data_url = str(att.get("data_url") or "").strip()
+            kind = str(att.get("kind") or ("image" if mime.startswith("image/") or data_url.startswith("data:image/") else "file"))
+            if not data_url or not (kind == "image" or mime.startswith("image/") or data_url.startswith("data:image/")):
+                continue
+            detail_val = image_detail if image_detail in ("auto", "high", "low") else "auto"
+            multimodal_parts.append({
+                "type": "image_url",
+                "image_url": {"url": data_url, "detail": detail_val}
+            })
+            raw_bytes = b""
+            if data_url.startswith("data:") and "," in data_url:
+                try:
+                    raw_bytes = base64.b64decode(data_url.split(",", 1)[1])
+                except Exception:
+                    raw_bytes = b""
+            media_url = ""
+            m_id = ""
+            try:
+                m_id, pub_url, sz = save_media_file_helper(data_url, "image")
+                DB.setdefault("media", {})[m_id] = {
+                    "id": m_id,
+                    "user": user["username"],
+                    "type": "image",
+                    "mode": "rp_upload",
+                    "prompt": f"RP Upload: {fname}",
+                    "model": "upload",
+                    "aspect_ratio": "auto",
+                    "file_path": pub_url,
+                    "size_kb": sz,
+                    "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+                media_url = pub_url
+            except Exception:
+                pass
+            sf_rec = attachment_store.register_session_file(
+                chat, name=fname, mime=mime or "image/png", kind="image",
+                media_url=media_url, raw_bytes=raw_bytes, media_id=m_id,
+                title=fname, source="upload"
+            )
+            saved_attachments.append({
+                "file_id": sf_rec["file_id"],
+                "name": fname,
+                "title": sf_rec.get("title") or fname,
+                "kind": "image",
+                "mime": mime or "image/png",
+                "media_url": media_url
+            })
+
+    return saved_attachments, (multimodal_parts if saved_attachments else text_body)
+
+
+def build_rp_prompt_messages(user, char, chat, current_user_payload=None, context_limit=None, memory_keep_recent=None, image_detail="auto"):
     sys_prefix = DB["settings"].get("rp_system_prefix", "")
     persona_info = f"KULLANICI PERSONASI: İsim: {user.get('persona_name', user['username'])} | Özellikler: {user.get('persona_desc', '')}"
     char_info = (
@@ -2497,10 +2596,61 @@ def build_rp_prompt_messages(user, char, chat):
         memory_block = f"\nÖNCEKİ OLAYLARIN ÖZETİ (UZUN SÜRELİ HAFIZA):\n{chat['memory_summary']}"
 
     system_content = f"{sys_prefix}\n\n{char_info}{trained_extra}\n\n{persona_info}{memory_block}"
-    messages = [{"role": "system", "content": system_content}]
-    for m in chat.get("messages", []):
-        messages.append({"role": m["role"], "content": m["content"]})
-    return messages
+    msgs = list(chat.get("messages", []) or [])
+    summarized_count = max(0, min(int(chat.get("memory_summarized_count", 0) or 0), len(msgs)))
+
+    kr_val = None
+    if memory_keep_recent is not None:
+        try:
+            kr_val = int(memory_keep_recent)
+        except Exception:
+            kr_val = None
+
+    if kr_val == 0:
+        # Unlimited mode: send full unsummarized/all history (bounded by context_limit below)
+        window_msgs = msgs
+    elif kr_val is not None and kr_val > 0:
+        start_idx = max(summarized_count, len(msgs) - kr_val)
+        window_msgs = msgs[start_idx:]
+    else:
+        window_msgs = msgs[summarized_count:] if summarized_count > 0 else msgs
+
+    if not window_msgs and msgs:
+        window_msgs = [msgs[-1]]
+
+    formatted_history = []
+    for idx, m in enumerate(window_msgs):
+        is_last = (idx == len(window_msgs) - 1)
+        if is_last and current_user_payload is not None and m.get("role") == "user":
+            formatted_history.append({"role": "user", "content": current_user_payload})
+        elif is_last and m.get("role") == "user" and m.get("attachments"):
+            # On regenerate, reload image attachment from session store if present
+            parts = [{"type": "text", "text": str(m.get("content") or "Ekli görseli incele.")}]
+            session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
+            loaded_img = False
+            for a in m.get("attachments") or []:
+                fid = a.get("file_id") if isinstance(a, dict) else ""
+                frec = session_by_id.get(fid) if fid else None
+                if frec:
+                    p = attachment_store.load_session_file_for_llm(frec, MEDIA_DIR, get_media_blob_from_pg, image_detail=image_detail)
+                    if p:
+                        parts.append(p)
+                        loaded_img = True
+            formatted_history.append({"role": "user", "content": parts if loaded_img else _format_history_msg_for_llm(m)})
+        else:
+            formatted_history.append({"role": m["role"], "content": _format_history_msg_for_llm(m)})
+
+    if context_limit:
+        try:
+            ctx_budget = max(2048, int(context_limit)) - 1024
+        except Exception:
+            ctx_budget = 14000
+        sys_tok = pricing_engine.estimate_tokens(system_content)
+        avail = max(1024, ctx_budget - sys_tok)
+        while len(formatted_history) > 1 and pricing_engine.estimate_tokens(formatted_history) > avail:
+            formatted_history.pop(0)
+
+    return [{"role": "system", "content": system_content}] + formatted_history
 
 
 @app.route("/api/rp/chats/<chat_id>/message", methods=["POST"])
@@ -2514,10 +2664,14 @@ def api_send_rp_message_stream(chat_id):
 
     data = request.json or {}
     content = (data.get("content") or "").strip()
+    attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
     model_id = data.get("model_id")
     temperature = data.get("temperature")
+    context_limit = data.get("context_limit")
+    memory_keep_recent = data.get("memory_keep_recent")
+    image_detail = data.get("image_detail") or "auto"
 
-    if not content:
+    if not content and not attachments:
         return jsonify({"error": "Mesaj boş olamaz."}), 400
 
     model_obj = (
@@ -2535,30 +2689,48 @@ def api_send_rp_message_stream(chat_id):
     if not char:
         return jsonify({"error": "Character deleted."}), 404
 
+    saved_attachments, user_payload = _prepare_rp_turn_attachments(
+        user, chat, content, attachments, image_detail=image_detail
+    )
+    stored_text = content or "(Ekli Görsel)"
     user_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
         "role": "user",
-        "content": content,
-        "swipes": [content],
+        "content": stored_text,
+        "swipes": [stored_text],
         "active_swipe": 0,
         "timestamp": datetime.now().strftime("%H:%M")
     }
+    if saved_attachments:
+        user_msg["attachments"] = saved_attachments
     chat["messages"].append(user_msg)
-    prompt_msgs = build_rp_prompt_messages(user, char, chat)
+    prompt_msgs = build_rp_prompt_messages(
+        user, char, chat,
+        current_user_payload=user_payload,
+        context_limit=context_limit,
+        memory_keep_recent=memory_keep_recent,
+        image_detail=image_detail,
+    )
 
     def generate():
         full_reply = []
         usage_out = {}
+        meta_out = {"used_model": model_obj}
         try:
-            for delta in call_llm_api_stream(
+            for delta in _stream_llm_with_vision_fallback(
                 prompt_msgs,
-                model_obj["api_model_id"],
-                model_obj.get("endpoint_override", ""),
+                model_obj,
                 temperature=temperature,
-                usage_out=usage_out
+                usage_out=usage_out,
+                meta_out=meta_out,
             ):
+                if meta_out.get("needs_reset"):
+                    meta_out["needs_reset"] = False
+                    full_reply.clear()
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            used_model = meta_out.get("used_model") or model_obj
             ai_reply = strip_thinking_tags("".join(full_reply)).strip()
             if not ai_reply:
                 chat["messages"].pop()
@@ -2566,7 +2738,7 @@ def api_send_rp_message_stream(chat_id):
                 return
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
-            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
             ai_msg = {
                 "id": "msg_" + uuid.uuid4().hex[:8],
                 "role": "assistant",
@@ -2577,13 +2749,13 @@ def api_send_rp_message_stream(chat_id):
             }
             chat["messages"].append(ai_msg)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            compress_chat_memory_if_needed(chat)
+            compress_chat_memory_if_needed(chat, keep_recent_override=memory_keep_recent)
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "model": used_model["name"], "api_model_id": used_model["api_model_id"],
                 "action": "rp_chat", "input_tokens": in_tok, "output_tokens": out_tok,
                 "raw_usd_cost": raw_usd
             })
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': used_model['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
             chat["messages"].pop()
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
@@ -2600,10 +2772,14 @@ def api_send_rp_message(chat_id):
 
     data = request.json or {}
     content = (data.get("content") or "").strip()
+    attachments = data.get("attachments") if isinstance(data.get("attachments"), list) else []
     model_id = data.get("model_id")
     temperature = data.get("temperature")
+    context_limit = data.get("context_limit")
+    memory_keep_recent = data.get("memory_keep_recent")
+    image_detail = data.get("image_detail") or "auto"
 
-    if not content:
+    if not content and not attachments:
         return jsonify({"error": "Message cannot be empty."}), 400
 
     model_obj = (
@@ -2621,24 +2797,34 @@ def api_send_rp_message(chat_id):
     if not char:
         return jsonify({"error": "Character deleted."}), 404
 
+    saved_attachments, user_payload = _prepare_rp_turn_attachments(
+        user, chat, content, attachments, image_detail=image_detail
+    )
+    stored_text = content or "(Ekli Görsel)"
     user_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
         "role": "user",
-        "content": content,
-        "swipes": [content],
+        "content": stored_text,
+        "swipes": [stored_text],
         "active_swipe": 0,
         "timestamp": datetime.now().strftime("%H:%M")
     }
+    if saved_attachments:
+        user_msg["attachments"] = saved_attachments
     chat["messages"].append(user_msg)
 
     try:
-        prompt_msgs = build_rp_prompt_messages(user, char, chat)
-        ai_reply, usage = call_llm_api_with_usage(
-            prompt_msgs,
-            model_obj["api_model_id"],
-            model_obj.get("endpoint_override", ""),
-            temperature=temperature
+        prompt_msgs = build_rp_prompt_messages(
+            user, char, chat,
+            current_user_payload=user_payload,
+            context_limit=context_limit,
+            memory_keep_recent=memory_keep_recent,
+            image_detail=image_detail,
         )
+        ai_reply, usage, used_model = _call_llm_with_vision_fallback(
+            prompt_msgs, model_obj, temperature=temperature
+        )
+        used_model = used_model or model_obj
         if not (ai_reply or "").strip():
             chat["messages"].pop()
             return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
@@ -2648,7 +2834,7 @@ def api_send_rp_message(chat_id):
 
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
-    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
 
     ai_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
@@ -2660,9 +2846,9 @@ def api_send_rp_message(chat_id):
     }
     chat["messages"].append(ai_msg)
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    compressed = compress_chat_memory_if_needed(chat, force=False)
+    compressed = compress_chat_memory_if_needed(chat, force=False, keep_recent_override=memory_keep_recent)
     _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "model": used_model["name"], "api_model_id": used_model["api_model_id"],
         "action": "rp_chat", "input_tokens": in_tok, "output_tokens": out_tok,
         "raw_usd_cost": raw_usd
     })
@@ -2777,9 +2963,10 @@ def api_compress_rp_memory(chat_id):
     chat = DB["chats"].get(chat_id)
     if not chat or chat["user"] != user["username"]:
         return jsonify({"error": "Chat not found."}), 404
-    ok = compress_chat_memory_if_needed(chat, force=True)
+    data = request.json or {}
+    ok = compress_chat_memory_if_needed(chat, force=True, keep_recent_override=data.get("memory_keep_recent"))
     if not ok:
-        return jsonify({"error": "Not enough messages to summarize."}), 400
+        return jsonify({"error": "Özetlenecek yeni mesaj yok (mevcut tüm mesajlar zaten güncel pencerede)."}), 400
     return jsonify({"success": True, "chat": chat})
 
 
@@ -2795,6 +2982,10 @@ def api_regenerate_rp_message_stream(chat_id):
 
     data = request.json or {}
     model_id = data.get("model_id")
+    temperature = data.get("temperature")
+    context_limit = data.get("context_limit")
+    memory_keep_recent = data.get("memory_keep_recent")
+    image_detail = data.get("image_detail") or "auto"
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
@@ -2813,27 +3004,39 @@ def api_regenerate_rp_message_stream(chat_id):
     has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
     temp_chat_copy = dict(chat)
     temp_chat_copy["messages"] = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
-    prompt_msgs = build_rp_prompt_messages(user, char, temp_chat_copy)
+    prompt_msgs = build_rp_prompt_messages(
+        user, char, temp_chat_copy,
+        context_limit=context_limit,
+        memory_keep_recent=memory_keep_recent,
+        image_detail=image_detail,
+    )
 
     def generate():
         full_reply = []
         usage_out = {}
+        meta_out = {"used_model": model_obj}
         try:
-            for delta in call_llm_api_stream(
+            for delta in _stream_llm_with_vision_fallback(
                 prompt_msgs,
-                model_obj["api_model_id"],
-                model_obj.get("endpoint_override", ""),
-                usage_out=usage_out
+                model_obj,
+                temperature=temperature,
+                usage_out=usage_out,
+                meta_out=meta_out,
             ):
+                if meta_out.get("needs_reset"):
+                    meta_out["needs_reset"] = False
+                    full_reply.clear()
+                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 full_reply.append(delta)
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            used_model = meta_out.get("used_model") or model_obj
             ai_reply = strip_thinking_tags("".join(full_reply)).strip()
             if not ai_reply:
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
-            charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+            charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
             if has_trailing_ai:
                 last_msg = chat["messages"][-1]
                 if "swipes" not in last_msg:
@@ -2852,11 +3055,11 @@ def api_regenerate_rp_message_stream(chat_id):
                 })
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-                "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+                "model": used_model["name"], "api_model_id": used_model["api_model_id"],
                 "action": "rp_regen", "input_tokens": in_tok, "output_tokens": out_tok,
                 "raw_usd_cost": raw_usd
             })
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': model_obj['name']}}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': used_model['name']}}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
@@ -2875,6 +3078,10 @@ def api_regenerate_rp_message(chat_id):
 
     data = request.json or {}
     model_id = data.get("model_id")
+    temperature = data.get("temperature")
+    context_limit = data.get("context_limit")
+    memory_keep_recent = data.get("memory_keep_recent")
+    image_detail = data.get("image_detail") or "auto"
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
@@ -2895,8 +3102,16 @@ def api_regenerate_rp_message(chat_id):
     temp_chat_copy["messages"] = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
 
     try:
-        prompt_msgs = build_rp_prompt_messages(user, char, temp_chat_copy)
-        ai_reply, usage = call_llm_api_with_usage(prompt_msgs, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
+        prompt_msgs = build_rp_prompt_messages(
+            user, char, temp_chat_copy,
+            context_limit=context_limit,
+            memory_keep_recent=memory_keep_recent,
+            image_detail=image_detail,
+        )
+        ai_reply, usage, used_model = _call_llm_with_vision_fallback(
+            prompt_msgs, model_obj, temperature=temperature
+        )
+        used_model = used_model or model_obj
         if not (ai_reply or "").strip():
             return jsonify({"error": "Model returned an empty response. No credits charged."}), 502
     except Exception as e:
@@ -2904,7 +3119,7 @@ def api_regenerate_rp_message(chat_id):
 
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
-    charge_credits, raw_usd = pricing_engine.calculate_token_charge(model_obj, in_tok, out_tok, DB)
+    charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
 
     if has_trailing_ai:
         last_msg = chat["messages"][-1]
@@ -2924,7 +3139,7 @@ def api_regenerate_rp_message(chat_id):
         })
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-        "model": model_obj["name"], "api_model_id": model_obj["api_model_id"],
+        "model": used_model["name"], "api_model_id": used_model["api_model_id"],
         "action": "rp_regen", "input_tokens": in_tok, "output_tokens": out_tok,
         "raw_usd_cost": raw_usd
     })
