@@ -46,7 +46,7 @@ app.secret_key = os.getenv("SECRET_KEY", "aethel-rp-studio-secret-key-2026")
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-DB_FILE = os.path.join(BASE_DIR, "db.json")
+DB_FILE = os.getenv("AETHEL_DB_FILE", "").strip() or os.path.join(BASE_DIR, "db.json")
 LEGACY_MEDIA_DIR = os.path.join(BASE_DIR, "static", "media")
 MEDIA_DIR = os.path.join(BASE_DIR, "private_media")
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
@@ -203,6 +203,7 @@ def ensure_db_compatibility(loaded):
         loaded["settings"]["firecrawl_api_key"] = _pick_active_firecrawl_key(os.getenv("FIRECRAWL_API_KEY", ""))
 
     subscription_engine.ensure_plans_and_bank_settings(loaded)
+    subscription_engine.sync_bank_settings_from_env(loaded)
 
     if "Admin" not in loaded["users"]:
         loaded["users"]["Admin"] = default["users"]["Admin"]
@@ -12442,6 +12443,7 @@ def api_billing_checkout_status(session_id):
         "success": True,
         "session_id": session_id,
         "status": sess.get("status", "pending"),
+        "failure_reason": sess.get("failure_reason", ""),
         "plan_id": sess.get("plan_id"),
         "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=is_admin)
     })
@@ -12457,7 +12459,13 @@ def api_billing_bank_verify_intent(session_id):
     sess = DB.get("billing_sessions", {}).get(session_id)
     if not sess:
         return jsonify({"error": "Checkout session not found."}), 404
-    return jsonify({"success": True, "intent": sess})
+    exp_dt = subscription_engine._parse_iso(sess.get("expires_at"))
+    is_expired = bool(exp_dt and subscription_engine._utc_now() >= exp_dt)
+    if is_expired and sess.get("status") == "pending":
+        with db_lock:
+            sess["status"] = "expired"
+            save_db_unlocked()
+    return jsonify({"success": True, "intent": sess, "expired": is_expired})
 
 
 @app.route("/api/billing/bank/webhook", methods=["POST"])
@@ -12565,13 +12573,16 @@ def api_admin_bank_config():
     with db_lock:
         subscription_engine.ensure_plans_and_bank_settings(DB)
         if "bank_site_url" in data:
-            DB["settings"]["bank_site_url"] = str(data.get("bank_site_url") or "").strip()
+            DB["settings"]["bank_site_url"] = str(data.get("bank_site_url") or "").strip().rstrip("/")
+            DB["settings"]["bank_config_manual"] = True
         if "bank_checkout_path" in data:
             DB["settings"]["bank_checkout_path"] = str(data.get("bank_checkout_path") or "/checkout").strip()
+            DB["settings"]["bank_config_manual"] = True
         if data.get("rotate_secrets"):
             import secrets as _sec
             DB["settings"]["bank_webhook_secret"] = "whsec_" + _sec.token_hex(24)
             DB["settings"]["bank_api_key"] = "bk_live_" + _sec.token_hex(24)
+            DB["settings"]["bank_secrets_rotated"] = True
         save_db_unlocked()
     return jsonify({
         "success": True,
@@ -12645,4 +12656,8 @@ def api_admin_models_apply_whitelabel():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
+        debug=(os.getenv("FLASK_DEBUG", "1") == "1"),
+    )

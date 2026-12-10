@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 import uuid
@@ -184,12 +185,38 @@ def ensure_plans_and_bank_settings(db):
         db["billing_events"] = []
 
     settings = db.setdefault("settings", {})
+    env_secret = os.getenv("BANK_WEBHOOK_SECRET", "").strip()
+    env_api_key = os.getenv("BANK_API_KEY", "").strip()
+    env_bank_url = os.getenv("BANK_SITE_URL", "").strip().rstrip("/")
+    env_checkout_path = os.getenv("BANK_CHECKOUT_PATH", "").strip()
+
     if not str(settings.get("bank_webhook_secret") or "").strip():
-        settings["bank_webhook_secret"] = "whsec_" + secrets.token_hex(24)
+        settings["bank_webhook_secret"] = env_secret or ("whsec_" + secrets.token_hex(24))
     if not str(settings.get("bank_api_key") or "").strip():
-        settings["bank_api_key"] = "bk_live_" + secrets.token_hex(24)
-    settings.setdefault("bank_site_url", "")
-    settings.setdefault("bank_checkout_path", "/checkout")
+        settings["bank_api_key"] = env_api_key or ("bk_live_" + secrets.token_hex(24))
+    if not str(settings.get("bank_site_url") or "").strip():
+        settings["bank_site_url"] = env_bank_url
+    if not str(settings.get("bank_checkout_path") or "").strip():
+        settings["bank_checkout_path"] = env_checkout_path or "/checkout"
+
+
+def sync_bank_settings_from_env(db):
+    """Apply BANK_* environment variables when explicitly provided and not overridden in Admin UI."""
+    ensure_plans_and_bank_settings(db)
+    settings = db.setdefault("settings", {})
+    env_secret = os.getenv("BANK_WEBHOOK_SECRET", "").strip()
+    env_api_key = os.getenv("BANK_API_KEY", "").strip()
+    env_bank_url = os.getenv("BANK_SITE_URL", "").strip().rstrip("/")
+    env_checkout_path = os.getenv("BANK_CHECKOUT_PATH", "").strip()
+
+    if env_bank_url and not settings.get("bank_config_manual"):
+        settings["bank_site_url"] = env_bank_url
+    if env_checkout_path and not settings.get("bank_config_manual"):
+        settings["bank_checkout_path"] = env_checkout_path
+    if env_secret and not settings.get("bank_secrets_rotated"):
+        settings["bank_webhook_secret"] = env_secret
+    if env_api_key and not settings.get("bank_secrets_rotated"):
+        settings["bank_api_key"] = env_api_key
 
 
 def get_plan_by_id(db, plan_id):
@@ -584,8 +611,9 @@ def verify_webhook_signature(raw_body_bytes, signature_header, timestamp_header,
 
 def process_bank_webhook_event(db, event_payload):
     """
-    Idempotently apply external Bank billing events (`payment.succeeded`, `subscription.activated`,
-    `subscription.renewed`, `subscription.canceled`, `payment.refunded`, `topup.succeeded`).
+    Idempotently apply external Bank billing events (`payment.succeeded`, `payment.failed`,
+    `checkout.canceled`, `checkout.expired`, `subscription.activated`, `subscription.renewed`,
+    `subscription.canceled`, `payment.refunded`, `topup.succeeded`).
     """
     if not isinstance(event_payload, dict):
         return False, "Invalid JSON payload."
@@ -593,6 +621,17 @@ def process_bank_webhook_event(db, event_payload):
 
     event_id = str(event_payload.get("event_id") or "").strip()
     event_type = str(event_payload.get("event") or event_payload.get("type") or "").strip().lower()
+    if not event_type:
+        raw_status = str(event_payload.get("status") or "").strip().lower()
+        status_map = {
+            "completed": "payment.succeeded",
+            "succeeded": "payment.succeeded",
+            "failed": "payment.failed",
+            "canceled": "checkout.canceled",
+            "cancelled": "checkout.canceled",
+            "expired": "checkout.expired",
+        }
+        event_type = status_map.get(raw_status, "")
     session_id = str(event_payload.get("session_id") or "").strip()
 
     if not event_type:
@@ -612,8 +651,18 @@ def process_bank_webhook_event(db, event_payload):
 
     sub = ensure_user_subscription(user, db)
     now = _utc_now()
+    result_status = sub.get("status", "active")
 
     if event_type in ("payment.succeeded", "subscription.activated", "subscription.renewed"):
+        if session and session.get("status") == "completed" and event_type == "payment.succeeded":
+            return True, {
+                "idempotent": True,
+                "event_id": event_id,
+                "session_id": session_id,
+                "username": username,
+                "plan_id": sub.get("plan_id"),
+                "status": sub.get("status"),
+            }
         if not plan_id:
             plan_id = sub.get("plan_id", "plus")
         plan = get_plan_by_id(db, plan_id)
@@ -630,12 +679,23 @@ def process_bank_webhook_event(db, event_payload):
         if session:
             session["status"] = "completed"
             session["completed_at"] = now.isoformat()
+            if event_payload.get("dekont_no"):
+                session["dekont_no"] = str(event_payload["dekont_no"])
+        result_status = sub["status"]
     elif event_type == "topup.succeeded":
         add_usd = float(event_payload.get("bonus_usd") or 0.0)
         if add_usd > 0:
             sub["bonus_usd"] = round(float(sub.get("bonus_usd", 0.0)) + add_usd, 6)
         if session:
             session["status"] = "completed"
+        result_status = sub.get("status", "active")
+    elif event_type in ("payment.failed", "checkout.failed", "checkout.canceled", "checkout.expired"):
+        target_status = "canceled" if event_type == "checkout.canceled" else ("expired" if event_type == "checkout.expired" else "failed")
+        if session and session.get("status") not in ("completed", "refunded"):
+            session["status"] = target_status
+            session["failure_reason"] = str(event_payload.get("reason") or "")[:300]
+            session["updated_at"] = now.isoformat()
+        result_status = target_status
     elif event_type in ("subscription.canceled", "payment.refunded"):
         sub["auto_renew"] = False
         sub["status"] = "canceled"
@@ -645,11 +705,13 @@ def process_bank_webhook_event(db, event_payload):
             sub["cycle_spent_usd"] = 0.0
         if session:
             session["status"] = "refunded" if event_type == "payment.refunded" else "canceled"
+        result_status = sub["status"]
     else:
         return False, f"Unsupported event type: {event_type}"
 
+    resolved_event_id = event_id or ("evt_" + uuid.uuid4().hex[:12])
     events_log.append({
-        "event_id": event_id or ("evt_" + uuid.uuid4().hex[:12]),
+        "event_id": resolved_event_id,
         "event_type": event_type,
         "username": username,
         "plan_id": sub.get("plan_id"),
@@ -659,4 +721,10 @@ def process_bank_webhook_event(db, event_payload):
     if len(events_log) > 1000:
         db["billing_events"] = events_log[-1000:]
 
-    return True, {"event_id": event_id, "username": username, "plan_id": sub.get("plan_id"), "status": sub.get("status")}
+    return True, {
+        "event_id": resolved_event_id,
+        "username": username,
+        "plan_id": sub.get("plan_id"),
+        "status": result_status,
+        "session_status": session.get("status") if session else result_status,
+    }

@@ -903,6 +903,15 @@ async function startBankCheckout(planId, btnEl) {
                         if (typeof STATE !== "undefined") STATE.quota = pd.quota;
                         if (typeof renderHeader === "function") renderHeader();
                         openSubscriptionModal();
+                    } else if (pd.success && (pd.status === "failed" || pd.status === "canceled" || pd.status === "expired")) {
+                        clearInterval(_BILLING_POLL_TIMER);
+                        _BILLING_POLL_TIMER = null;
+                        if (banner) {
+                            const reasonTxt = pd.failure_reason ? ` (${_wEsc(pd.failure_reason)})` : "";
+                            const label = pd.status === "canceled" ? "Ödeme iptal edildi." : (pd.status === "expired" ? "Ödeme oturumu zaman aşımına uğradı." : "Ödeme başarısız oldu.");
+                            banner.innerHTML = `<div class="text-xs text-rose-300">${label}${reasonTxt}</div>`;
+                            banner.classList.remove("hidden");
+                        }
                     }
                 } catch (_) {}
             }, 3000);
@@ -1369,4 +1378,35 @@ document.addEventListener("keydown", (e) => {
         closeSubscriptionModal();
         closeProjectExplorerModal();
     }
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const chkStatus = params.get("checkout_status");
+        const chkSession = params.get("session_id") || "";
+        if (!chkStatus) return;
+
+        params.delete("checkout_status");
+        params.delete("session_id");
+        params.delete("plan_id");
+        const cleanQuery = params.toString();
+        const cleanUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : "") + window.location.hash;
+        window.history.replaceState({}, document.title, cleanUrl);
+
+        setTimeout(async () => {
+            if (typeof openSubscriptionModal !== "function") return;
+            await openSubscriptionModal();
+            const banner = document.getElementById("subCheckoutStatusBanner");
+            if (!banner) return;
+            if (chkStatus === "success") {
+                banner.innerHTML = `<div class="text-xs text-emerald-300">Ödeme tamamlandı${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}. Abonelik paketiniz güncellendi.</div>`;
+            } else if (chkStatus === "canceled") {
+                banner.innerHTML = `<div class="text-xs text-amber-300">Ödeme işlemi kullanıcı tarafından iptal edildi${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
+            } else {
+                banner.innerHTML = `<div class="text-xs text-rose-300">Ödeme tamamlanamadı${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
+            }
+            banner.classList.remove("hidden");
+        }, 400);
+    } catch (_) {}
 });

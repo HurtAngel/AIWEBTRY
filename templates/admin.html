@@ -1413,16 +1413,17 @@
                 specEl.innerText = [
                     `# External Bank Website -> Aethel Integration Contract`,
                     `1) Aethel Checkout Intent (initiated by Aethel):`,
-                    `   Redirect URL: <BANK_SITE_URL><CHECKOUT_PATH>?session_id=...&plan_id=...&amount=...&currency=...&user=...&return_url=...`,
+                    `   Redirect URL: <BANK_SITE_URL><CHECKOUT_PATH>?session_id=...&plan_id=...&plan_name=...&amount=...&currency=...&username=...&sig=...&expires_at=...&return_url=...`,
                     ``,
                     `2) Bank Server Verifies Session:`,
                     `   GET ${origin}/api/billing/bank/verify-intent/<session_id>`,
                     `   Header: X-Bank-Api-Key: ${bc.bank_api_key || "<bk_live_...>"}`,
                     ``,
-                    `3) On Payment Success, Bank Calls Aethel Webhook:`,
+                    `3) On Payment Result, Bank Calls Aethel Webhook:`,
                     `   POST ${origin}/api/billing/bank/webhook`,
-                    `   Body (raw JSON): {"event_id": "evt_...", "session_id": "chk_...", "status": "completed", "plan_id": "pro", "username": "..."}`,
-                    `   Header: X-Aethel-Signature: sha256=<HMAC_SHA256(raw_body, "${bc.bank_webhook_secret || "<whsec_...>"}")>`
+                    `   Body (raw JSON): {"event_id": "evt_...", "event": "payment.succeeded", "session_id": "chk_...", "plan_id": "pro", "username": "..."}`,
+                    `   Header: X-Aethel-Timestamp: <unix_ts>`,
+                    `   Header: X-Aethel-Signature: sha256=<HMAC_SHA256("<unix_ts>." + raw_body, "${bc.bank_webhook_secret || "<whsec_...>"}")>`
                 ].join("\n");
             }
         }
