@@ -10,7 +10,7 @@ function renderDmGroups(list) {
     const box = document.getElementById("dmGroupsList");
     if (!box) return;
     if (!list.length) {
-        box.innerHTML = `<p class="text-xs text-[#6c727a] px-1">Henüz grup yok.</p>`;
+        box.innerHTML = `<p class="text-xs text-[#6c727a] px-1">No groups yet.</p>`;
         return;
     }
     box.innerHTML = list.map(g => `
@@ -18,7 +18,7 @@ function renderDmGroups(list) {
             <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1.5">
                     <span class="font-medium text-[13px] text-[#eceef1] truncate">${escapeHtml(g.name)}</span>
-                    <span class="text-[11px] text-[#9aa0a6] shrink-0">${(g.members || []).length} üye</span>
+                    <span class="text-[11px] text-[#9aa0a6] shrink-0">${(g.members || []).length} members</span>
                 </div>
                 <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(g.last_message || 'Grup sohbeti')}</p>
             </div>
@@ -26,7 +26,7 @@ function renderDmGroups(list) {
 }
 function renderDmContacts(list) {
     const box = document.getElementById("dmContactsList");
-    if (!list.length) { box.innerHTML = `<p class="text-xs text-[#6c727a] p-2">User bulunamadı.</p>`; return; }
+    if (!list.length) { box.innerHTML = `<p class="text-xs text-[#6c727a] p-2">User not found.</p>`; return; }
     box.innerHTML = list.map(u => {
         if (STATE.user && u.username === STATE.user.username) return "";
         return `
@@ -36,7 +36,7 @@ function renderDmContacts(list) {
                     <span class="font-medium text-[13px] text-[#eceef1] truncate">${escapeHtml(u.persona_name)}</span>
                     <span class="text-[11px] text-[#9aa0a6]">@${escapeHtml(u.username)}</span>
                 </div>
-                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(u.last_message || 'Chat başlat')}</p>
+                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(u.last_message || 'Start chat')}</p>
             </div>
         </div>`;
     }).join("");
@@ -54,7 +54,7 @@ function selectDmUser(username) {
     STATE.activeDmUser = username;
     document.getElementById("activeDmUserTitle").innerText = `@${username}`;
     const sub = document.getElementById("activeDmSubtitle");
-    if (sub) sub.innerText = "Yapay zeka destekli özel mesajlaşma";
+    if (sub) sub.innerText = "AI-powered direct messaging";
     const delBtn = document.getElementById("deleteDmGroupBtn");
     if (delBtn) delBtn.classList.add("hidden");
     filterDmContacts(); loadDmMessages();
@@ -65,7 +65,7 @@ function selectDmGroup(groupId) {
     const grp = STATE.dm_groups.find(g => g.id === groupId);
     document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Grup";
     const sub = document.getElementById("activeDmSubtitle");
-    if (sub) sub.innerText = grp ? `Üyeler: ${(grp.members || []).join(", ")}` : "Grup Chati";
+    if (sub) sub.innerText = grp ? `Members: ${(grp.members || []).join(", ")}` : "Group Chat";
     const delBtn = document.getElementById("deleteDmGroupBtn");
     if (delBtn) {
         if (grp && STATE.user && (grp.creator === STATE.user.username || STATE.user.role === "admin")) delBtn.classList.remove("hidden");
@@ -81,7 +81,7 @@ function openCreateGroupModal() {
         <label class="flex items-center justify-between p-2.5 rounded-2xl bg-[#131417] border border-white/[0.06] cursor-pointer text-xs">
             <span><strong class="text-[#eceef1] font-medium">${escapeHtml(u.persona_name || u.username)}</strong> <span class="text-[#9aa0a6]">@${escapeHtml(u.username)}</span></span>
             <input type="checkbox" value="${escapeHtml(u.username)}" class="dm-group-member-cb accent-[#a8c7fa]">
-        </label>`).join("") || `<p class="text-xs text-[#6c727a]">Eklenecek başka kullanıcı bulunamadı.</p>`;
+        </label>`).join("") || `<p class="text-xs text-[#6c727a]">No other users available to add.</p>`;
     const modal = document.getElementById("dmGroupModal");
     modal.classList.remove("hidden"); modal.classList.add("flex");
 }
@@ -92,8 +92,8 @@ function closeCreateGroupModal() {
 async function createDmGroup() {
     const name = (document.getElementById("groupNameInput").value || "").trim();
     const members = Array.from(document.querySelectorAll(".dm-group-member-cb:checked")).map(el => el.value);
-    if (!name) return alert("Grup adı zorunludur.");
-    if (!members.length) return alert("En az 1 üye seçmelisiniz.");
+    if (!name) return alert("Group name is required.");
+    if (!members.length) return alert("Please select at least 1 member.");
     const res = await fetch("/api/dm/groups", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ name, members })
@@ -106,20 +106,20 @@ async function createDmGroup() {
 }
 async function deleteActiveDmGroup() {
     if (!STATE.activeDmGroup) return;
-    if (!confirm("Bu grubu kalıcı olarak silmek istiyor musunuz?")) return;
+    if (!confirm("Permanently delete this group?")) return;
     const res = await fetch(`/api/dm/groups/${STATE.activeDmGroup}`, { method: "DELETE" });
     const data = await res.json();
     if (data.error) return alert(data.error);
     STATE.activeDmGroup = null;
-    document.getElementById("activeDmUserTitle").innerText = "Bir Kişi veya Grup Seçin";
+    document.getElementById("activeDmUserTitle").innerText = "Select a Contact or Group";
     document.getElementById("deleteDmGroupBtn").classList.add("hidden");
-    document.getElementById("dmMessagesBox").innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Sol listeden bir kullanıcı veya grup seçerek sohbete başlayın.</div>`;
+    document.getElementById("dmMessagesBox").innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Select a user or group from the left list to start chatting.</div>`;
     await loadDmContacts();
 }
 function encodeDmAttachment(input) {
     const file = input.files[0]; if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => { STATE.dmAttachmentBase64 = reader.result; document.getElementById("dmInput").placeholder = "[Dosya eklendi] Mesaj yazın..."; };
+    reader.onload = () => { STATE.dmAttachmentBase64 = reader.result; document.getElementById("dmInput").placeholder = "[File attached] Write a message..."; };
     reader.readAsDataURL(file);
 }
 async function loadDmMessages() {
@@ -127,7 +127,7 @@ async function loadDmMessages() {
     const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}` : `/api/dm/${STATE.activeDmUser}`;
     const res = await fetch(url); const data = await res.json();
     const box = document.getElementById("dmMessagesBox");
-    if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">İlk mesajı gönderin.</div>`; return; }
+    if (!data.messages || !data.messages.length) { box.innerHTML = `<div class="text-center text-[#6c727a] text-xs mt-20">Send the first message.</div>`; return; }
     box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-3">` + data.messages.map(m => {
         const isMine = m.sender === STATE.user.username; const canDel = isMine || STATE.user.role === "admin";
         const isAi = (m.sender === "Aethel" || m.sender === "AETHER");
@@ -137,7 +137,7 @@ async function loadDmMessages() {
                     ? `<video src="${cleanMedia}" class="mt-2 w-full max-w-xs rounded-2xl border border-white/[0.08]" controls></video>`
                     : `<div class="relative mt-2 inline-block">
                         <img src="${cleanMedia}" onclick="openLightbox('${safeMedia}', 'image', '')" class="rounded-2xl max-h-60 w-full object-cover cursor-pointer border border-white/[0.08]">
-                        <button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'dm', sourceUrl:'${safeMedia}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Edit (Img2Img)">${ICON.wand}<span>Edit</span></button>
+                        <button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'dm', sourceUrl:'${safeMedia}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Edit Image (Img2Img)">${ICON.wand}<span>Edit</span></button>
                        </div>`) : "";
 
         return `<div class="flex ${isMine ? 'justify-end' : (isAi ? 'justify-center' : 'justify-start')} group">
@@ -156,7 +156,7 @@ async function loadDmMessages() {
     box.scrollTop = box.scrollHeight;
 }
 async function sendDmMessage() {
-    if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Lütfen önce yan menüden bir kişi veya grup seçin!");
+    if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Please select a contact or group from the sidebar first!");
     const input = document.getElementById("dmInput"); const content = input.value.trim();
     if (!content && !STATE.dmAttachmentBase64) return;
     input.value = ""; input.placeholder = "Mesaj veya @komut...";
@@ -250,7 +250,7 @@ function renderMultiEditPreview() {
     strip.innerHTML = STATE.multiEditImages.map((src, i) => `
         <div class="relative w-14 h-14 rounded-xl overflow-hidden border border-white/15 bg-[#17181b]">
             <img src="${src}" class="w-full h-full object-cover">
-            <button type="button" onclick="removeMultiEditImage(${i})" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white hover:bg-black flex items-center justify-center transition" title="Kaldır" aria-label="Kaldır">${ICON.close}</button>
+            <button type="button" onclick="removeMultiEditImage(${i})" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white hover:bg-black flex items-center justify-center transition" title="Remove" aria-label="Remove">${ICON.close}</button>
         </div>
     `).join("");
 }
@@ -316,7 +316,7 @@ async function generateMedia(type) {
             try {
                 await new Promise(r => setTimeout(r, 500));
                 await loadInit();
-                if (typeof showAppToast === "function") showAppToast("Bağlantı yenilendi");
+                if (typeof showAppToast === "function") showAppToast("Connection restored");
                 return;
             } catch (_) {}
         }
@@ -345,15 +345,15 @@ function renderMediaGalleries() {
                     <p class="text-xs text-[#c4c7cc] truncate" title="${escapeHtml(m.prompt)}">${escapeHtml(m.prompt)}</p>
                     <div class="flex items-center justify-between gap-1">
                         <div class="flex items-center gap-1">
-                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Görseli Edit (img2img)" aria-label="img2img">${ICON.image}</button>
-                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoya Dönüştür (img2vid)" aria-label="img2vid">${ICON.video}</button>
-                            <button onclick="openLightbox('${cleanUrl}', 'image', '${m.id}')" class="icon-btn w-8 h-8" title="Yakınlaştır / Önizle" aria-label="Önizle">${ICON.eye}</button>
+                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Edit Image (img2img)" aria-label="img2img">${ICON.image}</button>
+                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Convert to Video (img2vid)" aria-label="img2vid">${ICON.video}</button>
+                            <button onclick="openLightbox('${cleanUrl}', 'image', '${m.id}')" class="icon-btn w-8 h-8" title="Zoom / Preview" aria-label="Preview">${ICON.eye}</button>
                         </div>
                         <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                     </div>
                 </div>
             </div>`;
-        }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş görsel yok.</p>`;
+        }).join("") || `<p class="text-xs text-[#6c727a]">No generated images yet.</p>`;
     }
 
     const vidBox = document.getElementById("videoGallery");
@@ -371,13 +371,13 @@ function renderMediaGalleries() {
                     <div class="flex items-center justify-between gap-1">
                         <div class="flex items-center gap-1">
                             <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoyu Edit (vid2vid)" aria-label="vid2vid">${ICON.video}</button>
-                            <button onclick="openLightbox('${cleanUrl}', 'video', '${m.id}')" class="icon-btn w-8 h-8" title="Tam Ekran / Yakınlaştır" aria-label="Tam Ekran">${ICON.eye}</button>
+                            <button onclick="openLightbox('${cleanUrl}', 'video', '${m.id}')" class="icon-btn w-8 h-8" title="Full Screen / Zoom" aria-label="Full Screen">${ICON.eye}</button>
                         </div>
                         <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                     </div>
                 </div>
             </div>`;
-        }).join("") || `<p class="text-xs text-[#6c727a]">Henüz üretilmiş video yok.</p>`;
+        }).join("") || `<p class="text-xs text-[#6c727a]">No generated videos yet.</p>`;
     }
 }
 
@@ -566,7 +566,7 @@ function closeLightbox() {
 
 function encodeAvatarFile(input) {
     const file = input.files[0]; if (!file) return; const reader = new FileReader();
-    reader.onload = () => { STATE.avatarBase64 = reader.result; document.getElementById("cAvatarUrl").value = "[Dosyadan Seçildi]"; };
+    reader.onload = () => { STATE.avatarBase64 = reader.result; document.getElementById("cAvatarUrl").value = "[Selected from file]"; };
     reader.readAsDataURL(file);
 }
 function encodeCharRefFile(input) {
@@ -574,13 +574,13 @@ function encodeCharRefFile(input) {
     reader.onload = () => {
         STATE.charRefBase64 = reader.result;
         const prev = document.getElementById("cRefPreview"); prev.src = reader.result; prev.classList.remove("hidden");
-        document.getElementById("charRefStatus").innerText = "Dosyadan seçildi";
+        document.getElementById("charRefStatus").innerText = "Selected from file";
     };
     reader.readAsDataURL(file);
 }
 async function generateCharReferenceImage() {
     const promptVal = document.getElementById("cRefPrompt").value.trim() || document.getElementById("cPersonality").value.trim();
-    if (!promptVal) return alert("Lütfen referans görünümünü açıklayın!");
+    if (!promptVal) return alert("Please describe the reference appearance!");
     const btn = document.getElementById("btnGenCharRef"); btn.disabled = true; btn.innerText = "Generating...";
     try {
         const res = await fetch("/api/media/generate", {
@@ -593,16 +593,16 @@ async function generateCharReferenceImage() {
             })
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Referans görsel üretilemedi.");
+        if (!res.ok || data.error) return alert(data.error || "Could not generate reference image.");
         STATE.charRefBase64 = data.media.preview_url;
         if (!STATE.avatarBase64 && !document.getElementById("cAvatarUrl").value.trim()) document.getElementById("cAvatarUrl").value = data.media.preview_url;
         const prev = document.getElementById("cRefPreview"); prev.src = data.media.preview_url; prev.classList.remove("hidden");
-        document.getElementById("charRefStatus").innerText = "Yapay Zeka Üretimi";
+        document.getElementById("charRefStatus").innerText = "AI Generated";
         STATE.user.credits = data.credits; renderHeader();
     } catch (err) {
         alert("Hata: " + err.message);
     } finally {
-        btn.disabled = false; btn.innerText = "Portre Üret";
+        btn.disabled = false; btn.innerText = "Generate Portrait";
     }
 }
 function renderStudio() {
@@ -619,11 +619,11 @@ function renderStudio() {
             </div>
             <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Modeli Delete" aria-label="Delete">${ICON.trash}</button>
         </div>
-    `).join("") || `<p class="text-xs text-[#6c727a]">Henüz eğitilmiş model yok.</p>`;
+    `).join("") || `<p class="text-xs text-[#6c727a]">No trained models yet.</p>`;
 }
 async function saveCharacter() {
     const avatarUrlVal = document.getElementById("cAvatarUrl").value.trim();
-    const avatar = STATE.avatarBase64 || (avatarUrlVal !== "[Dosyadan Seçildi]" ? avatarUrlVal : "");
+    const avatar = STATE.avatarBase64 || (avatarUrlVal !== "[Selected from file]" ? avatarUrlVal : "");
     const payload = {
         name: document.getElementById("cName").value,
         title: document.getElementById("cTitle").value,

@@ -907,7 +907,7 @@ async function startBankCheckout(planId, btnEl) {
                 } catch (_) {}
             }, 3000);
         } else if (banner) {
-            banner.innerHTML = `<div class="text-xs text-amber-300">Checkout intent created (<code>${_wEsc(intent.session_id)}</code>). Harici Banka sitesi URL'i Admin Panelnden bağlandığında kullanıcılar doğrudan banka ödeme ekranına yönlendirilecektir.</div>`;
+            banner.innerHTML = `<div class="text-xs text-amber-300">Checkout intent created (<code>${_wEsc(intent.session_id)}</code>). Once an external Bank URL is connected in the Admin Panel, users will be redirected to the bank checkout page.</div>`;
             banner.classList.remove("hidden");
         }
     } catch (e) {

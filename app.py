@@ -247,6 +247,8 @@ def ensure_db_compatibility(loaded):
 
     if not isinstance(loaded.get("usage_logs"), list):
         loaded["usage_logs"] = []
+    if not isinstance(loaded.get("api_error_logs"), list):
+        loaded["api_error_logs"] = []
 
     return loaded
 
@@ -942,11 +944,81 @@ def _platform_brand_name():
     return (DB.get("settings", {}).get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
 
 
-def sanitize_user_error(err_msg):
-    """Strip any upstream provider branding/URLs (never expose 'venice' in user-facing errors)."""
+def log_api_error(source="api", status_code=None, raw_error="", model_id="", username="", endpoint=""):
+    """Record raw unmasked upstream API errors for the Admin Panel."""
+    try:
+        sc = None
+        if status_code is not None:
+            try:
+                sc = int(status_code)
+            except Exception:
+                sc = None
+        if sc is None:
+            m_sc = re.search(r'\b(4\d{2}|5\d{2})\b', str(raw_error or ""))
+            if m_sc:
+                sc = int(m_sc.group(1))
+        entry = {
+            "id": "err_" + uuid.uuid4().hex[:8],
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "source": str(source or "api")[:40],
+            "status_code": sc,
+            "model_id": str(model_id or "")[:120],
+            "username": str(username or "")[:80],
+            "endpoint": str(endpoint or "")[:180],
+            "raw_error": str(raw_error or "")[:2000],
+        }
+        with db_lock:
+            logs = DB.setdefault("api_error_logs", [])
+            logs.append(entry)
+            if len(logs) > 300:
+                DB["api_error_logs"] = logs[-300:]
+            try:
+                save_db_unlocked()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def sanitize_user_error(err_msg, source="api", status_code=None, model_id="", username="", endpoint="", auto_log=True):
+    """
+    Log raw upstream API errors to Admin Panel and return a clean, user-friendly Aethel message
+    without exposing Venice, upstream URLs, raw HTTP status codes, or raw provider JSON.
+    """
     txt = str(err_msg or "An unexpected error occurred.")
+    low = txt.lower()
     brand = _platform_brand_name()
-    txt = re.sub(r'https?://(?:api\.)?venice\.ai[^\s"\']*', "[api-endpoint]", txt, flags=re.IGNORECASE)
+
+    is_upstream = any(k in low for k in (
+        "venice", "api.venice.ai", "chat api error", "video api", "image api",
+        "audio api", "tts api", "stt api", "music api", "httpsconnectionpool",
+        "connectionerror", "readtimeout", "remotedisconnected", "{\"error\"",
+        "\"error\":", "status_code", "insufficient", "rate limit", "too many requests"
+    )) or bool(re.search(r'\b(?:4\d{2}|5\d{2})\b', txt))
+
+    if is_upstream:
+        if auto_log:
+            log_api_error(
+                source=source,
+                status_code=status_code,
+                raw_error=txt,
+                model_id=model_id,
+                username=username,
+                endpoint=endpoint,
+            )
+        if status_code in (429,) or "429" in txt or "rate limit" in low or "too many requests" in low:
+            return f"{brand} AI is currently experiencing high demand. Please try again in a moment."
+        if status_code in (402,) or "402" in txt or "insufficient" in low or "balance" in low or "quota exceeded" in low:
+            return f"{brand} AI service capacity is temporarily unavailable. Please try again shortly."
+        if status_code in (401, 403) or "401" in txt or "403" in txt or "unauthorized" in low or "invalid api key" in low:
+            return f"{brand} AI engine authentication is temporarily unavailable. Please try again later."
+        if status_code in (400, 404, 422) or any(c in txt for c in ("400", "404", "422")):
+            return "This request could not be processed by the selected model. Please adjust your prompt or try another model."
+        if status_code in (500, 502, 503, 504) or any(c in txt for c in ("500", "502", "503", "504", "timeout", "timed out")):
+            return f"{brand} AI engine is temporarily unavailable. Please try again in a moment."
+        return f"{brand} AI encountered a temporary connection issue. Please try again."
+
+    txt = re.sub(r'https?://(?:api\.)?venice\.ai[^\s"\']*', "[endpoint]", txt, flags=re.IGNORECASE)
     txt = re.sub(r'\bvenice\.ai\b', brand, txt, flags=re.IGNORECASE)
     txt = re.sub(r'\bvenice[-_ ]?uncensored\b', "core-uncensored", txt, flags=re.IGNORECASE)
     txt = re.sub(r'\bvenice\b', brand, txt, flags=re.IGNORECASE)
@@ -1388,7 +1460,13 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=120)
     if resp.status_code != 200:
-        raise Exception(sanitize_user_error(f"Chat API Error ({resp.status_code}): {resp.text[:300]}"))
+        raise Exception(sanitize_user_error(
+            f"Chat API Error ({resp.status_code}): {resp.text[:500]}",
+            source="chat",
+            status_code=resp.status_code,
+            model_id=model_api_id,
+            endpoint=url
+        ))
     data = resp.json()
     reply = sanitize_model_leak(strip_thinking_tags(data["choices"][0]["message"]["content"]))
     usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
@@ -1460,7 +1538,13 @@ def call_llm_api_stream(
 
     with requests.post(url, headers=headers, json=payload, stream=True, timeout=180) as resp:
         if resp.status_code != 200:
-            raise Exception(sanitize_user_error(f"Chat API Error ({resp.status_code}): {resp.text[:300]}"))
+            raise Exception(sanitize_user_error(
+                f"Chat API Error ({resp.status_code}): {resp.text[:500]}",
+                source="chat_stream",
+                status_code=resp.status_code,
+                model_id=model_api_id,
+                endpoint=url
+            ))
         in_think = False
         pending = ""
         for raw_line in resp.iter_lines(decode_unicode=True):
@@ -2028,8 +2112,12 @@ def smart_generate_video(endpoint, headers, model_api_id, final_prompt, negative
                                     if "b64_json" in d0:
                                         return f"data:video/mp4;base64,{d0['b64_json']}", None
                         elif status in ["FAILED", "ERROR"]:
-                            return None, f"Video üretimi başarısız oldu: {prj}"
-                return None, "Video üretim süresi zaman aşımına uğradı."
+                            return None, sanitize_user_error(
+                                f"Video API Error: {prj}",
+                                source="video",
+                                model_id=model_api_id
+                            )
+                return None, "Video generation timed out. Please try again."
 
             if "url" in rj:
                 return rj["url"], None
@@ -2037,9 +2125,18 @@ def smart_generate_video(endpoint, headers, model_api_id, final_prompt, negative
                 v = rj["video"]
                 return v if v.startswith("http") else f"data:video/mp4;base64,{v}", None
 
-        return None, f"Venice Video API Hatası ({r.status_code}): {r.text[:300]}"
+        return None, sanitize_user_error(
+            f"Video API Error ({r.status_code}): {r.text[:500]}",
+            source="video",
+            status_code=r.status_code,
+            model_id=model_api_id
+        )
     except Exception as e:
-        return None, f"Venice Video Bağlantı Hatası: {str(e)}"
+        return None, sanitize_user_error(
+            f"Video API Connection Error: {str(e)}",
+            source="video",
+            model_id=model_api_id
+        )
 
 
 @app.route("/")
@@ -11089,9 +11186,19 @@ def api_admin_state():
         },
         "pricing_config": pricing_engine.get_pricing_config(DB),
         "usage_logs": list(reversed(DB.get("usage_logs", [])[-60:])),
+        "api_error_logs": list(reversed(DB.get("api_error_logs", [])[-100:])),
         "ram_items": ram_items,
         "venice_balance": _ADMIN_VENICE_BAL_CACHE["val"],
     })
+
+
+@app.route("/api/admin/error-logs/clear", methods=["POST"])
+@admin_required
+def api_admin_clear_error_logs():
+    with db_lock:
+        DB["api_error_logs"] = []
+        save_db_unlocked()
+    return jsonify({"success": True})
 
 
 @app.route("/api/admin/pricing/audit", methods=["POST"])

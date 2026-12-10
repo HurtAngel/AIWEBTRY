@@ -255,15 +255,15 @@
 
         getBackendLabel() {
             if (this.isElectron() && _electronInfo && _electronInfo.rootDir) {
-                return `Cihaz Klasörü: ${_electronInfo.rootDir}`;
+                return `Device Folder: ${_electronInfo.rootDir}`;
             }
             if (_fsaaRootHandle) {
-                return `Bağlı Klasör: ${_fsaaRootHandle.name}/AethelStudio`;
+                return `Linked Folder: ${_fsaaRootHandle.name}/AethelStudio`;
             }
             if (_opfsRootHandle) {
-                return "Özel Uygulama Klasörü (OPFS + IndexedDB)";
+                return "App Storage Folder (OPFS + IndexedDB)";
             }
-            return "Özel Uygulama Klasörü (Cihaz Depolama)";
+            return "App Storage Folder (Device Storage)";
         },
 
         canChooseOsFolder() {
@@ -275,7 +275,7 @@
                 return await global.aethelDesktop.fs.openRoot();
             }
             if (typeof global.showDirectoryPicker !== "function") {
-                return { ok: false, error: "Bu tarayıcı doğrudan klasör seçimini desteklemiyor; dosyalar özel uygulama deposunda saklanır." };
+                return { ok: false, error: "This browser does not support folder picking; files are stored in app storage." };
             }
             try {
                 const picked = await global.showDirectoryPicker({ mode: "readwrite" });
@@ -352,7 +352,7 @@
 
         async deleteProject(name) {
             const pname = sanitizeProjectName(name);
-            if (pname === "default") return { ok: false, error: "default klasörü silinemez." };
+            if (pname === "default") return { ok: false, error: "The default folder cannot be deleted." };
             if (this.isElectron()) {
                 await global.aethelDesktop.fs.deleteProject(pname);
             } else {
@@ -684,7 +684,7 @@
                 entry = await this.fetchRelayToRam(meta);
             }
             if (!entry || !entry.blob) {
-                alert((entry && entry.error) || "Dosya cihaz RAM'ine çekilemedi.");
+                alert((entry && entry.error) || "Could not load file into RAM.");
                 return;
             }
             await AethelLocalFS.saveMedia(relayId, entry.meta || meta, entry.blob);
@@ -700,7 +700,7 @@
             if (!rawUrl) return;
             const relayId = "rly_web_" + hashStringHex(rawUrl);
             if (AethelLocalFS.isMediaSaved(relayId)) {
-                btnEl.textContent = "Klasörde";
+                btnEl.textContent = "Saved";
                 return;
             }
             const prevTxt = btnEl.textContent || "Save";
@@ -728,18 +728,18 @@
                         });
                     }
                 }
-                if (!blob || blob.size === 0) throw new Error("Görsel cihaza indirilemedi.");
+                if (!blob || blob.size === 0) throw new Error("Could not download image to device.");
                 await AethelLocalFS.saveMedia(relayId, {
                     relay_id: relayId, url: rawUrl, title,
                     filename: `${title.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 40) || "image"}.png`,
                     kind: "image", mime: blob.type || "image/png"
                 }, blob);
-                btnEl.textContent = "Klasörde";
+                btnEl.textContent = "Saved";
                 btnEl.className = "px-2 h-7 rounded-lg text-[11px] font-medium transition border bg-emerald-500/15 border-emerald-400/40 text-emerald-300";
                 if (typeof renderLocalMediaTab === "function") renderLocalMediaTab();
             } catch (e) {
                 btnEl.textContent = prevTxt;
-                alert(e.message || "Özel klasöre kaydedilemedi.");
+                alert(e.message || "Could not save to device folder.");
             } finally {
                 btnEl.disabled = false;
             }
@@ -786,7 +786,7 @@
             if (isSaved) {
                 const bodyPreview = activeObjUrl
                     ? renderPreview(activeObjUrl)
-                    : `<div class="px-3.5 py-2.5 text-[11px] text-[#9aa0a6]">Özel klasörden yükleniyor...</div>`;
+                    : `<div class="px-3.5 py-2.5 text-[11px] text-[#9aa0a6]">Loading from device folder...</div>`;
                 return `
                 <div class="local-relay-card max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-emerald-500/30" data-relay-id="${_escHtml(rid)}" data-hydrated="${activeObjUrl ? "1" : "0"}">
                     ${bodyPreview}
@@ -796,12 +796,12 @@
                                 <div class="text-[13px] font-medium text-[#eceef1] truncate">${title}</div>
                                 <div class="text-[11px] text-[#9aa0a6] truncate">${filename}${sizeStr ? ` · ${sizeStr}` : ""}</div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-medium shrink-0">Özel Klasörde Kayıtlı (Kalıcı)</span>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-medium shrink-0">Saved in Device Folder (Persistent)</span>
                         </div>
                         <div class="flex flex-wrap items-center justify-end gap-1.5">
-                            ${activeObjUrl ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Aç</a>` : ""}
+                            ${activeObjUrl ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Open</a>` : ""}
                             <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Download</a>
-                            <button type="button" onclick="AethelRamMedia.removeSavedRelay('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-rose-300 text-[11px] font-medium">Klasörden Delete</button>
+                            <button type="button" onclick="AethelRamMedia.removeSavedRelay('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-rose-300 text-[11px] font-medium">Remove from Folder</button>
                         </div>
                     </div>
                 </div>`;
@@ -817,7 +817,7 @@
             if (ramEntry && ramEntry.status === "error") {
                 return `
                 <div class="local-relay-card max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-rose-400/30 px-3.5 py-3 space-y-2 text-xs" data-relay-id="${_escHtml(rid)}">
-                    <div class="text-rose-300 font-medium">Cihaz RAM'ine aktarılamadı: ${_escHtml(ramEntry.error || "Hata")}</div>
+                    <div class="text-rose-300 font-medium">Failed to load to RAM: ${_escHtml(ramEntry.error || "Error")}</div>
                     <div class="text-[11px] text-[#9aa0a6] truncate">${filename}</div>
                     <div class="flex gap-1.5">
                         <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] text-[#eceef1] text-[11px] font-medium">Tekrar Dene</button>
@@ -835,11 +835,11 @@
                                 <div class="text-[13px] font-medium text-[#eceef1] truncate">${title}</div>
                                 <div class="text-[11px] text-[#9aa0a6] truncate">${filename}${sizeStr ? ` · ${sizeStr}` : ""}</div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-medium shrink-0">RAM'de · Kaydedilmezse çık-girde yok olur</span>
+                            <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-medium shrink-0">In RAM · Cleared on reload unless saved</span>
                         </div>
                         <div class="flex flex-wrap items-center justify-end gap-1.5">
-                            <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-3 py-1 rounded-lg bg-[#a8c7fa] hover:bg-[#bdd6fb] text-[#0b0c0e] text-[11px] font-semibold">Özel Klasöre Save</button>
-                            ${kind === "pdf" || kind === "file" ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Aç</a>` : ""}
+                            <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-3 py-1 rounded-lg bg-[#a8c7fa] hover:bg-[#bdd6fb] text-[#0b0c0e] text-[11px] font-semibold">Save to Folder</button>
+                            ${kind === "pdf" || kind === "file" ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Open</a>` : ""}
                             <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Download</a>
                         </div>
                     </div>
@@ -856,10 +856,10 @@
                     </div>
                     <span class="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[#9aa0a6] text-[10px] shrink-0">RAM Temizlendi</span>
                 </div>
-                <div class="text-[11px] text-amber-300/90">Geçici RAM dosyası — kaydedilmediği için çık-girde temizlendi</div>
+                <div class="text-[11px] text-amber-300/90">Temporary RAM file — cleared on reload</div>
                 <div class="flex flex-wrap items-center justify-end gap-1.5">
-                    <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Tekrar Çek (RAM'e)</button>
-                    <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/40 text-[#a8c7fa] text-[11px] font-semibold">Özel Klasöre Save</button>
+                    <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Reload to RAM</button>
+                    <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/40 text-[#a8c7fa] text-[11px] font-semibold">Save to Folder</button>
                 </div>
             </div>`;
         },
@@ -1002,15 +1002,15 @@
     }
 
     async function createLocalProjectPrompt() {
-        const raw = prompt("Yeni proje klasörü adı (Örn: my-react-app, bot-v2):", "");
+        const raw = prompt("New project folder name (e.g. my-react-app):", "");
         if (!raw || !raw.trim()) return;
         await selectLocalProject(raw);
     }
 
     async function deleteCurrentLocalProject() {
         const cur = STATE.astLocalProject || "default";
-        if (cur === "default") return alert("'default' proje klasörü silinemez.");
-        if (!confirm(`'${cur}' klasörünü cihazdan silmek istiyor musunuz?`)) return;
+        if (cur === "default") return alert("The 'default' project folder cannot be deleted.");
+        if (!confirm(`Delete folder '${cur}' from device?`)) return;
         await AethelLocalFS.deleteProject(cur);
         await selectLocalProject("default");
     }
@@ -1036,7 +1036,7 @@
     function toggleWorkspaceSearchScope() {
         _wsSearchActiveOnly = !_wsSearchActiveOnly;
         const btn = document.getElementById("astWsSearchScopeBtn");
-        if (btn) btn.textContent = _wsSearchActiveOnly ? "Active Dosya" : "Tüm Dosyalar";
+        if (btn) btn.textContent = _wsSearchActiveOnly ? "Active File" : "All Files";
         runWorkspaceKeywordSearch();
     }
 
@@ -1048,7 +1048,7 @@
         if (!inp || !resEl) return;
         const q = inp.value || "";
         if (!q.trim()) {
-            if (cntEl) cntEl.textContent = "0 eşleşme";
+            if (cntEl) cntEl.textContent = "0 matches";
             resEl.innerHTML = "";
             resEl.classList.add("hidden");
             return;
@@ -1060,10 +1060,10 @@
             resEl.innerHTML = `<div class="text-[11px] text-rose-300 px-2 py-1">${_escHtml(out.error)}</div>`;
             return;
         }
-        if (cntEl) cntEl.textContent = `${out.totalCount} eşleşme`;
+        if (cntEl) cntEl.textContent = `${out.totalCount} matches`;
         if (!out.hits.length) {
             resEl.classList.remove("hidden");
-            resEl.innerHTML = `<div class="text-[11px] text-[#6c727a] px-2 py-1">Eşleşme bulunamadı.</div>`;
+            resEl.innerHTML = `<div class="text-[11px] text-[#6c727a] px-2 py-1">No matches found.</div>`;
             return;
         }
         resEl.classList.remove("hidden");
@@ -1119,30 +1119,30 @@
 
         const ramHtml = ramItems.length
             ? ramItems.map(e => AethelRamMedia.renderLocalRelayCardHtml(e.meta, { isSaved: false, ramEntry: e })).join("")
-            : `<div class="text-xs text-[#6c727a]">RAM'de bekleyen geçici medya/dosya yok.</div>`;
+            : `<div class="text-xs text-[#6c727a]">No temporary media/files in RAM.</div>`;
 
         const savedHtml = savedList.length
             ? savedList.map(rec => AethelRamMedia.renderLocalRelayCardHtml(rec, { isSaved: true, savedRecord: rec })).join("")
-            : `<div class="text-xs text-[#6c727a]">Özel klasörde henüz kaydedilmiş dosya yok.</div>`;
+            : `<div class="text-xs text-[#6c727a]">No files saved in device folder yet.</div>`;
 
         wrap.innerHTML = `
         <div class="p-3.5 space-y-4 overflow-y-auto flex-1">
             <div class="p-3 rounded-2xl bg-[#17181b] border border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0">
-                    <div class="text-xs font-semibold text-[#eceef1]">Cihaz Özel Klasörü</div>
+                    <div class="text-xs font-semibold text-[#eceef1]">Device Storage Folder</div>
                     <div class="text-[11px] text-[#9aa0a6] truncate">${_escHtml(backendLbl)}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                    ${canChoose ? `<button type="button" onclick="AethelLocalFS.bindOrOpenOsFolder().then(()=>renderLocalMediaTab())" class="px-2.5 py-1.5 rounded-xl bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">${AethelLocalFS.isElectron() ? "Klasörü Aç" : "Klasör Bağla"}</button>` : ""}
-                    ${AethelLocalFS.isElectron() ? `<button type="button" onclick="AethelLocalFS.changeElectronRootFolder().then(()=>renderLocalMediaTab())" class="px-2.5 py-1.5 rounded-xl bg-[#202226] hover:bg-[#2a2d33] text-[#a8c7fa] text-[11px] font-medium">Konum Değiştir</button>` : ""}
+                    ${canChoose ? `<button type="button" onclick="AethelLocalFS.bindOrOpenOsFolder().then(()=>renderLocalMediaTab())" class="px-2.5 py-1.5 rounded-xl bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">${AethelLocalFS.isElectron() ? "Open Folder" : "Link Folder"}</button>` : ""}
+                    ${AethelLocalFS.isElectron() ? `<button type="button" onclick="AethelLocalFS.changeElectronRootFolder().then(()=>renderLocalMediaTab())" class="px-2.5 py-1.5 rounded-xl bg-[#202226] hover:bg-[#2a2d33] text-[#a8c7fa] text-[11px] font-medium">Change Location</button>` : ""}
                 </div>
             </div>
             <div class="space-y-2">
-                <div class="text-xs font-semibold text-amber-300">RAM'deki Geçici Dosyalar (Kaydedilmezse çık-girde yok olur)</div>
+                <div class="text-xs font-semibold text-amber-300">Temporary RAM Files (Cleared on reload)</div>
                 <div class="space-y-2">${ramHtml}</div>
             </div>
             <div class="space-y-2">
-                <div class="text-xs font-semibold text-emerald-300">Özel Klasörde Kayıtlı Dosyalar (Çık-girde kalıcı)</div>
+                <div class="text-xs font-semibold text-emerald-300">Saved Folder Files (Persistent)</div>
                 <div class="space-y-2">${savedHtml}</div>
             </div>
         </div>`;

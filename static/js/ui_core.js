@@ -358,8 +358,8 @@ async function loadInit() {
         document.getElementById("navSiteTitle").innerText = STATE.settings.site_title || "Aethel";
         document.getElementById("authSiteSubtitle").innerText = STATE.settings.site_subtitle || "";
         document.getElementById("navWelcome").innerText = STATE.settings.welcome_message || "";
-        document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Görsel Üret";
-        document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Video Üret";
+        document.getElementById("btnGenImg").innerText = STATE.settings.ui_btn_generate_img || "Generate Image";
+        document.getElementById("btnGenVid").innerText = STATE.settings.ui_btn_generate_vid || "Generate Video";
 
         STATE.device_authorized = !!data.device_authorized;
         STATE.venice_balance = data.venice_balance !== undefined ? data.venice_balance : null;
@@ -423,7 +423,7 @@ async function loadInit() {
             openMissingRecoveryKeyModal();
         }
     } catch (err) {
-        console.error("Başlangıç durumu yüklenemedi:", err);
+        console.error("Failed to load initial state:", err);
     }
 }
 
@@ -812,7 +812,7 @@ function insertCommand(cmd, target = "dm") {
 function switchTab(tab) {
     if (tab === "global") tab = "dm";
     STATE.activeTab = tab; closeMobileDrawer();
-    const titles = { assistant: "Yapay Zeka Asistanı", rp: "Yapay Zeka Roleplay", dm: "Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", audio: "Ses & Müzik", studio: "Karakterler ve LoRA" };
+    const titles = { assistant: "AI Assistant", rp: "AI Roleplay", dm: "Messages", image: "Image Studio", video: "Video Studio", audio: "Audio & Music", studio: "Characters & LoRA" };
     const hdrTitle = document.getElementById("mobileHeaderTitle");
     if (hdrTitle) hdrTitle.innerText = titles[tab] || "Aethel";
 
@@ -858,7 +858,7 @@ async function submitPasswordReset() {
     const errEl = document.getElementById("resetError");
     if (errEl) errEl.classList.add("hidden");
     if (!username || !recovery_key || !new_password) {
-        if (errEl) { errEl.innerText = "Tüm alanlar zorunludur."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = "All fields are required."; errEl.classList.remove("hidden"); }
         return;
     }
     const res = await fetch("/api/auth/reset-password", {
@@ -868,7 +868,7 @@ async function submitPasswordReset() {
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-        if (errEl) { errEl.innerText = data.error || "Parola sıfırlanamadı."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = data.error || "Could not reset password."; errEl.classList.remove("hidden"); }
         return;
     }
     document.getElementById("resetRecoveryKey").value = "";
@@ -876,11 +876,11 @@ async function submitPasswordReset() {
     document.getElementById("authUser").value = username;
     toggleAuthResetMode(false);
     if (data.new_recovery_key) {
-        openRecoveryKeyModal(data.new_recovery_key, "Parola Güncellendi — Yeni Anahtarınızı Kaydedin");
+        openRecoveryKeyModal(data.new_recovery_key, "Password Updated — Save Your New Key");
     }
 }
 
-function openRecoveryKeyModal(keyValue, titleText = "Recovery Keynızı Kaydedin") {
+function openRecoveryKeyModal(keyValue, titleText = "Save Your Recovery Key") {
     const modal = document.getElementById("recoveryKeyModal");
     if (!modal) return;
     document.getElementById("recoveryKeyModalTitle").innerText = titleText;
@@ -894,7 +894,7 @@ function openRecoveryKeyModal(keyValue, titleText = "Recovery Keynızı Kaydedin
 function openMissingRecoveryKeyModal() {
     const modal = document.getElementById("recoveryKeyModal");
     if (!modal) return;
-    document.getElementById("recoveryKeyModalTitle").innerText = "Hesabınızı Koruyun";
+    document.getElementById("recoveryKeyModalTitle").innerText = "Protect Your Account";
     document.getElementById("recoveryKeyDisplayView").classList.add("hidden");
     document.getElementById("recoveryKeyGenerateView").classList.remove("hidden");
     modal.classList.remove("hidden");
@@ -903,7 +903,7 @@ function openMissingRecoveryKeyModal() {
 
 async function generateMissingRecoveryKey() {
     const btn = document.getElementById("btnGenRecoveryKey");
-    if (btn) { btn.disabled = true; btn.innerText = "Oluşturuluyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Generating..."; }
     try {
         const res = await fetch("/api/auth/generate-recovery-key", {
             method: "POST",
@@ -911,16 +911,16 @@ async function generateMissingRecoveryKey() {
             body: JSON.stringify({})
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Kurtarma anahtarı oluşturulamadı.");
+        if (!res.ok || data.error) return alert(data.error || "Could not generate recovery key.");
         if (STATE.user) {
             STATE.user.needs_recovery_key = false;
             STATE.user.has_recovery_key = true;
         }
-        openRecoveryKeyModal(data.recovery_key, "Tek Kullanımlık Recovery Keynızı Kaydedin");
+        openRecoveryKeyModal(data.recovery_key, "Save Your One-Time Recovery Key");
     } catch (e) {
         alert("Hata: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Recovery Key Oluştur"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Generate Recovery Key"; }
     }
 }
 
@@ -930,7 +930,7 @@ function copyRecoveryKey(btnEl) {
     copyTextToClipboard(val, null);
     if (btnEl) {
         const prev = btnEl.innerText;
-        btnEl.innerText = "Copyndı";
+        btnEl.innerText = "Copied";
         setTimeout(() => { btnEl.innerText = prev; }, 1600);
     }
 }
@@ -995,7 +995,7 @@ function closeImg2ImgModal() {
 async function submitImg2ImgModal() {
     if (!I2I_CTX) return;
     const prompt = (document.getElementById("i2iPrompt")?.value || "").trim();
-    if (!prompt) return alert("Lütfen düzenleme talimatı girin.");
+    if (!prompt) return alert("Please enter an edit prompt.");
     const strength = parseFloat(document.getElementById("i2iStrength")?.value || "0.65");
     const model_id = document.getElementById("i2iModelSelect")?.value || "";
     const btn = document.getElementById("i2iSubmitBtn");
@@ -1016,7 +1016,7 @@ async function submitImg2ImgModal() {
                 })
             });
             const data = await res.json();
-            if (!res.ok || data.error) return alert(data.error || "Görsel düzenlenemedi.");
+            if (!res.ok || data.error) return alert(data.error || "Could not edit image.");
             if (data.chat) {
                 const idx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
                 if (idx > -1) STATE.assistant_chats[idx] = data.chat;
@@ -1043,7 +1043,7 @@ async function submitImg2ImgModal() {
                 })
             });
             const data = await res.json();
-            if (!res.ok || data.error) return alert(data.error || "Görsel düzenlenemedi.");
+            if (!res.ok || data.error) return alert(data.error || "Could not edit image.");
             if (data.credits !== undefined) STATE.user.credits = data.credits;
             renderHeader();
             loadDmMessages();
@@ -1062,7 +1062,7 @@ async function verifyAccessKeyGate() {
     const errEl = document.getElementById("authKeyError");
     if (errEl) errEl.classList.add("hidden");
     if (!access_key) {
-        if (errEl) { errEl.innerText = "Lütfen erişim anahtarını girin."; errEl.classList.remove("hidden"); }
+        if (errEl) { errEl.innerText = "Please enter your access key."; errEl.classList.remove("hidden"); }
         return;
     }
     const res = await fetch("/api/auth/verify-key", {
@@ -1103,7 +1103,7 @@ async function submitAuth(mode) {
     if (regRecoveryKey) STATE._recoveryKeyPrompted = true;
     await loadInit();
     if (regRecoveryKey) {
-        openRecoveryKeyModal(regRecoveryKey, "Kayıt Completed — Recovery Keynı Kaydedin");
+        openRecoveryKeyModal(regRecoveryKey, "Sign Up Complete — Save Your Recovery Key");
     }
 }
 async function logout() {
@@ -1229,7 +1229,7 @@ function handleSettingsAvatarUpload(input) {
     const file = input.files && input.files[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-        alert("Profil fotoğrafı 5 MB altında olmalıdır.");
+        alert("Profile photo must be under 5 MB.");
         return;
     }
     const reader = new FileReader();
@@ -1263,10 +1263,10 @@ function updateSaveDataBadge(enabled) {
     if (!badge) return;
     if (enabled) {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300";
-        badge.innerText = "Veri kaydetme açık. Chatleriniz ve oturum dosyalarınız oturumlar arasında korunur.";
+        badge.innerText = "Chat saving is ON. Your chats and session files are preserved.";
     } else {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200";
-        badge.innerText = "Uyarı: Veri kaydetme KAPALI. Uygulamayı kapattığınızda tüm etkinlik verileriniz kalıcı olarak silinir.";
+        badge.innerText = "Warning: Chat saving is OFF. All activity data will be permanently deleted when you close the app.";
     }
 }
 
