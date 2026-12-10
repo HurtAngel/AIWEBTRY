@@ -458,6 +458,10 @@
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
                                 <span class="hidden sm:inline">Uygulama</span>
                             </label>
+                            <button type="button" id="astPinInstructionBtn" onclick="openAstPinInstructionModal()" class="relative icon-btn w-8 h-8" title="Sohbete Özel Talimat Sabitle" aria-label="Sohbet Talimatı">
+                                <svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+                                <span id="astPinInstructionDot" class="hidden absolute top-1 right-1 w-2 h-2 rounded-full bg-[#a8c7fa]"></span>
+                            </button>
                             <button type="button" onclick="exportActiveAstChat()" class="icon-btn w-8 h-8" title="Sohbeti Markdown (.md) Olarak İndir" aria-label="Sohbeti İndir">
                                 <svg class="w-[16px] h-[16px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                             </button>
@@ -1655,6 +1659,30 @@
                         </div>
                         <input id="setSmoothAnim" type="checkbox" checked class="w-4 h-4 accent-[#a8c7fa] shrink-0">
                     </label>
+
+                    <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.07] space-y-2.5">
+                        <div>
+                            <div class="text-xs font-semibold text-[#eceef1]">Asistana Özel Genel Talimat</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Tüm yeni ve mevcut asistan sohbetlerinizde geçerli olacak kişisel yanıt stili veya kurallarınız.</div>
+                        </div>
+                        <textarea id="setAstCustomInstructions" rows="3" maxlength="2000" placeholder="Örn: Bana kısa ve teknik örneklerle yanıt ver, gereksiz giriş cümleleri kurma..." class="w-full rounded-xl p-2.5 text-xs bg-[#181a1f] border border-white/[0.08] text-[#eceef1] focus:outline-none focus:border-[#a8c7fa]/50 resize-y"></textarea>
+                    </div>
+
+                    <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.07] space-y-3">
+                        <label class="flex items-center justify-between gap-3 cursor-pointer">
+                            <div>
+                                <div class="text-xs font-semibold text-[#eceef1]">Asistan Kişisel Hafızası (Max 1000 Karakter)</div>
+                                <div class="text-[11px] text-[#9aa0a6]">Açık olduğunda asistan hakkınızdaki temel bilgileri hatırlar; istediğiniz zaman güncelleyebilirsiniz.</div>
+                            </div>
+                            <input id="setAstMemoryEnabled" type="checkbox" class="w-4 h-4 accent-[#a8c7fa] shrink-0">
+                        </label>
+                        <textarea id="setAstMemoryContent" rows="4" maxlength="1000" oninput="updateAstMemoryCounterUI()" placeholder="Asistanın sizin hakkınızda hatırlayacağı bilgiler (max 1000 karakter)..." class="w-full rounded-xl p-2.5 text-xs bg-[#181a1f] border border-white/[0.08] text-[#eceef1] focus:outline-none focus:border-[#a8c7fa]/50 resize-y"></textarea>
+                        <div class="flex items-center justify-between gap-2">
+                            <span id="setAstMemoryCount" class="text-[11px] font-mono tabular-nums text-[#9aa0a6]">0 / 1000</span>
+                            <button type="button" onclick="clearAstPersonalMemory()" class="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-[#c4c7c5] cursor-pointer transition">Hafızayı Temizle</button>
+                        </div>
+                        <div id="setAstMemoryWarn" class="hidden p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-300"></div>
+                    </div>
                 </div>
 
                 <!-- TAB 4: APPS (ANDROID & PC) -->
@@ -1695,6 +1723,27 @@
             <div class="flex justify-end gap-2 pt-2 border-t border-white/[0.08] shrink-0">
                 <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">İptal</button>
                 <button type="button" id="setSaveBtn" onclick="saveUserSettings()" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Ayarları Kaydet</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PER-CHAT PINNED INSTRUCTION MODAL -->
+    <div id="astPinInstructionModal" onclick="if(event.target===this) closeAstPinInstructionModal()" class="fixed inset-0 z-[94] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+            <div class="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <div>
+                    <h3 class="font-semibold text-[15px] text-[#eceef1]">Sohbete Özel Talimat (Sabitle)</h3>
+                    <p class="text-[11px] text-[#9aa0a6]">Sadece aktif sohbete özel rol, format veya görev talimatı sabitleyin.</p>
+                </div>
+                <button type="button" onclick="closeAstPinInstructionModal()" class="icon-btn w-8 h-8" title="Kapat">&times;</button>
+            </div>
+            <textarea id="astPinnedInstructionInput" rows="5" maxlength="2000" placeholder="Örn: Bu sohbette sadece Python 3.12 ve FastAPI mimarisi üzerine uzman bir sistem mimarı olarak yanıt ver..." class="w-full rounded-2xl p-3 text-xs bg-[#131417] border border-white/[0.09] text-[#eceef1] focus:outline-none focus:border-[#a8c7fa]/50 resize-y"></textarea>
+            <div class="flex items-center justify-between gap-2 pt-1">
+                <button type="button" id="astUnpinInstructionBtn" onclick="unpinAstInstruction()" class="hidden px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-medium cursor-pointer transition">Sabitlemeyi Kaldır</button>
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" onclick="closeAstPinInstructionModal()" class="px-4 py-2 rounded-xl btn-surface text-xs font-medium">İptal</button>
+                    <button type="button" onclick="saveAstPinnedInstruction()" class="px-4 py-2 rounded-xl btn-primary text-xs font-semibold">Sohbete Sabitle</button>
+                </div>
             </div>
         </div>
     </div>

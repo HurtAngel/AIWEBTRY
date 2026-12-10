@@ -824,9 +824,13 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
     const isAdmin = !!q.is_admin;
     const remPct = isAdmin ? 100 : Math.max(0, Math.min(100, Number(q.remaining_percent ?? 100)));
     const usedPct = isAdmin ? 0 : Math.max(0, Math.min(100, Number(q.used_percent ?? 0)));
+    const dPct = isAdmin ? 100 : Math.max(0, Math.min(100, Number(q.daily_remaining_percent ?? remPct)));
+    const wPct = isAdmin ? 100 : Math.max(0, Math.min(100, Number(q.weekly_remaining_percent ?? remPct)));
 
     document.getElementById("subCurrentPlanName").innerText = q.plan_name || "Aethel Free";
-    document.getElementById("subRemainingPctLabel").innerText = isAdmin ? "Yönetici (Sınırsız)" : `Kalan Kullanım Kotası: %${remPct.toFixed(1)}`;
+    document.getElementById("subRemainingPctLabel").innerText = isAdmin
+        ? "Yönetici (Sınırsız)"
+        : `Günlük Kalan: %${dPct.toFixed(1)} · Haftalık Kalan: %${wPct.toFixed(1)}` + (q.weekly_exhausted ? " (Haftalık limit doldu — hafta bitene kadar günlük yenilenmez)" : "");
     const bar = document.getElementById("subQuotaBarFill");
     if (bar) {
         bar.style.width = `${usedPct}%`;
@@ -834,7 +838,9 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
     }
     const renewEl = document.getElementById("subRenewLabel");
     if (renewEl) {
-        renewEl.innerText = q.period_end ? `Dönem Yenileme: ${String(q.period_end).slice(0, 10)}` : "";
+        const dRes = q.daily_reset_at ? `Günlük Yenileme: ${String(q.daily_reset_at).slice(0, 10)}` : "";
+        const wRes = q.weekly_reset_at ? `Haftalık Yenileme: ${String(q.weekly_reset_at).slice(0, 10)}` : "";
+        renewEl.innerText = [dRes, wRes].filter(Boolean).join(" · ");
     }
 
     const listEl = document.getElementById("subPlansGrid");

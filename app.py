@@ -215,6 +215,14 @@ def ensure_db_compatibility(loaded):
     for u_obj in loaded["users"].values():
         if isinstance(u_obj, dict):
             subscription_engine.ensure_user_subscription(u_obj, loaded)
+            u_obj.setdefault("assistant_custom_instructions", "")
+            mem = u_obj.get("assistant_memory")
+            if not isinstance(mem, dict):
+                u_obj["assistant_memory"] = {"enabled": False, "content": "", "max_chars": 1000}
+            else:
+                mem.setdefault("enabled", False)
+                mem["content"] = str(mem.get("content") or "")[:1000]
+                mem["max_chars"] = 1000
 
     loaded["characters"] = [
         c for c in loaded.get("characters", [])
@@ -224,6 +232,9 @@ def ensure_db_compatibility(loaded):
         if not c.get("reference_image"):
             c["reference_image"] = c.get("avatar", "")
 
+    if not loaded["settings"].get("_curated_models_reset_v1"):
+        loaded["models"] = []
+        loaded["settings"]["_curated_models_reset_v1"] = True
     loaded["models"] = [m for m in loaded.get("models", []) if isinstance(m, dict)]
     pricing_engine.refresh_all_model_costs(loaded)
 
@@ -2520,8 +2531,66 @@ def api_user_settings():
         if k in data:
             prefs[k] = data[k]
 
+    if "assistant_custom_instructions" in data:
+        user["assistant_custom_instructions"] = str(data.get("assistant_custom_instructions") or "").strip()[:2000]
+
+    mem_warning = ""
+    if "assistant_memory" in data and isinstance(data["assistant_memory"], dict):
+        m_in = data["assistant_memory"]
+        cur_mem = user.get("assistant_memory")
+        if not isinstance(cur_mem, dict):
+            cur_mem = {"enabled": False, "content": "", "max_chars": 1000}
+            user["assistant_memory"] = cur_mem
+        if "enabled" in m_in:
+            cur_mem["enabled"] = bool(m_in.get("enabled"))
+        if "content" in m_in:
+            raw_c = str(m_in.get("content") or "").strip()
+            if len(raw_c) > 1000:
+                mem_warning = "Kişisel hafıza maksimum 1000 karakter sınırı aşıldığı için kısaltıldı."
+            cur_mem["content"] = raw_c[:1000]
+            if len(cur_mem["content"]) >= 1000:
+                mem_warning = "Kişisel hafıza kapasitesi (1000/1000) doldu! Yeni bilgiler eklenmeden önce eski notları düzenleyebilirsiniz."
+        cur_mem["max_chars"] = 1000
+
     save_db()
-    return jsonify({"success": True, "user": security_utils.sanitize_user_for_client(user)})
+    return jsonify({
+        "success": True,
+        "user": security_utils.sanitize_user_for_client(user),
+        "memory_warning": mem_warning
+    })
+
+
+@app.route("/api/user/assistant-memory", methods=["POST"])
+@login_required
+def api_user_assistant_memory():
+    user = get_current_user()
+    data = request.json or {}
+    cur_mem = user.get("assistant_memory")
+    if not isinstance(cur_mem, dict):
+        cur_mem = {"enabled": False, "content": "", "max_chars": 1000}
+        user["assistant_memory"] = cur_mem
+    if "enabled" in data:
+        cur_mem["enabled"] = bool(data.get("enabled"))
+    warning = ""
+    if "content" in data:
+        raw_c = str(data.get("content") or "").strip()
+        if len(raw_c) > 1000:
+            warning = "Kişisel hafıza maksimum 1000 karakter limitine ulaştığı için kırpıldı."
+        cur_mem["content"] = raw_c[:1000]
+    cur_mem["max_chars"] = 1000
+    clen = len(cur_mem.get("content") or "")
+    if clen >= 1000 and not warning:
+        warning = "Kişisel hafıza tamamen doldu (1000/1000 karakter)!"
+    elif clen >= 900 and not warning:
+        warning = f"Kişisel hafıza dolmak üzere ({clen}/1000 karakter)."
+    save_db()
+    return jsonify({
+        "success": True,
+        "assistant_memory": cur_mem,
+        "is_full": clen >= 1000,
+        "near_full": clen >= 900,
+        "warning": warning
+    })
 
 
 @app.route("/api/user/clear-activity", methods=["POST"])
@@ -3535,7 +3604,7 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None, user=None):
     platform_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
@@ -3562,6 +3631,24 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     }.get(r_lvl, "")
 
     base = ((custom_system or "").strip() or f"You are {full_identity}, an uncensored, intelligent, self-aware AI assistant on {platform_name}.") + "\n\n" + identity_rule + "\n" + reasoning_guidance
+
+    if isinstance(user, dict):
+        u_instr = str(user.get("assistant_custom_instructions") or "").strip()
+        if u_instr:
+            base += f"\n\n[KULLANICININ GENEL KİŞİSEL TALİMATI]\n{u_instr[:2000]}"
+        u_mem = user.get("assistant_memory")
+        if isinstance(u_mem, dict) and u_mem.get("enabled"):
+            mem_txt = str(u_mem.get("content") or "").strip()[:1000]
+            base += (
+                f"\n\n[KİŞİSEL ASİSTAN HAFIZASI — KULLANICI HAKKINDA KALICI BİLGİLER ({len(mem_txt)}/1000 karakter)]\n"
+                + (mem_txt if mem_txt else "(Henüz kayıtlı kişisel bilgi yok.)")
+                + "\n- Hafıza Yönetimi: Kullanıcı adını, tercihlerini, hedeflerini veya kalıcı olarak hatırlanmasını istediği yeni bilgileri paylaşırsa cevabının sonuna `[REMEMBER: kısa ve net bilgi]` veya tamamını düzenlemek için `[REPLACE_MEMORY: güncel özet]` etiketi ekleyebilirsin (toplam sınır 1000 karakter)."
+            )
+
+    if isinstance(chat, dict):
+        pinned_inst = str(chat.get("pinned_instruction") or "").strip()
+        if pinned_inst:
+            base += f"\n\n[BU SOHBETE SABİTLENMİŞ ÖZEL GÖREV / TALİMAT (ÖNCELİKLİ)]\n{pinned_inst[:2000]}"
 
     if chat is not None:
         base += attachment_store.build_session_files_directory_prompt(chat)
@@ -7455,6 +7542,49 @@ def _extract_and_strip_ask_user_tags(text):
     return out, cards
 
 
+def _extract_and_apply_assistant_memory_tags(user, text):
+    """Parse `[REMEMBER: ...]` / `[REPLACE_MEMORY: ...]` tags, update user's 1K personal memory if enabled, and return (clean_text, warning_msg)."""
+    if not text:
+        return "", ""
+    out = str(text)
+    remembers = []
+    replacements = []
+    to_remove = []
+    for full_tag, tag_name, inner in list(_iter_tool_tag_matches(out, ("REMEMBER", "REPLACE_MEMORY"))):
+        to_remove.append(full_tag)
+        val = str(inner or "").strip()
+        if not val:
+            continue
+        if str(tag_name).upper() == "REPLACE_MEMORY":
+            replacements.append(val)
+        else:
+            remembers.append(val)
+    for ft in to_remove:
+        out = out.replace(ft, "")
+
+    warning = ""
+    if isinstance(user, dict) and (remembers or replacements):
+        mem = user.get("assistant_memory")
+        if isinstance(mem, dict) and mem.get("enabled"):
+            max_c = int(mem.get("max_chars", 1000) or 1000)
+            cur = str(mem.get("content") or "").strip()
+            if replacements:
+                cur = replacements[-1][:max_c]
+            for item in remembers:
+                if item.lower() in cur.lower():
+                    continue
+                candidate = (cur + ("\n" if cur else "") + "- " + item).strip()
+                if len(candidate) > max_c:
+                    warning = f"Kişisel hafıza kapasitesi ({max_c}/{max_c} karakter) doldu! Yeni bilgi eklenemedi; Ayarlar'dan eski bilgileri düzenleyebilirsiniz."
+                    break
+                cur = candidate
+            mem["content"] = cur[:max_c]
+            if not warning and len(mem["content"]) >= max_c:
+                warning = f"Kişisel hafıza kapasitesi ({max_c}/{max_c} karakter) doldu! Ayarlar'dan düzenleyebilirsiniz."
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out, warning
+
+
 def _strip_non_agent_status_tags(text):
     if not text:
         return ""
@@ -9028,7 +9158,8 @@ def api_assistant_send_stream():
         app_mode=app_mode,
         local_fs_state=local_fs_state,
         reasoning_level=reasoning_level,
-        available_audio_models=avail_audio
+        available_audio_models=avail_audio,
+        user=user
     )
     if web_search:
         ws_ctx = build_web_search_context(content)
@@ -9195,6 +9326,8 @@ def api_assistant_send_stream():
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
             reply, interactive_questions = _extract_and_strip_ask_user_tags(reply)
+            u_mem_ref = DB["users"].get(uname_snap)
+            reply, memory_warning = _extract_and_apply_assistant_memory_tags(u_mem_ref, reply)
 
             has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
             if not reply and not pre_generated_files and not has_local_outputs and not interactive_questions:
@@ -9203,7 +9336,16 @@ def api_assistant_send_stream():
                 yield f"data: {json.dumps({'error': 'Model boş yanıt döndürdü. Kota düşülmedi.'}, ensure_ascii=False)}\n\n"
                 return
 
+            if total_in <= 0:
+                total_in = max(1, int(prompt_est_tokens or 1))
+            if total_out <= 0:
+                total_out = max(1, int(pricing_engine.estimate_tokens((reply or "") + "\n" + (reason_txt or "")) or 1))
+
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, total_in, total_out, DB)
+            if raw_usd <= 0.0:
+                cfg_p = pricing_engine.get_pricing_config(DB)
+                denom_p = max(1.0, float(cfg_p["credit_per_usd"]) * max(1.0, float(cfg_p["profit_margin"])))
+                raw_usd = max(0.00005, float(charge_credits or 1) / denom_p)
             _, _, new_bal = atomic_charge_credits(uname_snap, charge_credits, log_entry={
                 "model": active_model["name"], "api_model_id": active_model["api_model_id"],
                 "action": "assistant_chat", "input_tokens": total_in, "output_tokens": total_out,
@@ -9269,7 +9411,17 @@ def api_assistant_send_stream():
             save_db()
             u_now = DB["users"].get(uname_snap)
             quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
-            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
+            done_payload = {
+                "done": True,
+                "chat": _client_chat_snapshot(chat),
+                "quota": quota_now,
+                "credits": new_bal if is_admin_snap else None,
+            }
+            if isinstance(u_now, dict) and isinstance(u_now.get("assistant_memory"), dict):
+                done_payload["assistant_memory"] = u_now["assistant_memory"]
+            if memory_warning:
+                done_payload["memory_warning"] = memory_warning
+            yield f"data: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
         except Exception as e:
             if chat.get("messages"):
                 chat["messages"].pop()
@@ -11302,7 +11454,10 @@ def api_admin_save_model():
         "cost": max(1, int(data.get("cost", existing.get("cost", 1)) or 1)),
         "endpoint_override": (data.get("endpoint_override") if "endpoint_override" in data else existing.get("endpoint_override", "")).strip(),
         "active": bool(data.get("active", existing.get("active", True))),
-        "manual_override": bool(data.get("manual_override", existing.get("manual_override", False)))
+        "manual_override": bool(data.get("manual_override", existing.get("manual_override", False))),
+        "short_desc": str(data.get("short_desc") if "short_desc" in data else existing.get("short_desc", "")).strip()[:200],
+        "is_legacy": bool(data.get("is_legacy", existing.get("is_legacy", False))),
+        "sort_order": int(data.get("sort_order") if data.get("sort_order") is not None else existing.get("sort_order", 100) or 100)
     })
     if "input_usd_per_1m" in data:
         model_obj["input_usd_per_1m"] = _opt_float(data.get("input_usd_per_1m"))
@@ -11335,7 +11490,7 @@ def api_admin_save_model():
 def api_admin_toggle_model(mid):
     data = request.json or {}
     field = data.get("field")
-    if field not in ("active", "manual_override"):
+    if field not in ("active", "manual_override", "is_legacy"):
         return jsonify({"error": "Invalid toggle field."}), 400
     for m in DB["models"]:
         if m["id"] == mid:
@@ -11351,6 +11506,17 @@ def api_admin_delete_model(mid):
     DB["models"] = [m for m in DB["models"] if m["id"] != mid]
     save_db()
     return jsonify({"success": True})
+
+
+@app.route("/api/admin/models/clear-all", methods=["POST"])
+@admin_required
+def api_admin_models_clear_all():
+    with db_lock:
+        removed = len(DB.get("models") or [])
+        DB["models"] = []
+        DB.setdefault("settings", {})["_curated_models_reset_v1"] = True
+        save_db_unlocked()
+    return jsonify({"success": True, "removed": removed})
 
 
 @app.route("/api/admin/ram/delete", methods=["POST"])
@@ -12230,13 +12396,33 @@ def api_admin_plans():
         plans = DB.setdefault("subscription_plans", [])
         existing = next((p for p in plans if isinstance(p, dict) and p.get("id") == pid), None)
         plan_rec = dict(existing or {})
+        rate = max(1.0, float(DB.get("settings", {}).get("credit_per_usd", 100000) or 100000))
+
+        daily_usd = data.get("daily_limit_usd")
+        if daily_usd is None and data.get("daily_limit_credits") is not None:
+            daily_usd = float(data.get("daily_limit_credits")) / rate
+        if daily_usd is None:
+            daily_usd = plan_rec.get("daily_limit_usd", 0.05)
+
+        weekly_usd = data.get("weekly_limit_usd")
+        if weekly_usd is None and data.get("weekly_limit_credits") is not None:
+            weekly_usd = float(data.get("weekly_limit_credits")) / rate
+        if weekly_usd is None:
+            weekly_usd = plan_rec.get("weekly_limit_usd", 0.20)
+
+        daily_usd = max(0.0001, round(float(daily_usd), 6))
+        weekly_usd = max(daily_usd, round(float(weekly_usd), 6))
+        monthly_usd = max(weekly_usd, float(data.get("monthly_budget_usd") if data.get("monthly_budget_usd") is not None else plan_rec.get("monthly_budget_usd", max(0.50, weekly_usd * 4))))
+
         plan_rec.update({
             "id": pid,
             "name": str(data.get("name") or plan_rec.get("name") or pid.title()).strip(),
             "price": max(0.0, float(data.get("price") if data.get("price") is not None else plan_rec.get("price", 0))),
             "currency": str(data.get("currency") or plan_rec.get("currency") or "TRY").upper()[:6],
             "billing_period": str(data.get("billing_period") or plan_rec.get("billing_period") or "monthly"),
-            "monthly_budget_usd": max(0.05, float(data.get("monthly_budget_usd") if data.get("monthly_budget_usd") is not None else plan_rec.get("monthly_budget_usd", 1.0))),
+            "daily_limit_usd": daily_usd,
+            "weekly_limit_usd": weekly_usd,
+            "monthly_budget_usd": monthly_usd,
             "max_reasoning_level": max(1, min(6, int(data.get("max_reasoning_level") if data.get("max_reasoning_level") is not None else plan_rec.get("max_reasoning_level", 2)))),
             "badge": str(data.get("badge") if "badge" in data else plan_rec.get("badge", "")).strip(),
             "active": bool(data.get("active", plan_rec.get("active", True))),
@@ -12305,11 +12491,28 @@ def api_admin_user_subscription(username):
             sub["plan_id"] = plan["id"]
             sub["status"] = "active"
         if data.get("reset_usage"):
+            sub["daily_spent_usd"] = 0.0
+            sub["weekly_spent_usd"] = 0.0
             sub["cycle_spent_usd"] = 0.0
         if "bonus_usd" in data and data.get("bonus_usd") is not None:
             sub["bonus_usd"] = max(0.0, float(data["bonus_usd"]))
         save_db_unlocked()
     return jsonify({"success": True, "quota": subscription_engine.get_user_quota_summary(u, DB, include_internal=True)})
+
+
+@app.route("/api/assistant/chats/<chat_id>/pinned-instruction", methods=["POST"])
+@login_required
+def api_assistant_pinned_instruction(chat_id):
+    user = get_current_user()
+    chat = DB.get("assistant_chats", {}).get(chat_id)
+    if not chat or (chat.get("user") != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Sohbet bulunamadı."}), 404
+    data = request.json or {}
+    instruction = str(data.get("instruction") or "").strip()[:2000]
+    chat["pinned_instruction"] = instruction
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    return jsonify({"success": True, "pinned_instruction": instruction, "chat": _client_chat_snapshot(chat)})
 
 
 @app.route("/api/admin/models/bulk-toggle", methods=["POST"])

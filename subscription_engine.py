@@ -14,6 +14,8 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "price": 0,
         "currency": "TRY",
         "billing_period": "monthly",
+        "daily_limit_usd": 0.05,
+        "weekly_limit_usd": 0.20,
         "monthly_budget_usd": 0.50,
         "max_reasoning_level": 2,
         "badge": "Ücretsiz",
@@ -32,10 +34,10 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": False
         },
         "highlights": [
+            "Günlük & Haftalık Ücretsiz Kota",
             "Temel Asistan & Roleplay",
             "Seviye 1-2 Akıl Yürütme",
-            "Seslendirme & Web Arama",
-            "Standart Görsel Stüdyo"
+            "Seslendirme & Web Arama"
         ]
     },
     {
@@ -44,6 +46,8 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "price": 199,
         "currency": "TRY",
         "billing_period": "monthly",
+        "daily_limit_usd": 0.35,
+        "weekly_limit_usd": 1.50,
         "monthly_budget_usd": 4.00,
         "max_reasoning_level": 4,
         "badge": "Popüler",
@@ -62,7 +66,7 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": False
         },
         "highlights": [
-            "8x Daha Yüksek Kullanım Kotası",
+            "7x Daha Yüksek Günlük & Haftalık Kota",
             "Seviye 1-4 Derin Akıl Yürütme",
             "Müzik & Ses Efektleri + ZIP Proje",
             "Gelişmiş Web & Kimlik Araştırması"
@@ -74,6 +78,8 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "price": 499,
         "currency": "TRY",
         "billing_period": "monthly",
+        "daily_limit_usd": 1.00,
+        "weekly_limit_usd": 4.50,
         "monthly_budget_usd": 12.00,
         "max_reasoning_level": 6,
         "badge": "Pro",
@@ -92,7 +98,7 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": True
         },
         "highlights": [
-            "24x Yüksek Kullanım Kotası",
+            "20x Yüksek Günlük & Haftalık Kota",
             "Seviye 1-6 Tam Akıl Yürütme (İnferno)",
             "Ses Klonlama, Ses Değiştirme & Video",
             "Paralel Çoklu Sohbet Önceliği"
@@ -104,6 +110,8 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "price": 1199,
         "currency": "TRY",
         "billing_period": "monthly",
+        "daily_limit_usd": 2.50,
+        "weekly_limit_usd": 12.00,
         "monthly_budget_usd": 32.00,
         "max_reasoning_level": 6,
         "badge": "Ultra",
@@ -122,7 +130,7 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": True
         },
         "highlights": [
-            "64x En Yüksek Kullanım Kotası",
+            "50x+ En Yüksek Günlük & Haftalık Kota",
             "Tüm Aktif Modeller & Stüdyolar",
             "Seviye 6 Tam Kapasite Araştırma",
             "Öncelikli Banka & Destek"
@@ -153,15 +161,22 @@ def ensure_plans_and_bank_settings(db):
     if not isinstance(db.get("subscription_plans"), list) or len(db["subscription_plans"]) == 0:
         db["subscription_plans"] = json.loads(json.dumps(DEFAULT_SUBSCRIPTION_PLANS))
     else:
+        def_map = {p["id"]: p for p in DEFAULT_SUBSCRIPTION_PLANS}
         for p in db["subscription_plans"]:
             if not isinstance(p, dict):
                 continue
+            d_ref = def_map.get(str(p.get("id", "")).lower(), {})
             p.setdefault("features", {})
             p.setdefault("highlights", [])
             p.setdefault("currency", "TRY")
             p.setdefault("billing_period", "monthly")
             p.setdefault("active", True)
             p.setdefault("max_reasoning_level", 2)
+            monthly_val = float(p.get("monthly_budget_usd", d_ref.get("monthly_budget_usd", 0.50)) or 0.50)
+            if p.get("daily_limit_usd") is None:
+                p["daily_limit_usd"] = round(float(d_ref.get("daily_limit_usd", max(0.01, monthly_val / 15.0))), 6)
+            if p.get("weekly_limit_usd") is None:
+                p["weekly_limit_usd"] = round(float(d_ref.get("weekly_limit_usd", max(0.05, monthly_val / 3.5))), 6)
 
     if not isinstance(db.get("billing_sessions"), dict):
         db["billing_sessions"] = {}
@@ -207,7 +222,7 @@ def get_public_plans(db):
 
 
 def ensure_user_subscription(user, db):
-    """Initialize & roll over monthly billing cycle for a user cleanly."""
+    """Initialize & roll over daily, weekly, and monthly billing cycles for a user cleanly."""
     if not isinstance(user, dict):
         return None
     ensure_plans_and_bank_settings(db)
@@ -220,21 +235,25 @@ def ensure_user_subscription(user, db):
             "auto_renew": False,
             "period_start": now.isoformat(),
             "period_end": (now + timedelta(days=30)).isoformat(),
+            "daily_reset_at": (now + timedelta(days=1)).isoformat(),
+            "weekly_reset_at": (now + timedelta(days=7)).isoformat(),
+            "daily_spent_usd": 0.0,
+            "weekly_spent_usd": 0.0,
             "cycle_spent_usd": 0.0,
             "bonus_usd": 0.0,
-            "legacy_migrated": False,
+            "legacy_migrated": True,
             "external_customer_id": "",
             "external_subscription_id": ""
         }
         user["subscription"] = sub
 
-    # One-time gentle legacy credit bridge so pre-existing paid users keep value
+    # One-time gentle legacy credit bridge ONLY for non-free paid users (never inflate free users)
     if not sub.get("legacy_migrated"):
         sub["legacy_migrated"] = True
         try:
             old_credits = int(user.get("credits") or 0)
             rate = max(1, int(float(db.get("settings", {}).get("credit_per_usd", 100000) or 100000)))
-            if old_credits > 50 and user.get("role") != "admin":
+            if old_credits > 50 and user.get("role") != "admin" and str(sub.get("plan_id", "free")).lower() != "free":
                 bridge_usd = min(50.0, round(old_credits / float(rate), 4))
                 if bridge_usd > 0:
                     sub["bonus_usd"] = round(float(sub.get("bonus_usd", 0.0)) + bridge_usd, 6)
@@ -243,16 +262,34 @@ def ensure_user_subscription(user, db):
 
     sub.setdefault("plan_id", "free")
     sub.setdefault("status", "active")
+    sub.setdefault("daily_spent_usd", 0.0)
+    sub.setdefault("weekly_spent_usd", 0.0)
     sub.setdefault("cycle_spent_usd", 0.0)
     sub.setdefault("bonus_usd", 0.0)
     sub.setdefault("auto_renew", sub.get("plan_id") != "free")
 
+    # Daily rolling reset
+    d_reset = _parse_iso(sub.get("daily_reset_at"))
+    if not d_reset:
+        sub["daily_reset_at"] = (now + timedelta(days=1)).isoformat()
+    elif now >= d_reset:
+        sub["daily_spent_usd"] = 0.0
+        sub["daily_reset_at"] = (now + timedelta(days=1)).isoformat()
+
+    # Weekly rolling reset
+    w_reset = _parse_iso(sub.get("weekly_reset_at"))
+    if not w_reset:
+        sub["weekly_reset_at"] = (now + timedelta(days=7)).isoformat()
+    elif now >= w_reset:
+        sub["weekly_spent_usd"] = 0.0
+        sub["weekly_reset_at"] = (now + timedelta(days=7)).isoformat()
+
+    # Monthly billing cycle reset
     p_end = _parse_iso(sub.get("period_end"))
     if not p_end:
         sub["period_start"] = now.isoformat()
         sub["period_end"] = (now + timedelta(days=30)).isoformat()
     elif now >= p_end:
-        # Advance billing cycle
         if sub.get("status") == "canceled" and sub.get("plan_id") != "free":
             sub["plan_id"] = "free"
             sub["status"] = "active"
@@ -266,7 +303,8 @@ def ensure_user_subscription(user, db):
 
 def get_user_quota_summary(user, db, include_internal=False):
     """
-    Compute user's subscription tier & usage percentage.
+    Compute user's subscription tier & daily/weekly usage percentages.
+    Weekly limit is a hard cap: if weekly quota is exhausted, daily quota does NOT renew until weekly reset.
     Regular users ONLY see remaining/used percentages (no raw tokens or USD amounts).
     """
     if not isinstance(user, dict):
@@ -275,6 +313,9 @@ def get_user_quota_summary(user, db, include_internal=False):
             "plan_name": "Aethel Free",
             "used_percent": 0.0,
             "remaining_percent": 100.0,
+            "daily_remaining_percent": 100.0,
+            "weekly_remaining_percent": 100.0,
+            "weekly_exhausted": False,
             "max_reasoning_level": 2,
             "features": {}
         }
@@ -290,23 +331,49 @@ def get_user_quota_summary(user, db, include_internal=False):
             "status": "active",
             "used_percent": 0.0,
             "remaining_percent": 100.0,
+            "daily_remaining_percent": 100.0,
+            "weekly_remaining_percent": 100.0,
+            "weekly_exhausted": False,
             "max_reasoning_level": 6,
+            "daily_reset_at": sub.get("daily_reset_at", ""),
+            "weekly_reset_at": sub.get("weekly_reset_at", ""),
             "period_end": sub.get("period_end", ""),
             "features": all_true,
         }
         if include_internal:
             out["cycle_spent_usd"] = round(float(sub.get("cycle_spent_usd", 0.0)), 6)
+            out["daily_spent_usd"] = round(float(sub.get("daily_spent_usd", 0.0)), 6)
+            out["weekly_spent_usd"] = round(float(sub.get("weekly_spent_usd", 0.0)), 6)
+            out["daily_limit_usd"] = 999999.0
+            out["weekly_limit_usd"] = 999999.0
             out["total_budget_usd"] = 999999.0
         return out
 
     plan = get_plan_by_id(db, sub.get("plan_id", "free"))
-    base_budget = max(0.01, float(plan.get("monthly_budget_usd", 0.50) or 0.50))
+    daily_limit = max(0.0001, float(plan.get("daily_limit_usd", 0.05) or 0.05))
+    weekly_limit = max(daily_limit, float(plan.get("weekly_limit_usd", 0.20) or 0.20))
+    base_budget = max(weekly_limit, float(plan.get("monthly_budget_usd", 0.50) or 0.50))
     bonus = max(0.0, float(sub.get("bonus_usd", 0.0) or 0.0))
     total_budget = base_budget + bonus
-    spent = max(0.0, float(sub.get("cycle_spent_usd", 0.0) or 0.0))
 
-    used_pct = min(100.0, round((spent / total_budget) * 100.0, 1))
-    rem_pct = max(0.0, round(100.0 - used_pct, 1))
+    daily_spent = max(0.0, float(sub.get("daily_spent_usd", 0.0) or 0.0))
+    weekly_spent = max(0.0, float(sub.get("weekly_spent_usd", 0.0) or 0.0))
+    cycle_spent = max(0.0, float(sub.get("cycle_spent_usd", 0.0) or 0.0))
+
+    daily_rem_usd = max(0.0, daily_limit - daily_spent)
+    weekly_rem_usd = max(0.0, weekly_limit - weekly_spent)
+    weekly_exhausted = (weekly_rem_usd <= 1e-9)
+
+    weekly_rem_pct = round(max(0.0, min(100.0, (weekly_rem_usd / weekly_limit) * 100.0)), 2)
+    if weekly_exhausted:
+        # Weekly cap exhausted -> daily does NOT renew/unlock until weekly reset
+        daily_rem_pct = 0.0
+    else:
+        effective_daily_rem = min(daily_rem_usd, weekly_rem_usd)
+        daily_rem_pct = round(max(0.0, min(100.0, (effective_daily_rem / daily_limit) * 100.0)), 2)
+
+    rem_pct = round(min(daily_rem_pct, weekly_rem_pct), 2)
+    used_pct = round(max(0.0, 100.0 - rem_pct), 2)
 
     out = {
         "is_admin": False,
@@ -316,13 +383,25 @@ def get_user_quota_summary(user, db, include_internal=False):
         "status": sub.get("status", "active"),
         "used_percent": used_pct,
         "remaining_percent": rem_pct,
+        "daily_remaining_percent": daily_rem_pct,
+        "weekly_remaining_percent": weekly_rem_pct,
+        "weekly_exhausted": weekly_exhausted,
         "max_reasoning_level": int(plan.get("max_reasoning_level", 2)),
+        "daily_reset_at": sub.get("daily_reset_at", ""),
+        "weekly_reset_at": sub.get("weekly_reset_at", ""),
         "period_start": sub.get("period_start", ""),
         "period_end": sub.get("period_end", ""),
         "features": dict(plan.get("features") or {}),
     }
     if include_internal:
-        out["cycle_spent_usd"] = round(spent, 6)
+        rate = max(1, int(float(db.get("settings", {}).get("credit_per_usd", 100000) or 100000)))
+        out["daily_spent_usd"] = round(daily_spent, 6)
+        out["weekly_spent_usd"] = round(weekly_spent, 6)
+        out["cycle_spent_usd"] = round(cycle_spent, 6)
+        out["daily_limit_usd"] = round(daily_limit, 6)
+        out["weekly_limit_usd"] = round(weekly_limit, 6)
+        out["daily_limit_credits"] = int(round(daily_limit * rate))
+        out["weekly_limit_credits"] = int(round(weekly_limit * rate))
         out["monthly_budget_usd"] = round(base_budget, 6)
         out["bonus_usd"] = round(bonus, 6)
         out["total_budget_usd"] = round(total_budget, 6)
@@ -344,7 +423,7 @@ def clamp_reasoning_level(user, db, requested_level):
 
 
 def preflight_check_quota(user, db, model_obj=None, feature_key=None, reasoning_level=None):
-    """Verify model access, plan feature access, and positive remaining % quota."""
+    """Verify model access, plan feature access, and positive daily & weekly remaining % quota."""
     if not user:
         return False, "Kullanıcı bulunamadı."
     if user.get("role") == "admin":
@@ -356,8 +435,10 @@ def preflight_check_quota(user, db, model_obj=None, feature_key=None, reasoning_
             return False, db.get("settings", {}).get("unauthorized_model_warning", "Bu modele erişim izniniz bulunmuyor.")
 
     quota = get_user_quota_summary(user, db, include_internal=False)
-    if quota.get("remaining_percent", 0.0) <= 0.0:
-        return False, "Aylık kullanım kotanız (%100) doldu. Devam etmek için Abonelik menüsünden paketinizi yükseltebilirsiniz."
+    if quota.get("weekly_exhausted") or quota.get("weekly_remaining_percent", 0.0) <= 0.0:
+        return False, "Haftalık kullanım kotanız (%100) doldu. Haftalık süre sıfırlanana kadar günlük kota yenilenmez; devam etmek için paketinizi yükseltebilirsiniz."
+    if quota.get("daily_remaining_percent", 0.0) <= 0.0 or quota.get("remaining_percent", 0.0) <= 0.0:
+        return False, "Günlük kullanım kotanız (%100) doldu. Yarın yenilenecek veya Abonelik menüsünden paketinizi yükseltebilirsiniz."
 
     if feature_key:
         feats = quota.get("features") or {}
@@ -377,7 +458,7 @@ def preflight_check_quota(user, db, model_obj=None, feature_key=None, reasoning_
 
 
 def record_usage_usd(user, db, raw_usd, apply_margin=True):
-    """Deduct hidden USD budget from user's subscription cycle (applies profit_margin multiplier)."""
+    """Deduct hidden USD budget from daily, weekly, and monthly subscription counters (applies profit_margin multiplier)."""
     if not isinstance(user, dict):
         return 0.0
     sub = ensure_user_subscription(user, db)
@@ -392,6 +473,8 @@ def record_usage_usd(user, db, raw_usd, apply_margin=True):
             margin = 1.25
     effective = raw * margin
     if user.get("role") != "admin":
+        sub["daily_spent_usd"] = round(float(sub.get("daily_spent_usd", 0.0)) + effective, 6)
+        sub["weekly_spent_usd"] = round(float(sub.get("weekly_spent_usd", 0.0)) + effective, 6)
         sub["cycle_spent_usd"] = round(float(sub.get("cycle_spent_usd", 0.0)) + effective, 6)
     return round(effective, 6)
 

@@ -458,7 +458,9 @@ function renderHeader() {
     } else {
         const q = STATE.quota || {};
         const remPct = Math.max(0, Math.min(100, Number(q.remaining_percent ?? 100)));
-        const remStr = `%${remPct.toFixed(remPct >= 10 || remPct === 0 ? 0 : 1)}`;
+        const remStr = remPct >= 99.99 ? "%100" : (remPct <= 0 ? "%0" : `%${(Math.floor(remPct * 10) / 10).toFixed(1)}`);
+        const dPct = Math.max(0, Math.min(100, Number(q.daily_remaining_percent ?? remPct)));
+        const wPct = Math.max(0, Math.min(100, Number(q.weekly_remaining_percent ?? remPct)));
         const planTitle = q.plan_name || "Aethel Free";
         const pctColor = remPct <= 15 ? "text-rose-400" : (remPct <= 35 ? "text-amber-300" : "text-emerald-400");
         const barColor = remPct <= 15 ? "bg-rose-400" : (remPct <= 35 ? "bg-amber-400" : "bg-emerald-400");
@@ -477,8 +479,15 @@ function renderHeader() {
             quotaFill.style.width = `${remPct}%`;
             quotaFill.className = `h-full rounded-full transition-all duration-300 ${barColor}`;
         }
-        if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition";
-        if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center gap-1.5 tabular-nums cursor-pointer transition";
+        const tip = `${planTitle} · Günlük Kalan: %${dPct.toFixed(1)} · Haftalık Kalan: %${wPct.toFixed(1)}`;
+        if (deskBox) {
+            deskBox.title = tip;
+            deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition";
+        }
+        if (mobBox) {
+            mobBox.title = tip;
+            mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center gap-1.5 tabular-nums cursor-pointer transition";
+        }
     }
     document.getElementById("userNameBadge").innerText = STATE.user.persona_name || STATE.user.username;
     const avImg = document.getElementById("userAvatarImg");
@@ -607,6 +616,14 @@ function openModelPicker(selectId) {
     modal.classList.add("flex");
 }
 
+function toggleLegacyModelsSection() {
+    const sec = document.getElementById("legacyModelsDropdownList");
+    const chev = document.getElementById("legacyModelsChev");
+    if (!sec) return;
+    const isHidden = sec.classList.toggle("hidden");
+    if (chev) chev.style.transform = isHidden ? "rotate(0deg)" : "rotate(180deg)";
+}
+
 function renderModelPickerList() {
     if (!MODEL_PICKER_CTX) return;
     const box = document.getElementById("modelPickerList");
@@ -619,21 +636,23 @@ function renderModelPickerList() {
         if (!m.active || m.type !== MODEL_PICKER_CTX.type) return false;
         if (!q) return true;
         const matchName = (m.name || "").toLowerCase().includes(q);
+        const matchDesc = (m.short_desc || "").toLowerCase().includes(q);
         const matchId = isAdmin && (m.api_model_id || "").toLowerCase().includes(q);
-        return matchName || matchId;
-    });
+        return matchName || matchDesc || matchId;
+    }).sort((a, b) => (Number(a.sort_order ?? 100) - Number(b.sort_order ?? 100)) || String(a.name || "").localeCompare(String(b.name || "")));
 
     if (!list.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">Eşleşen aktif model yok.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">Eşleşen aktif model yok. Admin panelinden model ekleyebilirsiniz.</div>`;
         return;
     }
 
-    box.innerHTML = list.map(m => {
+    const renderCard = (m) => {
         const isSelected = m.id === activeId;
         const tags = Array.isArray(m.tags) ? m.tags : [];
         const noticeTag = m.license_notice ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-400/20 text-[10px] font-medium text-emerald-300">${escapeHtml(m.license_notice)}</span>` : "";
+        const descHtml = m.short_desc ? `<div class="text-[11.5px] text-[#9aa0a6] mt-0.5 leading-snug line-clamp-2">${escapeHtml(m.short_desc)}</div>` : "";
         const tagsHtml = (tags.length || m.license_notice)
-            ? `<div class="flex flex-wrap gap-1 mt-1">${noticeTag}${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
+            ? `<div class="flex flex-wrap gap-1 mt-1.5">${noticeTag}${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
             : "";
         let priceMain = "";
         let priceSub = "";
@@ -659,6 +678,7 @@ function renderModelPickerList() {
                     <span class="text-[13.5px] font-semibold truncate ${isSelected ? 'text-white' : 'text-[#eceef1]'}">${escapeHtml(m.name)}</span>
                     ${isSelected ? `<span class="shrink-0">${ICON.check}</span>` : ""}
                 </div>
+                ${descHtml}
                 ${tagsHtml}
             </div>
             <div class="text-right shrink-0">
@@ -666,7 +686,27 @@ function renderModelPickerList() {
                 <div class="text-[10px] text-[#9aa0a6] tabular-nums mt-0.5">${escapeHtml(priceSub)}</div>
             </div>
         </button>`;
-    }).join("");
+    };
+
+    const primaryModels = list.filter(m => !m.is_legacy);
+    const legacyModels = list.filter(m => Boolean(m.is_legacy));
+    const hasActiveLegacy = legacyModels.some(m => m.id === activeId);
+    const expandLegacy = Boolean(q) || hasActiveLegacy || primaryModels.length === 0;
+
+    let html = primaryModels.map(renderCard).join("");
+    if (legacyModels.length > 0) {
+        html += `
+        <div class="pt-2 mt-2 border-t border-white/[0.08]">
+            <button type="button" onclick="toggleLegacyModelsSection()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#181a1f] hover:bg-[#22252c] border border-white/[0.08] text-xs font-semibold text-[#c4c7c5] cursor-pointer transition">
+                <span>Eski Modeller (${legacyModels.length})</span>
+                <svg id="legacyModelsChev" class="w-4 h-4 text-[#9aa0a6] transition-transform duration-200" style="transform: ${expandLegacy ? 'rotate(180deg)' : 'rotate(0deg)'};" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="legacyModelsDropdownList" class="${expandLegacy ? '' : 'hidden'} space-y-2 mt-2">
+                ${legacyModels.map(renderCard).join("")}
+            </div>
+        </div>`;
+    }
+    box.innerHTML = html;
 }
 
 function selectModelFromPicker(modelId) {
@@ -1246,6 +1286,18 @@ function openSettingsModal(tab = "profile") {
         document.getElementById("setSmoothAnim").checked = prefs.smooth_animations !== false;
     }
 
+    if (document.getElementById("setAstCustomInstructions")) {
+        document.getElementById("setAstCustomInstructions").value = STATE.user.assistant_custom_instructions || "";
+    }
+    const uMem = STATE.user.assistant_memory || { enabled: false, content: "", max_chars: 1000 };
+    if (document.getElementById("setAstMemoryEnabled")) {
+        document.getElementById("setAstMemoryEnabled").checked = Boolean(uMem.enabled);
+    }
+    if (document.getElementById("setAstMemoryContent")) {
+        document.getElementById("setAstMemoryContent").value = (uMem.content || "").slice(0, 1000);
+        updateAstMemoryCounterUI();
+    }
+
     switchSettingsTab(tab);
     modal.classList.remove("hidden");
     modal.classList.add("flex");
@@ -1350,10 +1402,43 @@ function confirmDisableSaveData() {
     if (warn) { warn.classList.add("hidden"); warn.classList.remove("flex"); }
 }
 
+function updateAstMemoryCounterUI() {
+    const ta = document.getElementById("setAstMemoryContent");
+    const cnt = document.getElementById("setAstMemoryCount");
+    const warn = document.getElementById("setAstMemoryWarn");
+    if (!ta) return;
+    if (ta.value.length > 1000) ta.value = ta.value.slice(0, 1000);
+    const len = ta.value.length;
+    if (cnt) {
+        cnt.innerText = `${len} / 1000`;
+        cnt.className = `text-[11px] font-mono tabular-nums ${len >= 1000 ? 'text-rose-400 font-semibold' : (len >= 900 ? 'text-amber-300 font-semibold' : 'text-[#9aa0a6]')}`;
+    }
+    if (warn) {
+        if (len >= 1000) {
+            warn.innerText = "Kişisel hafıza tamamen doldu (1000/1000)! Yeni bilgiler eklenebilmesi için gereksiz satırları kısaltın.";
+            warn.classList.remove("hidden");
+        } else if (len >= 900) {
+            warn.innerText = `Kişisel hafıza dolmak üzere (${len}/1000 karakter).`;
+            warn.classList.remove("hidden");
+        } else {
+            warn.classList.add("hidden");
+        }
+    }
+}
+
+function clearAstPersonalMemory() {
+    const ta = document.getElementById("setAstMemoryContent");
+    if (ta) {
+        ta.value = "";
+        updateAstMemoryCounterUI();
+    }
+}
+
 async function saveUserSettings() {
     const btn = document.getElementById("setSaveBtn");
     if (btn) { btn.disabled = true; btn.innerText = "Kaydediliyor..."; }
     try {
+        const memContentEl = document.getElementById("setAstMemoryContent");
         const payload = {
             persona_name: document.getElementById("setDisplayName")?.value || "",
             bio: document.getElementById("setBio")?.value || "",
@@ -1363,7 +1448,12 @@ async function saveUserSettings() {
             default_aspect_ratio: document.getElementById("setDefaultRatio")?.value || "1:1",
             ast_auto_media: document.getElementById("setAutoMediaDefault")?.checked ?? true,
             compact_mode: document.getElementById("setCompactMode")?.checked ?? false,
-            smooth_animations: document.getElementById("setSmoothAnim")?.checked ?? true
+            smooth_animations: document.getElementById("setSmoothAnim")?.checked ?? true,
+            assistant_custom_instructions: document.getElementById("setAstCustomInstructions")?.value || "",
+            assistant_memory: {
+                enabled: Boolean(document.getElementById("setAstMemoryEnabled")?.checked),
+                content: (memContentEl ? memContentEl.value : "").slice(0, 1000)
+            }
         };
         if (SETTINGS_AVATAR_DATA !== null) {
             payload.avatar_data = SETTINGS_AVATAR_DATA;
@@ -1381,6 +1471,9 @@ async function saveUserSettings() {
         }
         if (document.getElementById("astAutoMedia")) {
             document.getElementById("astAutoMedia").checked = payload.ast_auto_media;
+        }
+        if (data.memory_warning) {
+            alert(data.memory_warning);
         }
         closeSettingsModal();
         renderHeader();

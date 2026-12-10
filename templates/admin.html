@@ -286,12 +286,13 @@
                         <button type="button" onclick="applyWhitelabelModels()" class="px-3 py-1.5 rounded-xl bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/30 text-[#a8c7fa] text-xs font-semibold cursor-pointer">Aethel White-Label Uygula</button>
                         <button type="button" onclick="bulkToggleModels(false)" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-medium cursor-pointer">Tümünü Pasif Yap</button>
                         <button type="button" onclick="bulkToggleModels(true)" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Tümünü Aktif Yap</button>
+                        <button type="button" onclick="clearAllModels()" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-xs font-semibold cursor-pointer">Tüm Modelleri Sil</button>
                         <button type="button" onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Formu Temizle</button>
                     </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                    <input id="mName" type="text" placeholder="Görünen Ad" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="mName" type="text" placeholder="Görünen Ad (ör: AethMind v1)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="mApiId" type="text" placeholder="Venice API Model ID" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="mType" class="rounded-xl px-3 py-2 text-xs">
                         <option value="chat">Sohbet / Asistan / RP</option>
@@ -302,6 +303,12 @@
                         <option value="music">Müzik &amp; Ses Efekti</option>
                     </select>
                     <input id="mEndpoint" type="text" placeholder="Özel Uç Nokta (Opsiyonel)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="mShortDesc" type="text" maxlength="200" placeholder="Kısa Görev Açıklaması (ör: Derin analiz ve zorlu işler)" class="sm:col-span-2 rounded-xl px-3 py-2 text-xs">
+                    <input id="mSortOrder" type="number" value="10" placeholder="Sıra (1, 2, 3...)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer" title="İşaretlenirse kullanıcı seçim ekranında en alttaki 'Eski Modeller' açılır sekmesinde yer alır">
+                        <input id="mIsLegacy" type="checkbox" class="accent-[#a8c7fa]">
+                        <span>Eski Model (Açılır Sekmede)</span>
+                    </label>
                     <input id="mInUsd" type="number" step="0.0001" placeholder="Giriş USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mOutUsd" type="number" step="0.0001" placeholder="Çıkış USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mUnitUsd" type="number" step="0.0001" placeholder="Birim USD (Görsel/Video/Ses)" class="rounded-xl px-3 py-2 text-xs font-mono">
@@ -599,7 +606,11 @@
                     <input id="planName" type="text" placeholder="Paket Adı (ör: Aethel Pro)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="planPrice" type="number" step="0.01" min="0" placeholder="Aylık Fiyat (ör: 499)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="planCurrency" type="text" value="TRY" placeholder="Para Birimi (TRY / USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
-                    <input id="planBudgetUsd" type="number" step="0.05" min="0.05" placeholder="Gizli Aylık API Bütçesi (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planDailyUsd" type="number" step="0.001" min="0.0001" oninput="syncPlanLimitFields('daily', 'usd')" placeholder="Günlük Limit (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planDailyCredits" type="number" step="1" min="1" oninput="syncPlanLimitFields('daily', 'credits')" placeholder="Günlük Limit (Kredi)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planWeeklyUsd" type="number" step="0.001" min="0.0001" oninput="syncPlanLimitFields('weekly', 'usd')" placeholder="Haftalık Limit (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planWeeklyCredits" type="number" step="1" min="1" oninput="syncPlanLimitFields('weekly', 'credits')" placeholder="Haftalık Limit (Kredi)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planBudgetUsd" type="number" step="0.05" min="0.05" placeholder="Aylık Üst Bütçe (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="planMaxReasoning" class="rounded-xl px-3 py-2 text-xs" data-title="Maks. Akıl Yürütme Seviyesi">
                         <option value="1">Seviye 1 · Verimli (Eco)</option>
                         <option value="2">Seviye 2 · Dengeli (Esinti)</option>
@@ -1140,6 +1151,18 @@
             await loadAdmin();
         }
 
+        async function clearAllModels() {
+            if (!confirm("DİKKAT: Sistemdeki TÜM modeller kalıcı olarak silinecek! Emin misiniz?")) return;
+            const res = await fetch("/api/admin/models/clear-all", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Modeller silinemedi.");
+            await loadAdmin();
+        }
+
         async function applyWhitelabelModels() {
             const res = await fetch("/api/admin/models/apply-whitelabel", {
                 method: "POST",
@@ -1228,6 +1251,9 @@
             document.getElementById("mType").value = "chat";
             syncAdminSelectBtn(document.getElementById("mType"));
             document.getElementById("mEndpoint").value = "";
+            if (document.getElementById("mShortDesc")) document.getElementById("mShortDesc").value = "";
+            if (document.getElementById("mSortOrder")) document.getElementById("mSortOrder").value = "10";
+            if (document.getElementById("mIsLegacy")) document.getElementById("mIsLegacy").checked = false;
             document.getElementById("mInUsd").value = "";
             document.getElementById("mOutUsd").value = "";
             document.getElementById("mUnitUsd").value = "";
@@ -1246,6 +1272,9 @@
             syncAdminSelectBtn(document.getElementById("mType"));
             document.getElementById("mCost").value = m.cost || 1;
             document.getElementById("mEndpoint").value = m.endpoint_override || "";
+            if (document.getElementById("mShortDesc")) document.getElementById("mShortDesc").value = m.short_desc || "";
+            if (document.getElementById("mSortOrder")) document.getElementById("mSortOrder").value = m.sort_order ?? 100;
+            if (document.getElementById("mIsLegacy")) document.getElementById("mIsLegacy").checked = Boolean(m.is_legacy);
             document.getElementById("mInUsd").value = m.input_usd_per_1m ?? "";
             document.getElementById("mOutUsd").value = m.output_usd_per_1m ?? "";
             document.getElementById("mUnitUsd").value = m.unit_usd ?? "";
@@ -1268,6 +1297,9 @@
                     type: document.getElementById("mType").value,
                     cost: document.getElementById("mCost").value || 1,
                     endpoint_override: document.getElementById("mEndpoint").value,
+                    short_desc: document.getElementById("mShortDesc")?.value || "",
+                    sort_order: Number(document.getElementById("mSortOrder")?.value || 100),
+                    is_legacy: Boolean(document.getElementById("mIsLegacy")?.checked),
                     input_usd_per_1m: document.getElementById("mInUsd").value,
                     output_usd_per_1m: document.getElementById("mOutUsd").value,
                     unit_usd: document.getElementById("mUnitUsd").value,
@@ -1294,11 +1326,35 @@
             await loadAdmin();
         }
 
+        function _adminCreditRate() {
+            return Math.max(1, Number((ADMIN_DATA && ADMIN_DATA.pricing_config && ADMIN_DATA.pricing_config.credit_per_usd) || 100000));
+        }
+
+        function syncPlanLimitFields(scope, source) {
+            const rate = _adminCreditRate();
+            const usdEl = document.getElementById(scope === "daily" ? "planDailyUsd" : "planWeeklyUsd");
+            const crEl = document.getElementById(scope === "daily" ? "planDailyCredits" : "planWeeklyCredits");
+            if (!usdEl || !crEl) return;
+            if (source === "usd") {
+                const u = Math.max(0, Number(usdEl.value || 0));
+                crEl.value = u > 0 ? Math.round(u * rate) : "";
+            } else {
+                const c = Math.max(0, Number(crEl.value || 0));
+                usdEl.value = c > 0 ? (c / rate).toFixed(4) : "";
+            }
+        }
+
         function renderAdminBilling() {
             const plans = (ADMIN_DATA && ADMIN_DATA.subscription_plans) || [];
+            const rate = _adminCreditRate();
             const box = document.getElementById("adminPlansList");
             if (box) {
-                box.innerHTML = plans.map(p => `
+                box.innerHTML = plans.map(p => {
+                    const dUsd = Number(p.daily_limit_usd ?? 0.05);
+                    const wUsd = Number(p.weekly_limit_usd ?? 0.20);
+                    const dCr = Math.round(dUsd * rate).toLocaleString();
+                    const wCr = Math.round(wUsd * rate).toLocaleString();
+                    return `
                     <div class="p-4 rounded-2xl card-surface space-y-2.5 flex flex-col justify-between">
                         <div class="space-y-1.5">
                             <div class="flex items-center justify-between gap-2">
@@ -1306,15 +1362,17 @@
                                 <span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[10px] font-mono text-[#a8c7fa]">${escapeHtml(p.id)}</span>
                             </div>
                             <div class="text-base font-bold text-[#eceef1] tabular-nums">${Number(p.price || 0).toLocaleString()} ${escapeHtml(p.currency || "TRY")} / ay</div>
-                            <div class="text-[11px] text-emerald-300 font-mono">Gizli Bütçe: $${Number(p.monthly_budget_usd || 0).toFixed(2)} · Akıl Sv.${p.max_reasoning_level || 2}</div>
+                            <div class="text-[11px] text-emerald-300 font-mono">Günlük: $${dUsd.toFixed(3)} (${dCr} kr)</div>
+                            <div class="text-[11px] text-sky-300 font-mono">Haftalık: $${wUsd.toFixed(3)} (${wCr} kr)</div>
+                            <div class="text-[10.5px] text-[#9aa0a6] font-mono">Aylık Üst: $${Number(p.monthly_budget_usd || 0).toFixed(2)} · Akıl Sv.${p.max_reasoning_level || 2}</div>
                             <div class="text-[10.5px] text-[#9aa0a6]">${(p.highlights || []).slice(0, 3).map(h => "• " + escapeHtml(h)).join("<br>")}</div>
                         </div>
                         <div class="flex items-center gap-1.5 pt-2 border-t border-white/[0.07]">
                             <button type="button" onclick="fillAdminPlanForm('${escapeHtml(p.id)}')" class="flex-1 py-1.5 rounded-xl btn-surface text-[11px] font-medium cursor-pointer">Düzenle</button>
                             ${p.id !== 'free' ? `<button type="button" onclick="deleteAdminPlan('${escapeHtml(p.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 text-[11px] cursor-pointer">Sil</button>` : ""}
                         </div>
-                    </div>
-                `).join("");
+                    </div>`;
+                }).join("");
             }
 
             const bc = (ADMIN_DATA && ADMIN_DATA.bank_config) || {};
@@ -1347,6 +1405,10 @@
             document.getElementById("planName").value = "";
             document.getElementById("planPrice").value = "";
             document.getElementById("planCurrency").value = "TRY";
+            document.getElementById("planDailyUsd").value = "0.10";
+            syncPlanLimitFields("daily", "usd");
+            document.getElementById("planWeeklyUsd").value = "0.50";
+            syncPlanLimitFields("weekly", "usd");
             document.getElementById("planBudgetUsd").value = "2.50";
             document.getElementById("planMaxReasoning").value = "4";
             syncAdminSelectBtn(document.getElementById("planMaxReasoning"));
@@ -1363,6 +1425,10 @@
             document.getElementById("planName").value = p.name || "";
             document.getElementById("planPrice").value = p.price ?? 0;
             document.getElementById("planCurrency").value = p.currency || "TRY";
+            document.getElementById("planDailyUsd").value = p.daily_limit_usd ?? 0.05;
+            syncPlanLimitFields("daily", "usd");
+            document.getElementById("planWeeklyUsd").value = p.weekly_limit_usd ?? 0.20;
+            syncPlanLimitFields("weekly", "usd");
             document.getElementById("planBudgetUsd").value = p.monthly_budget_usd ?? 1.0;
             document.getElementById("planMaxReasoning").value = String(p.max_reasoning_level || 2);
             syncAdminSelectBtn(document.getElementById("planMaxReasoning"));
@@ -1382,6 +1448,8 @@
                     name: document.getElementById("planName").value,
                     price: Number(document.getElementById("planPrice").value || 0),
                     currency: document.getElementById("planCurrency").value || "TRY",
+                    daily_limit_usd: Number(document.getElementById("planDailyUsd").value || 0.05),
+                    weekly_limit_usd: Number(document.getElementById("planWeeklyUsd").value || 0.20),
                     monthly_budget_usd: Number(document.getElementById("planBudgetUsd").value || 1.0),
                     max_reasoning_level: Number(document.getElementById("planMaxReasoning").value || 2),
                     badge: document.getElementById("planBadge").value || "",

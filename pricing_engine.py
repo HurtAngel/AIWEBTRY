@@ -641,6 +641,9 @@ def sanitize_model_for_client(model_obj, is_admin=False):
         "tier_badge": _compute_tier_badge(m),
         "is_private_open_weight": bool(m.get("is_private_open_weight", False)),
         "license_notice": m.get("license_notice", "") if m.get("is_private_open_weight") else "",
+        "short_desc": str(m.get("short_desc") or "").strip(),
+        "is_legacy": bool(m.get("is_legacy", False)),
+        "sort_order": int(m.get("sort_order", 100) or 100),
     }
     return safe
 

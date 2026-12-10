@@ -2357,6 +2357,7 @@ function renderReasoningBoxHtml(reasonText, domId, isLive = false) {
 
 function renderAssistantMessages() {
     updateAstSendButton();
+    syncAstPinInstructionBadge();
     const box = document.getElementById("astMessagesBox");
     CODE_BLOCKS_STORE = [];
     renderAstSessionFilesUI();
@@ -2863,7 +2864,12 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
 
                     if (evt.quota) STATE.quota = evt.quota;
                     if (evt.credits !== undefined && evt.credits !== null) STATE.user.credits = evt.credits;
+                    if (evt.assistant_memory && STATE.user) STATE.user.assistant_memory = evt.assistant_memory;
                     renderHeader();
+
+                    if (evt.memory_warning && typeof showAppToast === "function") {
+                        showAppToast(evt.memory_warning);
+                    }
 
                     if (viewingNow) {
                         STATE.activeAstChat = evt.chat;
@@ -2875,6 +2881,7 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                     } else if (typeof showAppToast === "function") {
                         showAppToast(`"${evt.chat.title || "Sohbet"}" yanıtı hazır`);
                     }
+                    syncAstPinInstructionBadge();
                     renderAssistantSidebar();
                     updateAstSendButton();
                 }
@@ -3038,4 +3045,73 @@ async function deleteAstMsg(idx) {
         renderAssistantSidebar();
         renderAssistantMessages();
     }
+}
+
+function syncAstPinInstructionBadge() {
+    const btn = document.getElementById("astPinInstructionBtn");
+    const dot = document.getElementById("astPinInstructionDot");
+    const pinned = Boolean(STATE.activeAstChat && String(STATE.activeAstChat.pinned_instruction || "").trim());
+    if (dot) dot.classList.toggle("hidden", !pinned);
+    if (btn) {
+        btn.classList.toggle("border-[#a8c7fa]/50", pinned);
+        btn.classList.toggle("bg-[#a8c7fa]/10", pinned);
+        btn.title = pinned ? "Sohbete Sabit Talimat (Aktif)" : "Sohbete Özel Talimat Sabitle";
+    }
+}
+
+function openAstPinInstructionModal() {
+    const modal = document.getElementById("astPinInstructionModal");
+    if (!modal) return;
+    if (!STATE.activeAstChat || !STATE.activeAstChat.id) {
+        if (typeof showAppToast === "function") showAppToast("Önce bir sohbet başlatın veya seçin.");
+        else alert("Önce bir sohbet başlatın veya seçin.");
+        return;
+    }
+    const ta = document.getElementById("astPinnedInstructionInput");
+    const unpinBtn = document.getElementById("astUnpinInstructionBtn");
+    const cur = String(STATE.activeAstChat.pinned_instruction || "");
+    if (ta) ta.value = cur;
+    if (unpinBtn) unpinBtn.classList.toggle("hidden", !cur.trim());
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeAstPinInstructionModal() {
+    const modal = document.getElementById("astPinInstructionModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+async function saveAstPinnedInstruction(customText = null) {
+    if (!STATE.activeAstChat || !STATE.activeAstChat.id) return;
+    const ta = document.getElementById("astPinnedInstructionInput");
+    const text = customText !== null ? String(customText) : String(ta ? ta.value : "").trim();
+    try {
+        const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/pinned-instruction`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ instruction: text })
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) return alert(data.error || "Talimat kaydedilemedi.");
+        if (data.chat) {
+            STATE.activeAstChat = data.chat;
+            const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+            if (cIdx > -1) STATE.assistant_chats[cIdx] = data.chat;
+        } else {
+            STATE.activeAstChat.pinned_instruction = text;
+        }
+        syncAstPinInstructionBadge();
+        closeAstPinInstructionModal();
+        if (typeof showAppToast === "function") {
+            showAppToast(text.trim() ? "Sohbet talimatı sabitlendi." : "Sohbet talimatı kaldırıldı.");
+        }
+    } catch (e) {
+        alert("Talimat kaydedilirken hata: " + e.message);
+    }
+}
+
+async function unpinAstInstruction() {
+    await saveAstPinnedInstruction("");
 }
