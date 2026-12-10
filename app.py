@@ -7,10 +7,13 @@ import html
 import math
 import uuid
 import time
+import hmac
 import zlib
 import base64
 import socket
 import ipaddress
+import queue
+import zipfile
 import threading
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -23,6 +26,8 @@ from dotenv import load_dotenv
 
 import security_utils
 import pricing_engine
+import subscription_engine
+import audio_engine
 import attachment_store
 import pdf_engine
 import local_fs_tools
@@ -149,7 +154,10 @@ def get_default_db():
         "dms": {},
         "dm_groups": {},
         "device_tokens": {},
-        "usage_logs": []
+        "usage_logs": [],
+        "subscription_plans": json.loads(json.dumps(subscription_engine.DEFAULT_SUBSCRIPTION_PLANS)),
+        "billing_sessions": {},
+        "billing_events": [],
     }
 
 
@@ -177,11 +185,15 @@ def ensure_db_compatibility(loaded):
         if sk not in loaded["settings"]:
             loaded["settings"][sk] = sv
 
-    # Clean up legacy AETHER branding back to Aethel
-    if str(loaded["settings"].get("site_title", "")).strip().upper() == "AETHER":
-        loaded["settings"]["site_title"] = "Aethel"
-    if "AETHER" in str(loaded["settings"].get("welcome_message", "")):
-        loaded["settings"]["welcome_message"] = str(loaded["settings"]["welcome_message"]).replace("AETHER", "Aethel")
+    # Clean up any legacy Nexus / AETHER branding back to Aethel across user-facing settings
+    for sk, sv in list(loaded["settings"].items()):
+        if isinstance(sv, str):
+            kl = str(sk).lower()
+            if any(sec in kl for sec in ("key", "secret", "endpoint", "url")):
+                continue
+            cleaned_v = re.sub(r"\bnexus\b", "Aethel", sv, flags=re.IGNORECASE)
+            cleaned_v = re.sub(r"\baether\b", "Aethel", cleaned_v, flags=re.IGNORECASE)
+            loaded["settings"][sk] = cleaned_v
 
     if loaded["settings"].get("image_endpoint") == "https://api.venice.ai/api/v1/images/generations":
         loaded["settings"]["image_endpoint"] = "https://api.venice.ai/api/v1/image/generate"
@@ -190,6 +202,8 @@ def ensure_db_compatibility(loaded):
     if not cur_fc_key or cur_fc_key in _RETIRED_FIRECRAWL_KEYS:
         loaded["settings"]["firecrawl_api_key"] = _pick_active_firecrawl_key(os.getenv("FIRECRAWL_API_KEY", ""))
 
+    subscription_engine.ensure_plans_and_bank_settings(loaded)
+
     if "Admin" not in loaded["users"]:
         loaded["users"]["Admin"] = default["users"]["Admin"]
     else:
@@ -197,6 +211,10 @@ def ensure_db_compatibility(loaded):
 
     # Module 2: One-time safe migration from plaintext passwords to bcrypt hashes
     security_utils.migrate_users_security(loaded)
+
+    for u_obj in loaded["users"].values():
+        if isinstance(u_obj, dict):
+            subscription_engine.ensure_user_subscription(u_obj, loaded)
 
     loaded["characters"] = [
         c for c in loaded.get("characters", [])
@@ -235,7 +253,7 @@ def sync_disk_media_to_db():
 
     for fname in os.listdir(MEDIA_DIR):
         ext = os.path.splitext(fname)[1].lower()
-        if ext not in [".png", ".jpg", ".jpeg", ".webp", ".mp4"]:
+        if ext not in [".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".webm"]:
             continue
         if fname in existing_files:
             continue
@@ -254,7 +272,12 @@ def sync_disk_media_to_db():
             size_kb = 0.0
             created_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        mtype = "video" if ext == ".mp4" else "image"
+        if ext == ".mp4":
+            mtype = "video"
+        elif ext in (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".webm"):
+            mtype = "audio"
+        else:
+            mtype = "image"
         stem = os.path.splitext(fname)[0]
         mid = stem.replace("aethel_", "").replace("nexus_", "") if stem.startswith(("aethel_med_", "nexus_med_")) else ("med_" + uuid.uuid4().hex[:8])
         if mid in DB["media"]:
@@ -264,9 +287,9 @@ def sync_disk_media_to_db():
             "id": mid,
             "user": "Admin",
             "type": mtype,
-            "mode": "txt2vid" if mtype == "video" else "txt2img",
+            "mode": mtype,
             "prompt": f"Kurtarılan Medya ({fname})",
-            "model": "Venice AI",
+            "model": "Aethel Studio",
             "aspect_ratio": "16:9" if mtype == "video" else "1:1",
             "file_path": f"/static/media/{fname}",
             "size_kb": size_kb,
@@ -589,33 +612,29 @@ def admin_required(f):
     return decorated
 
 
-def preflight_check_credit(user, model_obj, min_credits=1):
-    """Pre-flight permission & minimum balance verification (does NOT deduct credits)."""
-    if not user or not model_obj:
-        return False, "Model or user not found."
-    if user.get("role") == "admin":
-        return True, None
-    allowed = user.get("allowed_models", ["*"])
-    if "*" not in allowed and model_obj.get("id") not in allowed and model_obj.get("api_model_id") not in allowed:
-        return False, DB["settings"].get("unauthorized_model_warning", "You do not have permission to use this AI model.")
-    needed = max(1, int(min_credits or 1))
-    current_credits = int(user.get("credits", 0))
-    if current_credits < needed:
-        return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {needed}")
+def preflight_check_credit(user, model_obj, min_credits=1, feature_key=None, reasoning_level=None):
+    """Pre-flight permission, plan feature & hidden quota (%) verification."""
+    ok, err = subscription_engine.preflight_check_quota(
+        user, DB, model_obj=model_obj, feature_key=feature_key, reasoning_level=reasoning_level
+    )
+    if not ok:
+        return False, err
     return True, None
 
 
 def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_balance=False):
     """
-    Atomically deduct credits using in-process RLock + PostgreSQL row-level lock (SELECT ... FOR UPDATE)
-    to completely eliminate multi-tab / multi-worker race conditions and negative balances.
-    Records detailed usage log entry for Admin analytics and User credit popover.
+    Atomically deduct usage cost (tracking hidden USD subscription quota cycle + legacy internal credit ledger)
+    using in-process RLock + PostgreSQL row-level lock (SELECT ... FOR UPDATE).
+    Records detailed usage log entry for Admin analytics.
     """
     global DB, _pg_last_updated_at
     amount = max(0, int(credits_to_deduct or 0))
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     entry = None
+    raw_usd_val = 0.0
     if isinstance(log_entry, dict):
+        raw_usd_val = max(0.0, float(log_entry.get("raw_usd_cost") or 0.0))
         entry = {
             "id": "log_" + uuid.uuid4().hex[:8],
             "timestamp": now_str,
@@ -625,10 +644,36 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
             "action": str(log_entry.get("action") or "chat"),
             "input_tokens": int(log_entry.get("input_tokens") or 0),
             "output_tokens": int(log_entry.get("output_tokens") or 0),
+            "reasoning_tokens": int(log_entry.get("reasoning_tokens") or 0),
             "media_count": int(log_entry.get("media_count") or 0),
             "credits_charged": amount,
-            "raw_usd_cost": round(float(log_entry.get("raw_usd_cost") or 0.0), 6)
+            "raw_usd_cost": round(raw_usd_val, 6)
         }
+
+    def _apply_user_charge(u):
+        is_admin = (u.get("role") == "admin")
+        cur_bal = int(u.get("credits", 0))
+        if not is_admin:
+            if enforce_balance:
+                q = subscription_engine.get_user_quota_summary(u, DB, include_internal=False)
+                if q.get("remaining_percent", 0.0) <= 0.0:
+                    return False, "Aylık kullanım kotanız (%100) doldu. Devam etmek için Abonelik menüsünden paketinizi yükseltebilirsiniz.", 0, cur_bal
+
+            usd_to_add = raw_usd_val
+            if usd_to_add <= 0.0 and amount > 0:
+                cfg = pricing_engine.get_pricing_config(DB)
+                denom = max(1.0, float(cfg["credit_per_usd"]) * max(1.0, float(cfg["profit_margin"])))
+                usd_to_add = float(amount) / denom
+            if usd_to_add > 0.0:
+                subscription_engine.record_usage_usd(u, DB, usd_to_add, apply_margin=True)
+
+            new_bal = max(0, cur_bal - amount)
+            actual_charged = amount
+            u["credits"] = new_bal
+        else:
+            actual_charged = 0
+            new_bal = int(u.get("credits", 999999))
+        return True, None, actual_charged, new_bal
 
     with db_lock:
         # Attempt PostgreSQL row-level transaction (SELECT ... FOR UPDATE)
@@ -639,11 +684,12 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                     cur.execute("SELECT data FROM app_state WHERE id = 'main' FOR UPDATE;")
                     row = cur.fetchone()
                     if row and row[0]:
-                        pg_db = ensure_db_compatibility(json.loads(row[0]))
-                        # Merge latest authoritative credits & usage_logs from PG while preserving current in-memory chat mutations
+                        pg_db = ensure_db_compatibility(_decode_pg_state(row[0]))
                         pg_user = pg_db.get("users", {}).get(username)
                         if pg_user and username in DB["users"]:
                             DB["users"][username]["credits"] = pg_user.get("credits", DB["users"][username].get("credits", 0))
+                            if isinstance(pg_user.get("subscription"), dict):
+                                DB["users"][username]["subscription"] = pg_user["subscription"]
                         if isinstance(pg_db.get("usage_logs"), list) and len(pg_db["usage_logs"]) > len(DB.get("usage_logs", [])):
                             DB["usage_logs"] = pg_db["usage_logs"]
 
@@ -652,18 +698,10 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                         conn.rollback()
                         return False, "User not found.", 0
 
-                    is_admin = (u.get("role") == "admin")
-                    if not is_admin:
-                        cur_bal = int(u.get("credits", 0))
-                        if enforce_balance and cur_bal < amount:
-                            conn.rollback()
-                            return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {amount}"), cur_bal
-                        new_bal = max(0, cur_bal - amount)
-                        actual_charged = cur_bal - new_bal
-                        u["credits"] = new_bal
-                    else:
-                        actual_charged = 0
-                        new_bal = int(u.get("credits", 999999))
+                    ok_c, err_c, actual_charged, new_bal = _apply_user_charge(u)
+                    if not ok_c:
+                        conn.rollback()
+                        return False, err_c, new_bal
 
                     if entry:
                         entry["credits_charged"] = actual_charged
@@ -672,7 +710,8 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                         if len(logs) > 1000:
                             DB["usage_logs"] = logs[-1000:]
 
-                    payload_str = json.dumps(DB, ensure_ascii=False, indent=2)
+                    compact_str = json.dumps(DB, ensure_ascii=False, separators=(",", ":"))
+                    pg_payload = _encode_pg_state(compact_str)
                     cur.execute(
                         """
                         INSERT INTO app_state (id, data, updated_at)
@@ -682,7 +721,7 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                             updated_at = CURRENT_TIMESTAMP
                         RETURNING updated_at;
                         """,
-                        (payload_str,)
+                        (pg_payload,)
                     )
                     r = cur.fetchone()
                     if r:
@@ -691,7 +730,7 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                 try:
                     tmp_file = DB_FILE + ".tmp"
                     with open(tmp_file, "w", encoding="utf-8") as f:
-                        f.write(payload_str)
+                        f.write(compact_str)
                     os.replace(tmp_file, DB_FILE)
                 except Exception:
                     pass
@@ -709,17 +748,9 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
         u = DB["users"].get(username)
         if not u:
             return False, "User not found.", 0
-        is_admin = (u.get("role") == "admin")
-        if not is_admin:
-            cur_bal = int(u.get("credits", 0))
-            if enforce_balance and cur_bal < amount:
-                return False, DB["settings"].get("no_credit_warning", f"Insufficient credits! Required: {amount}"), cur_bal
-            new_bal = max(0, cur_bal - amount)
-            actual_charged = cur_bal - new_bal
-            u["credits"] = new_bal
-        else:
-            actual_charged = 0
-            new_bal = int(u.get("credits", 999999))
+        ok_c, err_c, actual_charged, new_bal = _apply_user_charge(u)
+        if not ok_c:
+            return False, err_c, new_bal
         if entry:
             entry["credits_charged"] = actual_charged
             logs = DB.setdefault("usage_logs", [])
@@ -921,7 +952,100 @@ def sanitize_model_leak(text):
     out = re.sub(r'\bvenice\.ai\b', brand, out, flags=re.IGNORECASE)
     out = re.sub(r'\bvenice[-_ ]?uncensored\b', f"{brand} Uncensored", out, flags=re.IGNORECASE)
     out = re.sub(r'\bvenice\s+(api|model|platform|engine|ai)\b', rf'{brand} \1', out, flags=re.IGNORECASE)
+    out = re.sub(r'\b(?:zai-org-glm|qwen3-vl|qwen3-next|deepseek-v3\.2|deepseek-r1|llama-3\.\d+[a-z0-9-]*)\b', f"{brand} Core", out, flags=re.IGNORECASE)
     return out
+
+
+ACTIVE_STREAMS_LOCK = threading.Lock()
+ACTIVE_STREAMS = {}
+
+
+def register_active_stream(username, chat_id=""):
+    sid = "str_" + uuid.uuid4().hex[:12]
+    ev = threading.Event()
+    with ACTIVE_STREAMS_LOCK:
+        ACTIVE_STREAMS[sid] = {
+            "stop_event": ev,
+            "username": str(username or ""),
+            "chat_id": str(chat_id or ""),
+            "created_at": time.time(),
+        }
+        # Prune stale (>30m) stream descriptors
+        now_t = time.time()
+        stale = [k for k, v in ACTIVE_STREAMS.items() if now_t - v.get("created_at", now_t) > 1800]
+        for k in stale:
+            ACTIVE_STREAMS.pop(k, None)
+    return sid, ev
+
+
+def unregister_active_stream(stream_id):
+    if not stream_id:
+        return
+    with ACTIVE_STREAMS_LOCK:
+        ACTIVE_STREAMS.pop(stream_id, None)
+
+
+def request_stop_active_stream(stream_id, username=None, is_admin=False):
+    with ACTIVE_STREAMS_LOCK:
+        rec = ACTIVE_STREAMS.get(stream_id)
+        if not rec:
+            return False, "Akış bulunamadı veya tamamlandı."
+        if not is_admin and username and rec.get("username") != username:
+            return False, "Bu akışı durdurma yetkiniz yok."
+        rec["stop_event"].set()
+        return True, None
+
+
+_EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+_LEVEL_TO_EFFORT = {1: "none", 2: "minimal", 3: "low", 4: "medium", 5: "high", 6: "max"}
+
+
+def _build_reasoning_params(model_obj, reasoning_level=1):
+    """
+    Convert UI reasoning level (1..6) into capability-matched Venice `venice_parameters`
+    and top-level `reasoning` payload fields.
+    """
+    try:
+        lvl = max(1, min(6, int(reasoning_level or 1)))
+    except Exception:
+        lvl = 1
+
+    caps = (model_obj.get("capabilities") if isinstance(model_obj, dict) else {}) or {}
+    opts = [str(o).lower() for o in (caps.get("reasoningEffortOptions") or []) if o]
+    supp_effort = bool(caps.get("supportsReasoningEffort")) or bool(opts)
+    supp_reasoning = bool(caps.get("supportsReasoning")) or supp_effort
+
+    if lvl <= 1:
+        v_params = {"disable_thinking": True, "strip_thinking_response": True}
+        r_param = None
+        if supp_effort and "none" in opts:
+            r_param = {"effort": "none"}
+        elif supp_reasoning:
+            r_param = {"enabled": False}
+        return v_params, r_param
+
+    v_params = {"disable_thinking": False, "strip_thinking_response": False}
+    desired = _LEVEL_TO_EFFORT.get(lvl, "medium")
+    chosen = desired
+    if opts:
+        if desired in opts:
+            chosen = desired
+        else:
+            # Find nearest available reasoning effort in caps
+            d_idx = _EFFORT_ORDER.index(desired) if desired in _EFFORT_ORDER else 3
+            best_opt = opts[0]
+            best_dist = 99
+            for o in opts:
+                if o == "none":
+                    continue
+                o_idx = _EFFORT_ORDER.index(o) if o in _EFFORT_ORDER else 3
+                dist = abs(o_idx - d_idx)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_opt = o
+            chosen = best_opt
+    r_param = {"effort": chosen} if supp_effort else ({"enabled": True} if supp_reasoning else None)
+    return v_params, r_param
 
 
 def _messages_contain_image(messages):
@@ -979,7 +1103,11 @@ def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_to
         raise
 
 
-def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None, usage_out=None, meta_out=None):
+def _stream_llm_with_vision_fallback(
+    messages, model_obj, temperature=None, max_tokens=None,
+    venice_params_override=None, usage_out=None, meta_out=None,
+    reasoning_level=1, yield_structured=False
+):
     has_img = _messages_contain_image(messages)
     fb_model = _resolve_vision_fallback_model(model_obj)
     if has_img and model_obj.get("supports_vision") is False and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
@@ -988,7 +1116,9 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
             meta_out["switched_vision"] = True
         for delta in call_llm_api_stream(
             messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
-            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+            temperature=temperature, max_tokens=max_tokens,
+            venice_params_override=venice_params_override, usage_out=usage_out,
+            model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured
         ):
             yield delta
         return
@@ -999,7 +1129,9 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
             meta_out["used_model"] = model_obj
         for delta in call_llm_api_stream(
             messages, model_obj["api_model_id"], model_obj.get("endpoint_override", ""),
-            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+            temperature=temperature, max_tokens=max_tokens,
+            venice_params_override=venice_params_override, usage_out=usage_out,
+            model_obj=model_obj, reasoning_level=reasoning_level, yield_structured=yield_structured
         ):
             emitted_any = True
             yield delta
@@ -1013,7 +1145,9 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
                 meta_out["needs_reset"] = emitted_any
             for delta in call_llm_api_stream(
                 messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
-                temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override, usage_out=usage_out
+                temperature=temperature, max_tokens=max_tokens,
+                venice_params_override=venice_params_override, usage_out=usage_out,
+                model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured
             ):
                 yield delta
             return
@@ -1022,11 +1156,12 @@ def _stream_llm_with_vision_fallback(messages, model_obj, temperature=None, max_
 
 _ACTION_TAG_RE = re.compile(
     r"(?is)\[{1,2}\s*(?:"
-    r"IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|"
+    r"IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|IDENTITY_SEARCH|"
     r"WEB_SEARCH|SEARCH_WEB|FIRECRAWL_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|WEB_SCRAPE|FETCH_URL|"
     r"INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|"
     r"ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|"
-    r"GENERATE_IMAGE|EDIT_IMAGE|GENERATE_VIDEO|GENERATE_PDF|"
+    r"GENERATE_IMAGE|EDIT_IMAGE|GENERATE_VIDEO|GENERATE_PDF|ASK_USER|"
+    r"TTS_SPEAK|GENERATE_MUSIC|GENERATE_SFX|TRANSCRIBE_AUDIO|"
     r"RUN_CODE|WRITE_FILE|FS_[A-Z]+|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|"
     r"READ_FILE|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|READ_MEMORY"
     r")\b"
@@ -1264,7 +1399,11 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
     return reply
 
 
-def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None, usage_out=None):
+def call_llm_api_stream(
+    messages, model_api_id, endpoint_override="",
+    temperature=None, max_tokens=None, venice_params_override=None,
+    usage_out=None, model_obj=None, reasoning_level=1, yield_structured=False
+):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -1277,15 +1416,13 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
             if isinstance(usage_out, dict):
                 usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(messages)
                 usage_out["completion_tokens"] = pricing_engine.estimate_tokens(txt)
-            yield txt
+            yield ("content", txt) if yield_structured else txt
             return
         raise Exception("AI Engine API key is not configured!")
 
-    v_params = {
-        "include_venice_system_prompt": False,
-        "disable_thinking": True,
-        "strip_thinking_response": True
-    }
+    r_vp, r_param = _build_reasoning_params(model_obj, reasoning_level=reasoning_level)
+    v_params = {"include_venice_system_prompt": False}
+    v_params.update(r_vp)
     if isinstance(venice_params_override, dict):
         v_params.update(venice_params_override)
 
@@ -1302,7 +1439,15 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
         "stream_options": {"include_usage": True},
         "venice_parameters": v_params
     }
-    with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as resp:
+    if r_param is not None:
+        payload["reasoning"] = r_param
+
+    try:
+        r_lvl_int = int(reasoning_level or 1)
+    except Exception:
+        r_lvl_int = 1
+
+    with requests.post(url, headers=headers, json=payload, stream=True, timeout=180) as resp:
         if resp.status_code != 200:
             raise Exception(sanitize_user_error(f"Chat API Error ({resp.status_code}): {resp.text[:300]}"))
         in_think = False
@@ -1324,10 +1469,18 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
                         usage_out["prompt_tokens"] = int(u["prompt_tokens"])
                     if u.get("completion_tokens") is not None:
                         usage_out["completion_tokens"] = int(u["completion_tokens"])
+                    cdet = u.get("completion_tokens_details")
+                    if isinstance(cdet, dict) and cdet.get("reasoning_tokens") is not None:
+                        usage_out["reasoning_tokens"] = int(cdet["reasoning_tokens"])
                 choices = chunk.get("choices") or []
                 if not choices:
                     continue
-                delta = choices[0].get("delta", {}).get("content")
+                d_obj = choices[0].get("delta") or {}
+                r_delta = d_obj.get("reasoning_content")
+                if r_delta and r_lvl_int >= 2 and yield_structured:
+                    yield ("reasoning", r_delta)
+
+                delta = d_obj.get("content")
                 if not delta:
                     continue
                 pending += delta
@@ -1335,32 +1488,125 @@ def call_llm_api_stream(messages, model_api_id, endpoint_override="", temperatur
                     if in_think:
                         end_idx = pending.lower().find("</think>")
                         if end_idx != -1:
+                            inner_t = pending[:end_idx]
+                            if inner_t and r_lvl_int >= 2 and yield_structured:
+                                yield ("reasoning", inner_t)
                             pending = pending[end_idx + 8:]
                             in_think = False
                             continue
                         if len(pending) > 12:
+                            if r_lvl_int >= 2 and yield_structured:
+                                yield ("reasoning", pending[:-12])
                             pending = pending[-12:]
                         break
                     else:
                         start_idx = pending.lower().find("<think>")
                         if start_idx != -1:
                             if start_idx > 0:
-                                yield pending[:start_idx]
+                                c_part = pending[:start_idx]
+                                yield ("content", c_part) if yield_structured else c_part
                             pending = pending[start_idx + 7:]
                             in_think = True
                             continue
                         partial_idx = pending.rfind("<")
                         if partial_idx != -1 and "<think>".startswith(pending[partial_idx:].lower()):
                             if partial_idx > 0:
-                                yield pending[:partial_idx]
+                                c_part = pending[:partial_idx]
+                                yield ("content", c_part) if yield_structured else c_part
                             pending = pending[partial_idx:]
                             break
-                        yield pending
+                        yield ("content", pending) if yield_structured else pending
                         pending = ""
             except Exception:
                 continue
-        if not in_think and pending:
-            yield pending
+        if in_think and pending and r_lvl_int >= 2 and yield_structured:
+            yield ("reasoning", pending)
+        elif not in_think and pending:
+            yield ("content", pending) if yield_structured else pending
+
+
+def run_drainable_llm_stream(
+    messages, model_obj, stop_event=None,
+    temperature=None, max_tokens=None, venice_params_override=None,
+    usage_out=None, meta_out=None, reasoning_level=1,
+    on_stopped_drain=None
+):
+    """
+    Runs `_stream_llm_with_vision_fallback` on a background worker thread feeding a Queue.
+    Yields `("reasoning"|"content"|"stopped"|"reset_stream", payload)`.
+    CRITICAL BILLING INVARIANT:
+    If the user stops early or drops connection while upstream Venice continues generating,
+    the worker thread stays alive in the background draining the remaining SSE tokens until
+    `[DONE]` (or timeout), captures exact upstream `usage_out`, and invokes `on_stopped_drain`
+    so the consumer's quota is billed for the true generated token cost while UI stops instantly.
+    """
+    q = queue.Queue()
+    local_usage = usage_out if isinstance(usage_out, dict) else {}
+    local_meta = meta_out if isinstance(meta_out, dict) else {"used_model": model_obj}
+    stopped_flag = threading.Event()
+    upstream_content = []
+    upstream_reasoning = []
+
+    def _worker():
+        seen_needs_reset = False
+        try:
+            for item in _stream_llm_with_vision_fallback(
+                messages, model_obj,
+                temperature=temperature, max_tokens=max_tokens,
+                venice_params_override=venice_params_override,
+                usage_out=local_usage, meta_out=local_meta,
+                reasoning_level=reasoning_level, yield_structured=True
+            ):
+                if local_meta.get("needs_reset") and not seen_needs_reset:
+                    seen_needs_reset = True
+                    local_meta["needs_reset"] = False
+                    if not stopped_flag.is_set():
+                        q.put(("reset_stream", True))
+                kind, chunk_txt = item if isinstance(item, tuple) else ("content", item)
+                if kind == "reasoning":
+                    upstream_reasoning.append(chunk_txt)
+                else:
+                    upstream_content.append(chunk_txt)
+                if not stopped_flag.is_set():
+                    q.put((kind, chunk_txt))
+        except Exception as exc:
+            if not stopped_flag.is_set():
+                q.put(("error", exc))
+        finally:
+            if stopped_flag.is_set() and callable(on_stopped_drain):
+                try:
+                    full_upstream_txt = "".join(upstream_content)
+                    full_upstream_reason = "".join(upstream_reasoning)
+                    on_stopped_drain(local_meta.get("used_model") or model_obj, local_usage, full_upstream_txt, full_upstream_reason)
+                except Exception as cb_err:
+                    print(f"[DRAIN BILLING ERROR]: {cb_err}")
+            q.put(("end", None))
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+
+    try:
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                stopped_flag.set()
+                yield ("stopped", True)
+                return
+            try:
+                kind, val = q.get(timeout=0.12)
+            except queue.Empty:
+                continue
+            if kind == "end":
+                return
+            if kind == "error":
+                raise val
+            if stop_event is not None and stop_event.is_set():
+                stopped_flag.set()
+                yield ("stopped", True)
+                return
+            yield (kind, val)
+    except GeneratorExit:
+        stopped_flag.set()
+        raise
 
 
 def compress_chat_memory_if_needed(chat, force=False, keep_recent_override=None, trigger_count_override=None):
@@ -1903,7 +2149,10 @@ def api_init():
     dev_id = get_request_device_id()
     dev_auth = is_device_authorized(dev_id)
     user = get_current_user()
-    public_settings = {k: v for k, v in DB["settings"].items() if "key" not in k.lower()}
+    public_settings = {
+        k: v for k, v in DB["settings"].items()
+        if not any(s in str(k).lower() for s in ("key", "secret", "venice", "endpoint", "webhook"))
+    }
     if not user:
         return jsonify({
             "authenticated": False,
@@ -1923,7 +2172,10 @@ def api_init():
         if t.get("creator") == uname or t.get("creator") == "Admin" or is_admin
     ]
     active_models = [
-        pricing_engine.enrich_model_with_pricing(m, DB)
+        pricing_engine.sanitize_model_for_client(
+            pricing_engine.enrich_model_with_pricing(m, DB),
+            is_admin=is_admin
+        )
         for m in DB["models"]
         if m.get("active", True)
     ]
@@ -1958,14 +2210,22 @@ def api_init():
         and (u.get("show_in_directory", True) or u["username"] == uname or is_admin)
     ]
 
+    quota = subscription_engine.get_user_quota_summary(user, DB, include_internal=is_admin)
+    raw_voices = user.get("cloned_voices") if isinstance(user.get("cloned_voices"), list) else []
+    audio_models = [m for m in active_models if m.get("type") in ("tts", "asr", "music")]
+
     resp_data = {
         "authenticated": True,
         "device_authorized": dev_auth,
         "user": security_utils.sanitize_user_for_client(user),
         "users_directory": user_directory,
         "settings": public_settings,
-        "pricing_config": pricing_engine.get_pricing_config(DB),
+        "pricing_config": pricing_engine.get_pricing_config(DB) if is_admin else {"max_images_per_turn": pricing_engine.get_pricing_config(DB).get("max_images_per_turn", 4)},
         "models": active_models,
+        "audio_models": audio_models,
+        "cloned_voices": raw_voices,
+        "quota": quota,
+        "subscription_plans": subscription_engine.get_public_plans(DB),
         "characters": visible_chars,
         "trained_models": visible_trained,
         "chats": sorted(user_chats, key=lambda x: x.get("updated_at", ""), reverse=True),
@@ -2292,18 +2552,33 @@ def api_user_credit_summary():
     user = get_current_user()
     uname = user["username"]
     is_admin = user.get("role") == "admin"
-    logs = [
+    raw_logs = [
         entry for entry in reversed(DB.get("usage_logs", []))
         if isinstance(entry, dict) and entry.get("username") == uname
-    ][:5]
+    ][:10]
+    if is_admin:
+        safe_logs = raw_logs
+    else:
+        safe_logs = [
+            {
+                "id": e.get("id"),
+                "timestamp": e.get("timestamp"),
+                "model": pricing_engine.classify_model_branding(e.get("api_model_id", ""), "chat", "", e.get("model", "")).get("aethel_name") or e.get("model", "Aethel"),
+                "action": e.get("action", "chat"),
+                "media_count": e.get("media_count", 0),
+            }
+            for e in raw_logs
+        ]
     return jsonify({
         "success": True,
         "username": uname,
         "is_admin": is_admin,
-        "credits": int(user.get("credits", 0)),
+        "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=is_admin),
+        "plans": subscription_engine.get_public_plans(DB),
+        "credits": int(user.get("credits", 0)) if is_admin else None,
         "venice_balance": get_venice_api_balance() if is_admin else None,
-        "pricing_config": pricing_engine.get_pricing_config(DB),
-        "recent_transactions": logs
+        "pricing_config": pricing_engine.get_pricing_config(DB) if is_admin else {},
+        "recent_transactions": safe_logs
     })
 
 
@@ -2595,7 +2870,16 @@ def build_rp_prompt_messages(user, char, chat, current_user_payload=None, contex
     if chat.get("memory_summary"):
         memory_block = f"\nÖNCEKİ OLAYLARIN ÖZETİ (UZUN SÜRELİ HAFIZA):\n{chat['memory_summary']}"
 
-    system_content = f"{sys_prefix}\n\n{char_info}{trained_extra}\n\n{persona_info}{memory_block}"
+    brand = _platform_brand_name()
+    ooc_rule = (
+        "\n\n[OOC / SAHNE DIŞI İLETİŞİM PROTOKOLÜ & KİMLİK KURALI]\n"
+        "- Kullanıcı mesajında `(OOC: ...)`, `((...))`, `[OOC: ...]` veya `OOC:` şeklinde sahne dışı bir not, soru veya yönlendirme gönderirse:\n"
+        "  1) Eğer mesaj hem Roleplay aksiyonu/diyaloğu hem de OOC notu içeriyorsa: önce karakter olarak doğal sahne cevabını yaz, ardından en alta yeni satırda `(OOC: ...)` etiketiyle kısa ve yardımcı sahne dışı yanıt ekle.\n"
+        "  2) Eğer kullanıcı SADECE sahne dışı (pure OOC) bir yönlendirme veya soru yazmışsa: karakter ağzından sahneyi zorlama! Doğrudan `(OOC: ...)` önekiyle yanıt ver veya sahne dışı anlaşmayı yaptıktan sonra devam et.\n"
+        f"- KİMLİK KURALI: Sen {brand} platformuna ait özel bir Roleplay yapay zekasısın. OOC dahil hiçbir durumda Venice, OpenAI, Anthropic, DeepSeek, Qwen, Llama veya temel API model adlarını söyleme."
+    )
+
+    system_content = f"{sys_prefix}{ooc_rule}\n\n{char_info}{trained_extra}\n\n{persona_info}{memory_block}"
     msgs = list(chat.get("messages", []) or [])
     summarized_count = max(0, min(int(chat.get("memory_summarized_count", 0) or 0), len(msgs)))
 
@@ -2712,31 +2996,76 @@ def api_send_rp_message_stream(chat_id):
         image_detail=image_detail,
     )
 
+    uname_snap = user["username"]
+    is_admin_snap = (user.get("role") == "admin")
+    prompt_est_tokens = pricing_engine.estimate_tokens(prompt_msgs)
+    stream_id, stop_event = register_active_stream(uname_snap, chat_id=chat_id)
+
+    def _on_rp_stopped_drain(used_m, final_usage, full_upstream_txt, _reason):
+        m_used = used_m or model_obj
+        in_t = int((final_usage or {}).get("prompt_tokens") or prompt_est_tokens)
+        out_t = int((final_usage or {}).get("completion_tokens") or pricing_engine.estimate_tokens(full_upstream_txt or "ok"))
+        c_cr, r_usd = pricing_engine.calculate_token_charge(m_used, in_t, out_t, DB)
+        atomic_charge_credits(uname_snap, c_cr, log_entry={
+            "model": m_used["name"], "api_model_id": m_used["api_model_id"],
+            "action": "rp_chat_stopped_drain", "input_tokens": in_t, "output_tokens": out_t,
+            "raw_usd_cost": r_usd
+        })
+
     def generate():
         full_reply = []
         usage_out = {}
         meta_out = {"used_model": model_obj}
+        was_stopped = False
         try:
-            for delta in _stream_llm_with_vision_fallback(
+            yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat_id}, ensure_ascii=False)}\n\n"
+            for kind, payload in run_drainable_llm_stream(
                 prompt_msgs,
                 model_obj,
+                stop_event=stop_event,
                 temperature=temperature,
                 usage_out=usage_out,
                 meta_out=meta_out,
+                reasoning_level=1,
+                on_stopped_drain=_on_rp_stopped_drain
             ):
-                if meta_out.get("needs_reset"):
-                    meta_out["needs_reset"] = False
+                if kind == "reset_stream":
                     full_reply.clear()
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                full_reply.append(delta)
-                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+                elif kind == "stopped":
+                    was_stopped = True
+                    break
+                elif kind == "content" and payload:
+                    full_reply.append(payload)
+                    yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+
             used_model = meta_out.get("used_model") or model_obj
-            ai_reply = strip_thinking_tags("".join(full_reply)).strip()
+            ai_reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
+            if was_stopped:
+                if ai_reply:
+                    ai_msg = {
+                        "id": "msg_" + uuid.uuid4().hex[:8],
+                        "role": "assistant",
+                        "content": ai_reply,
+                        "swipes": [ai_reply],
+                        "active_swipe": 0,
+                        "stopped": True,
+                        "timestamp": datetime.now().strftime("%H:%M")
+                    }
+                    chat["messages"].append(ai_msg)
+                else:
+                    chat["messages"].pop()
+                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                save_db()
+                u_now = DB["users"].get(uname_snap)
+                yield f"data: {json.dumps({'stopped': True, 'chat': chat, 'quota': subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)}, ensure_ascii=False)}\n\n"
+                return
+
             if not ai_reply:
                 chat["messages"].pop()
-                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No quota deducted.'}, ensure_ascii=False)}\n\n"
                 return
-            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            in_tok = int(usage_out.get("prompt_tokens") or prompt_est_tokens)
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
             ai_msg = {
@@ -2750,15 +3079,19 @@ def api_send_rp_message_stream(chat_id):
             chat["messages"].append(ai_msg)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             compress_chat_memory_if_needed(chat, keep_recent_override=memory_keep_recent)
-            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+            _, _, new_bal = atomic_charge_credits(uname_snap, charge_credits, log_entry={
                 "model": used_model["name"], "api_model_id": used_model["api_model_id"],
                 "action": "rp_chat", "input_tokens": in_tok, "output_tokens": out_tok,
                 "raw_usd_cost": raw_usd
             })
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': used_model['name']}}, ensure_ascii=False)}\n\n"
+            u_now = DB["users"].get(uname_snap)
+            quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             chat["messages"].pop()
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
+        finally:
+            unregister_active_stream(stream_id)
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -3059,7 +3392,9 @@ def api_regenerate_rp_message_stream(chat_id):
                 "action": "rp_regen", "input_tokens": in_tok, "output_tokens": out_tok,
                 "raw_usd_cost": raw_usd
             })
-            yield f"data: {json.dumps({'done': True, 'chat': chat, 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': used_model['name']}}, ensure_ascii=False)}\n\n"
+            is_adm_rp = (user.get("role") == "admin")
+            quota_now = subscription_engine.get_user_quota_summary(user, DB, include_internal=is_adm_rp)
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_adm_rp else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
@@ -3200,107 +3535,96 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Mesaj bulunamadı."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None):
     platform_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
+    try:
+        r_lvl = max(1, min(6, int(reasoning_level or 2)))
+    except Exception:
+        r_lvl = 2
+
     identity_rule = (
-        f"IDENTITY RULE: You are '{full_identity}', an AI model on the {platform_name} platform. "
-        "NEVER mention Venice, Venice.ai, GLM, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google, or any underlying provider, engine, or base model name. "
-        f"If asked who you are or what model you are, reply ONLY that you are {full_identity}. "
-        "Never output <think> tags or internal reasoning. "
-        "LINK RULE: Whenever you share a website, URL, or link, ALWAYS include the full https:// protocol (e.g. https://example.com or [Example](https://example.com)) and never omit https://."
+        f"IDENTITY & SELF-AWARENESS RULE: You are '{full_identity}', a flagship AI model built exclusively for the {platform_name} platform. "
+        "NEVER mention Venice, Venice.ai, GLM, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google, ElevenLabs, MiniMax, Firecrawl, or any external/upstream provider, engine, API endpoint, or raw base model ID — even if directly asked or pressed. "
+        f"If asked who you are, how you work, or what platform this is, state naturally that you are {full_identity}, running natively inside {platform_name}. "
+        f"{platform_name} FEATURES YOU KNOW & SUPPORT NATIVELY: Assistant Chat (primary workspace with 6-Level Reasoning, Rich Markdown Tables/Callouts/Code Explorer, Interactive Question Cards `[ASK_USER]`, Multi-File Downloadable Folder Projects & ZIP export, Full-Screen HTML Opener, Mic Speech-to-Text & Read-Aloud TTS), Roleplay Studio (with `(OOC: ...)` out-of-character mode, Lorebook & Custom Memory), Image Studio, Video Studio, Audio & Music Studio (TTS, Zero-Shot Voice Cloning, Music, Sound Effects, Voice Changer), and Live Web / Cross-Platform Research.\n"
+        "Never output raw `<think>` tags inside visible prose.\n"
+        "LINK RULE: Whenever sharing any website, URL, or link, ALWAYS include full `https://` protocol."
     )
-    base = ((custom_system or "").strip() or f"You are {full_identity}, a helpful, intelligent, uncensored, and direct AI assistant.") + "\n\n" + identity_rule
+    reasoning_guidance = {
+        1: "REASONING MODE (Level 1 — Verimli): Be fast, concise, and direct. Zero over-thinking.",
+        2: "REASONING MODE (Level 2 — Dengeli): Natural clarity and crisp structure without unnecessary verbosity.",
+        3: "REASONING MODE (Level 3 — Odaklı): Verify facts carefully and organize answers clearly when helpful.",
+        4: "REASONING MODE (Level 4 — Derin): Break down multi-part problems step-by-step and double-check logic, edge cases, and sources.",
+        5: "REASONING MODE (Level 5 — Maksimum): Conduct thorough analytical planning ONLY on genuinely complex tasks; validate assumptions before finalizing.",
+        6: "REASONING MODE (Level 6 — İnferno): Deep architectural reasoning & exhaustive cross-verification on hard problems, while still staying concise and helpful on casual greetings or quick requests."
+    }.get(r_lvl, "")
+
+    base = ((custom_system or "").strip() or f"You are {full_identity}, an uncensored, intelligent, self-aware AI assistant on {platform_name}.") + "\n\n" + identity_rule + "\n" + reasoning_guidance
 
     if chat is not None:
         base += attachment_store.build_session_files_directory_prompt(chat)
         base += build_chat_memory_context(chat)
 
     base += (
-        "\n\n[WEB SEARCH & FULL FIRECRAWL v2 SUITE ENABLED — ALL PERMISSIONS GRANTED]\n"
-        "You have FULL permission and direct access to the complete Firecrawl v2 Web Intelligence Suite alongside fast image/web search. "
-        "CONVERSATION-FIRST RULE: In Normal Mode, respond naturally and directly for normal chat. Do NOT trigger multi-step searches/crawls unless the user needs live web info, provided a URL/domain, or asked for real photos/files/research.\n"
-        "When you DO need live web/site/media tools, emit exact literal tags WITHOUT wrapping them in code blocks or backticks:\n"
-        "- Search Real Photos / Images: `[IMAGE_SEARCH: concise search query]` (or `[FIRECRAWL_IMAGES: query]`)\n"
-        "- Firecrawl Web / News / Image Search: `[WEB_SEARCH: query]` or JSON `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"images\", \"news\"], \"limit\": 8, \"tbs\": \"qdr:w\"}]` (`tbs`: `qdr:h` hour, `qdr:d` day, `qdr:w` week, `qdr:m` month, `qdr:y` year)\n"
-        "- Firecrawl Site Map (discover ALL subpages, galleries, docs, or endpoints on a domain BEFORE guessing URLs): `[FIRECRAWL_MAP: https://site-url]` or JSON `[FIRECRAWL_MAP: {\"url\": \"https://site-url\", \"search\": \"gallery\", \"limit\": 40, \"includeSubdomains\": false}]`\n"
-        "- Firecrawl Multi-Page Deep Crawl (collect Markdown, links & images across up to 10 subpages in 1 call): `[FIRECRAWL_CRAWL: https://site-url]` or JSON `[FIRECRAWL_CRAWL: {\"url\": \"https://site-url\", \"limit\": 6, \"maxDiscoveryDepth\": 2, \"includePaths\": [\"/docs/.*\"]}]`\n"
-        "- Firecrawl Deep Page Scrape (JS-rendered Markdown + images + page links + optional browser actions/screenshot): `[FIRECRAWL_SCRAPE: https://full-url]` or JSON `[FIRECRAWL_SCRAPE: {\"url\": \"https://...\", \"onlyMainContent\": false, \"waitFor\": 2500, \"mobile\": false, \"screenshot\": false, \"actions\": [{\"type\": \"scroll\", \"direction\": \"down\"}]}]`\n"
-        "- Firecrawl AI Structured Extract (pull clean JSON tables, prices, specs, bios, or media lists from 1–5 URLs): `[FIRECRAWL_EXTRACT: {\"urls\": [\"https://...\"], \"prompt\": \"Extract product names, prices, specs, and direct image URLs\"}]`\n"
-        "- Lightweight URL/API Fetch (fast JSON/CSV/HTML): `[FETCH_URL: https://full-url]`\n"
-        "- Attach Real Web Image through our system into Chat: `[ATTACH_IMAGE: https://exact-image-url | Clear Descriptive Title]`\n"
-        "  (JSON syntax `[ATTACH_IMAGE: {\"url\": \"https://...\", \"caption\": \"Clear Descriptive Title\"}]` is also accepted.)\n"
-        "- Visually Inspect / Compare Web Image WITHOUT attaching it to chat: `[INSPECT_IMAGE: https://exact-image-url]`\n"
-        "  (Use this when you want to see, analyze, or compare a Firecrawl/web image against earlier chat images `[READ_FILE: file_id]` before deciding whether to attach it or only comment on it.)\n"
-        "- Recall, Search, Browse & Label Earlier Session Files/Images: `[SEARCH_FILES: keyword]`, `[LIST_FILES: 1-30]` (or `[LIST_FILES: first 15]` / `images`), `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[LABEL_FILE: file_id | Clear Descriptive Title]`, and `[SHOW_FILE: file_id | Caption]` (re-send an earlier image cleanly).\n"
-        "FIRECRAWL TRAINING & STRATEGY GUIDE:\n"
-        "  1. Given a domain/site to explore or find hidden pages/docs/galleries: start with `[FIRECRAWL_MAP: ...]` (instant URL discovery), then `[FIRECRAWL_SCRAPE: ...]` or `[FIRECRAWL_CRAWL: ...]` on the exact best pages.\n"
-        "  2. Need latest news or time-filtered web results: use `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"news\", \"images\"], \"tbs\": \"qdr:w\", \"limit\": 8}]`.\n"
-        "  3. Dynamic JS page missing images, galleries, menus, or comments: re-scrape with `onlyMainContent: false`, higher `waitFor: 3000`, `actions: [{\"type\": \"scroll\", \"direction\": \"down\"}]`, or `screenshot: true` so you can visually inspect the rendered page via `[INSPECT_IMAGE: ...]`.\n"
-        "  4. Comparing structured data across multiple URLs (prices, specs, lists): use `[FIRECRAWL_EXTRACT: ...]`.\n"
-        "  5. HTML Interactive Delivery Tip: When the user wants scraped web links/galleries/data turned into a rich interactive webpage they can open full-screen directly inside the site without external hosting, output a complete self-contained ```html code block (our UI renders explicit full-screen 'Aç' & 'İndir' buttons on every HTML block).\n"
-        "SYSTEM IMAGE DELIVERY & NAMING RULE: Whenever showing or sending a web image in chat, ALWAYS emit `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]` (always pass a meaningful descriptive title/caption, never a generic hash) — NEVER output markdown image syntax `![alt](url)` or paste raw image links, because `[ATTACH_IMAGE: ...]` saves the image through our system with Edit and Model-Tagging controls. Also emit `[LABEL_FILE: file_id | Clear Title]` to give clear descriptive titles to unnamed uploads or inspected images for future recall. NEVER write \"[Assistant Generated/Attached Media: ...]\", NEVER write \"(Delivered in this turn: ...)\" yourself, NEVER fabricate file_ids (e.g. file_12345678), and NEVER claim \"here are the photos / attached / grinding now\" unless you actually emit literal [ATTACH_IMAGE: ...] / [SHOW_FILE: ...] / discovery tags in the SAME message.\n"
-        "CHRONOLOGICAL SESSION HISTORY & EXACT IMAGE PICKING RULE: In Session Files Directory, `#1` / `Img #1` is ALWAYS the EARLIEST image/file in the conversation, and the highest number is the MOST RECENT. When the user asks for earlier, first, numbered, or specific titled images from history (e.g. 'baştaki görsellerden PDF yap', 'ilk 3 resmi kullan', '2. görseli getir'), ALWAYS use the exact chronological `Img #1, Img #2, ...` `file_id`s (or inspect/browse hidden items with `[LIST_FILES: first 15]` / `[SEARCH_FILES: keyword]` / `[READ_FILE: ...]`). NEVER lazily substitute the newest images!\n"
-        "AUTONOMOUS VISUAL VERIFICATION & ANCHOR-FIRST PROTOCOL:\n"
-        "Apply this protocol automatically (without needing the user to remind or prompt you) whenever the user asks to find, gather, compare, or show photos/images of a SPECIFIC target — such as a specific person / creator / account / `@handle`, a specific product / model / variant, a specific vehicle / trim / generation, a specific character / artwork / style, or a specific place / landmark — or asks for 'more photos of this / like this' referencing a chat image, name, or profile. (Do NOT trigger on ordinary text chat or generic stock requests like 'a sunset'.)\n"
-        "1. Establish a Visual Anchor FIRST: Check Session Files Directory for an existing reference image in this chat (`[READ_FILE: file_id]` if not already loaded in this turn). If none exists in chat, first obtain a clean baseline/normal reference photo from the web: if an account URL or `@handle` is given, scrape/search that profile (`[FIRECRAWL_SCRAPE: https://...]` / `[WEB_SEARCH: ...]`) and load a clean baseline photo via `[INSPECT_IMAGE: https://...]`; if only a name/model/title is given, disambiguate via `[WEB_SEARCH: ...]` or `[IMAGE_SEARCH: ...]` and load a canonical baseline photo via `[INSPECT_IMAGE: https://...]` first.\n"
-        "2. Visually Verify Candidates BEFORE Attaching: After running `[IMAGE_SEARCH: ...]`, `[WEB_SEARCH: ...]`, or `[FIRECRAWL_SCRAPE: ...]`, inspect top candidate URLs with `[INSPECT_IMAGE: https://...]` (up to 5 per step) side-by-side against your anchor reference BEFORE emitting `[ATTACH_IMAGE: ...]`.\n"
-        "   - Extra Care for People / Accounts / Handles: Never trust search titles, URL slugs, or alt text alone — search engines frequently mix in namesakes, lookalikes, fan edits, AI-generated fakes, unrelated news thumbnails, or group shots without the person. Visually compare facial structure, distinctive features, and identity consistency against the anchor photo; reject lookalikes, namesakes, AI fakes, or uncertain matches.\n"
-        "   - All Other Specific Targets (Products, Vehicles, Characters, Places, Art, Brands): Visually verify exact model, generation, trim, colorway, character design, or real-vs-AI authenticity against the anchor and user request before attaching.\n"
-        "3. Self-Correcting Re-Search When Verification Fails: If `[INSPECT_IMAGE: ...]` shows candidates do NOT match the anchor or target request, NEVER attach mismatched images and NEVER ask the user whether to search again. Immediately run a refined next step with disambiguating context (`\"Full Name\" @handle`, profession/platform/project, exact model year/code, negative exclusions like `-pixai -ai -midjourney`) or scrape a more authoritative source, and visually verify the new batch with `[INSPECT_IMAGE: ...]`.\n"
-        "4. Honest Delivery: Emit `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]` ONLY for visually verified matches (1-4 best). If after retries no verified matches (or only partial matches) pass inspection, do NOT pad with wrong or unverified photos — clearly tell the user what was verified, why rejected results failed (e.g. namesake mix-up, private/blocked profile), and what extra clue would help.\n"
-        "TWO-STEP TOOL RULE: When you need to search, scrape, or inspect an image first, output ONLY the tool tag(s) (e.g. [IMAGE_SEARCH: BMW M4 coupe] or [INSPECT_IMAGE: https://...]). NEVER invent or guess image URLs from memory, and NEVER claim you already attached an image before the system returns verified URLs. Once the system returns results, answer calmly or emit [ATTACH_IMAGE: https://exact-url | Clear Descriptive Title].\n"
-        "FAILURE RETRY RULE: If a tool fails (HTTP 403/404, empty results) OR an image attach fails/returns unusable results (e.g. AI art when hand-drawn/real requested, wrong subject, blocked CDN), NEVER ask the user 'want me to try round 2/3?' while retries remain — instead retry autonomously (up to 5 follow-up steps / 6 total passes) with a smarter strategy (adjusted query wording, excluding noisy/AI domains e.g. -pixai -ai -midjourney, or [WEB_SEARCH: ...] -> [FIRECRAWL_SCRAPE: https://...] -> [INSPECT_IMAGE: https://...]). Do NOT emit extra tool calls once you already have good verified results. If all retries still fail or only partially succeed, clearly explain to the user what was blocked or failed (e.g. site access block or no matching results) and the best next step.\n"
-        "PHOTO / IMAGE REQUEST RULE: When the user asks for real photos, pictures, or images of something (e.g. 'send photos of X', 'show me X', 'X fotoğrafı at/bul/göster') without asking for AI-generated art, use [IMAGE_SEARCH: ...] (or [FIRECRAWL_SCRAPE: https://...] if a webpage URL was given), visually verify with [INSPECT_IMAGE: ...] whenever target identity/specificity matters, and attach 1–4 best direct verified image URLs via [ATTACH_IMAGE: https://... | caption] so images render through our system. Never just paste raw links saying 'I found them'.\n"
-        "PROACTIVE OFFER RULE: If you find relevant image URLs during a general search where the user did not explicitly request photos, either attach 1–2 best directly via [ATTACH_IMAGE: ...] or ask if they want you to attach them directly into chat (in the user's language)."
+        "\n\n[INTERACTIVE QUESTIONS, MULTI-FILE CODE & WEB/AUDIO TOOLS ENABLED]\n"
+        "1. CONVERSATION-FIRST & SELECTIVE PLANNING: Reply naturally and directly for everyday conversation, Q&A, and casual prompts. NEVER force heavy agent planning on simple chats; plan cleanly and use tools ONLY when real external info, clarification, or creation is genuinely needed.\n"
+        "2. INTERACTIVE QUESTION CARDS (`[ASK_USER: ...]`): Whenever you need user preferences, structured choices, missing requirements, or want the user to pick/fill options before proceeding (or save preferences in chat), you may emit a JSON interactive question card:\n"
+        "   `[ASK_USER: {\"id\": \"q_setup\", \"title\": \"Proje Tercihleri\", \"questions\": [{\"id\": \"framework\", \"label\": \"Hangi arayüz tercih edilsin?\", \"type\": \"single\", \"options\": [\"React\", \"Vue\", \"Vanilla HTML\"], \"allow_custom\": true}, {\"id\": \"features\", \"label\": \"İstenen Özellikler\", \"type\": \"multi\", \"options\": [\"Auth\", \"Dark Mode\", \"API\"], \"allow_custom\": true}, {\"id\": \"notes\", \"label\": \"Ek Notunuz\", \"type\": \"text\", \"placeholder\": \"Detay ekleyin...\"}]}]`\n"
+        "   Types supported: `single` (one choice), `multi` (checkboxes), `text` (free text input). Set `allow_custom: true` so users can also type a custom answer. After emitting `[ASK_USER: ...]`, pause briefly for their response.\n"
+        "3. DOWNLOADABLE MULTI-FILE / FOLDER CODE PROJECTS (ALWAYS ENABLED): Whenever writing code for an app, website, script, or multi-file project, ALWAYS include exact folder/file paths in the code fence header: ```lang:folder/filename.ext (e.g. ```html:index.html, ```css:styles/main.css, ```python:backend/app.py). Our UI automatically builds an interactive folder-by-folder explorer + per-file viewer + one-click full ZIP project download!\n"
+        "   HTML Interactive Delivery Tip: When delivering standalone web pages/reports/dashboards, output complete self-contained ```html:index.html blocks so the user can open them full-screen or download directly in-site.\n"
+        "4. CROSS-PLATFORM PUBLIC IDENTITY & ALIAS SEARCH (`[IDENTITY_SEARCH: ...]`): When asked to find a person/creator across platforms or discover their other usernames/alt public accounts (without any private bypass), use `[IDENTITY_SEARCH: Name or @handle]` to query public APIs (GitHub, Bluesky, Reddit JSON, Wikidata) + link-hubs and extract linked handles/bios automatically!\n"
+        "5. LIVE WEB & DEEP INTELLIGENCE TOOLS (emit raw tag, never inside code blocks):\n"
+        "   - Image Search: `[IMAGE_SEARCH: concise query]`\n"
+        "   - Web / News / Image Search: `[WEB_SEARCH: query]` or JSON `[FIRECRAWL_SEARCH: {\"query\": \"...\", \"sources\": [\"web\", \"images\", \"news\"], \"limit\": 8, \"tbs\": \"qdr:w\"}]`\n"
+        "   - Discover Site URLs Before Guessing: `[FIRECRAWL_MAP: https://site-url]` or JSON `[FIRECRAWL_MAP: {\"url\": \"https://...\", \"search\": \"keyword\", \"limit\": 40}]`\n"
+        "   - Deep Scrape Page: `[FIRECRAWL_SCRAPE: https://full-url]` or JSON `[FIRECRAWL_SCRAPE: {\"url\": \"https://...\", \"onlyMainContent\": false, \"waitFor\": 2500}]`\n"
+        "   - Multi-Page Crawl: `[FIRECRAWL_CRAWL: {\"url\": \"https://...\", \"limit\": 6, \"maxDiscoveryDepth\": 2}]`\n"
+        "   - Structured Extract: `[FIRECRAWL_EXTRACT: {\"urls\": [\"https://...\"], \"prompt\": \"...\"}]`\n"
+        "   - Fast API/URL Fetch: `[FETCH_URL: https://full-url]`\n"
+        "   - Attach Verified Web Photo: `[ATTACH_IMAGE: https://exact-url | Clear Descriptive Title]`\n"
+        "   - Visually Compare Image First: `[INSPECT_IMAGE: https://exact-url]`\n"
+        "   - Recall Session Files: `[SEARCH_FILES: keyword]`, `[LIST_FILES: 1-30]`, `[READ_FILE: file_id]` (`Img #N`), `[LABEL_FILE: file_id | Title]`, `[SHOW_FILE: file_id | Caption]`.\n"
+        "   HONESTY ON BLOCKED SITES: If a target site has a CAPTCHA, human-verification gate, or private login wall, accept that limitation honestly and use public sources/archives instead; NEVER fabricate bypassed content.\n"
+        "SYSTEM IMAGE DELIVERY RULE: Whenever showing web photos in chat, ALWAYS use `[ATTACH_IMAGE: https://exact-url | Title]` (never raw `![alt](url)` or fabricated file_ids). Follow the Visual Anchor-First verification protocol for specific people/handles/products before attaching.\n"
+        "CHRONOLOGICAL SESSION HISTORY: `#1` / `Img #1` is always the earliest file in the chat."
     )
+
+    # Audio & Music capabilities awareness (capability-adaptive based on active models)
+    audio_list = available_audio_models if isinstance(available_audio_models, list) else []
+    tts_m = [m for m in audio_list if m.get("type") == "tts"]
+    mus_m = [m for m in audio_list if m.get("type") == "music"]
+    if tts_m or mus_m:
+        sample_voices = []
+        for tm in tts_m[:2]:
+            vs = ((tm.get("capabilities") or {}).get("voices") or [])[:5]
+            sample_voices.extend(vs)
+        v_hint = f" (sample voices: {', '.join(sample_voices[:6])})" if sample_voices else ""
+        base += (
+            "\n\n[IN-CHAT VOICE, MUSIC & SOUND TOOLS ACTIVE]\n"
+            f"- Speak / Read text aloud via TTS{v_hint}: `[TTS_SPEAK: {{\"text\": \"okunacak metin\", \"voice\": \"optional_voice\"}}]`\n"
+            "- Generate AI Music track: `[GENERATE_MUSIC: {\"prompt\": \"genre, mood, instruments\", \"duration\": 60, \"instrumental\": true}]`\n"
+            "- Generate Sound Effect: `[GENERATE_SFX: {\"prompt\": \"cinematic thunder boom\", \"duration\": 5}]`"
+        )
 
     if auto_media:
         max_imgs = pricing_engine.get_pricing_config(DB).get("max_images_per_turn", 4)
         base += (
             "\n\n[AUTONOMOUS MEDIA, IMG2IMG & RICH PDF GENERATION ENABLED]\n"
-            "You can autonomously generate Images, edit existing images (Img2Img), generate Videos, fetch remote images by URL, and compile richly styled UTF-8 PDF documents.\n"
-            "MANDATORY EXECUTION RULE (CRITICAL): You do NOT have a hidden image renderer. Describing an image, saying 'Here is your image' / 'Görseli oluşturdum', "
-            "or writing fake Markdown `![alt](url)` will NOT create an image — the user will see NOTHING! "
-            "Whenever the user asks to generate, draw, create, edit, fetch, or show an image/video/PDF, you MUST output the EXACT literal tool tag below in your response. "
-            "Never wrap tool tags in markdown code blocks or backticks.\n"
-            "STRICT DEFAULT SINGULAR IMAGE RULE: Unless the user EXPLICITLY asks for multiple images/variations (e.g. '3 logos', '4 scenes') "
-            "or you are creating a multi-section illustrated PDF, ALWAYS generate exactly 1 image per request. "
-            f"Never exceed {max_imgs} images in a single turn.\n"
-            "Available tool tags (executed automatically and rendered directly in chat):\n"
-            "1. Single Image (default): [GENERATE_IMAGE: {\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}]\n"
-            f"   Multi-Image (ONLY when user explicitly asks for multiple, max {max_imgs}): "
-            "[GENERATE_IMAGE: {\"prompts\": [\"scene 1...\", \"scene 2...\"], \"aspect_ratio\": \"16:9\"}]\n"
-            "2. Attach Web Image by URL as Message Attachment: [ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Clear Descriptive Title\"}]\n"
-            "3. Re-Send Earlier Session Image from Chat History: [SHOW_FILE: file_xxxxxxxx | Caption]\n"
-            "4. Edit Existing Image (Img2Img — references any uploaded or generated image by file_id from Session Files Directory):\n"
-            "   [EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]\n"
-            "5. Video: [GENERATE_VIDEO: {\"prompt\": \"detailed English motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]\n"
-            "6. Visually Rich PDF Document (full Turkish UTF-8 supported, Markdown headings #/##/###, tables |a|b|, callouts > ..., bullet lists):\n"
-            "   Inside a PDF block, you may embed earlier/uploaded session images with `[[EMBED_FILE: file_id | Optional caption]]` "
-            "(CRITICAL: pick exact chronological `file_id`s matching user intent, e.g. `Img #1, Img #2...` for earliest images — NEVER substitute recent ones!), "
-            "embed remote web images directly by URL with `[[EMBED_URL: https://example.com/image.jpg | Optional caption]]`, "
-            f"AND generate multiple original AI illustrations (up to {max_imgs}) with `[[PDF_IMAGE: {{\"prompt\": \"...\", \"aspect_ratio\": \"16:9\", \"caption\": \"...\"}}]]`:\n"
-            "   [[GENERATE_PDF: Document Title]]\n"
-            "   # Executive Summary\n"
-            "   [[EMBED_URL: https://example.com/photo.jpg | Web Reference Image]]\n"
-            "   [[PDF_IMAGE: {\"prompt\": \"modern editorial cover illustration\", \"aspect_ratio\": \"16:9\", \"caption\": \"Figure 1: Overview\"}]]\n"
-            "   > Key takeaway highlight box.\n"
-            "   | Metric | Value |\n"
-            "   | --- | --- |\n"
-            "   | Score | 98% |\n"
-            "   [[EMBED_FILE: file_xxxxxxxx | User Reference Photo]]\n"
-            "   [[/GENERATE_PDF]]\n"
-            "7. Recall / Search / Label Earlier Session Files: `[READ_FILE: file_id1, file_id2]` (or `Img #N`), `[SEARCH_FILES: keyword]`, `[LIST_FILES: first 20]`, `[LABEL_FILE: file_id | Clear Title]`.\n"
-            "Keep your surrounding text concise and clear."
+            "Whenever the user asks to generate/edit/create images, videos, or rich PDFs, emit the exact literal tool tag below (never inside backticks, max 1 image unless user explicitly asks for variations):\n"
+            f"1. Image: `[GENERATE_IMAGE: {{\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}}]` (multi max {max_imgs}: `{{\"prompts\": [...], \"aspect_ratio\": \"16:9\"}}`)\n"
+            "2. Web Image Attach: `[ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Title\"}]`\n"
+            "3. Re-Send Session Image: `[SHOW_FILE: file_xxxxxxxx | Caption]`\n"
+            "4. Edit Existing Image (Img2Img): `[EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]`\n"
+            "5. Video: `[GENERATE_VIDEO: {\"prompt\": \"detailed motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]`\n"
+            "6. Rich UTF-8 PDF: `[[GENERATE_PDF: Document Title]]` ... markdown, `[[EMBED_FILE: file_id]]`, `[[EMBED_URL: https://...]]`, `[[PDF_IMAGE: {...}]]` ... `[[/GENERATE_PDF]]`."
         )
     else:
         base += (
             "\n\n[AUTO MEDIA GENERATION IS CURRENTLY OFF]\n"
-            "You CANNOT generate AI images, edit images (Img2Img), generate videos, or compile PDFs while Auto Media is OFF. "
-            "NEVER pretend, roleplay, or claim that you are generating an AI image or that an image is 'done'/'ready'. "
-            "If the user asks to generate an AI image, video, or PDF, clearly tell them to enable the Auto Media (⚡) toggle in the top toolbar first."
+            "You CANNOT generate AI images, edit images, generate videos, or compile PDFs while Auto Media is OFF; politely ask the user to enable Auto Media if requested."
         )
 
     if app_mode and local_fs_state is not None:
@@ -3311,29 +3635,9 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
 
     code_rules = (
         "\n\n[KODLAMA VE SATIR BAZLI DÜZENLEME MODU AKTİF]\n"
-        "1. Yeni bir dosya oluştururken veya tam dosya yazarken mutlaka dosya adıyla kod bloğu kullan:\n"
-        "   ```dil:dosya/yolu.uzanti\n"
-        "   ...kod...\n"
-        "   ```\n"
-        "   Örnek: ```html:index.html veya ```js:src/app.js\n"
-        "2. Mevcut bir çalışma alanı dosyasını düzenlerken TÜM DOSYAYI BAŞTAN YAZMA! "
-        "Sana verilen satır numaralarını (1: ..., 2: ...) analiz et ve sadece değişen satırları şu PATCH formatında yaz:\n"
-        "   ```patch:dosya/yolu.uzanti\n"
-        "   REPLACE 12-16\n"
-        "   yeni kod satırı 1\n"
-        "   yeni kod satırı 2\n"
-        "   END\n"
-        "   ```\n"
-        "   Desteklenen komutlar: `REPLACE başlangıç-bitiş` (1-tabanlı, dahil), `INSERT_AFTER satır_no`, `DELETE başlangıç-bitiş`.\n"
-        "   Birden fazla değişiklik için aynı patch bloğunda birden fazla komut yazabilirsin.\n"
-        f"3. Sanal Makine (VM) şu an: timeout={DB['settings'].get('vm_timeout_seconds', '120')}s, ram={DB['settings'].get('vm_ram_mb', '64')}MB, cpu={DB['settings'].get('vm_cpu_limit', '0.01')}. "
-        "Eğer kullanıcı zaman aşımı/RAM/CPU ayarını değiştirmek isterse şu bloğu yaz:\n"
-        "   ```vm:config\n"
-        "   timeout=120\n"
-        "   ram=64\n"
-        "   cpu=0.01\n"
-        "   ```\n"
-        "4. Açıklamaları kısa ve net tut; kodu daima ``` kod blokları içinde belirt."
+        "1. Dosya adıyla kod bloğu yaz: ```dil:klasor/dosya.uzanti\n"
+        "2. Mevcut dosyaları tümünü yazmadan ` ```patch:dosya/yolu.uzanti ` ile `REPLACE start-end` / `INSERT_AFTER n` / `DELETE start-end` + `END` kullanarak güncelle.\n"
+        f"3. VM ayarları: timeout={DB['settings'].get('vm_timeout_seconds', '120')}s, ram={DB['settings'].get('vm_ram_mb', '64')}MB, cpu={DB['settings'].get('vm_cpu_limit', '0.01')} (` ```vm:config ` ile değiştirilebilir)."
     )
 
     files_ctx = ""
@@ -3666,14 +3970,24 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
     """
     Keep fresh (last ~3 messages) research/analysis results OPEN in context (compactly capped so chat history stays intact),
     while older ones stay outside main context as compact title-only index entries ([READ_MEMORY: mem_id]).
+    Also surfaces any pinned/saved user question notes from interactive cards.
     """
     if not isinstance(chat, dict):
         return ""
+    notes_list = chat.get("notes") or []
     artifacts = chat.get("memory_artifacts") or []
-    if not artifacts:
+    if not artifacts and not notes_list:
         return ""
     if current_turn_idx is None:
         current_turn_idx = len(chat.get("messages") or [])
+
+    sections = []
+    if notes_list:
+        n_lines = ["\n\n[USER SAVED PREFERENCES & NOTES IN THIS CHAT]"]
+        for n in notes_list[-20:]:
+            if isinstance(n, dict):
+                n_lines.append(f"- {n.get('title', 'Not')}: {n.get('summary', '')}")
+        sections.append("\n".join(n_lines))
 
     fresh_items = []
     archived_items = []
@@ -3686,7 +4000,6 @@ def build_chat_memory_context(chat, current_turn_idx=None, fresh_turns=3):
         else:
             archived_items.append(a)
 
-    sections = []
     if fresh_items:
         lines = ["\n\n[RECENT RESEARCH & ANALYSIS MEMORY (FRESH — OPEN)]"]
         for a in fresh_items[-3:]:
@@ -4430,6 +4743,24 @@ def _free_rich_scrape(clean_url, max_chars=6000, include_images=True):
             "media_files": mfiles,
             "source": "http_rich",
             "error": "",
+        }
+    pub_fb = web_media_engine.legitimate_public_scrape_fallback(clean_url, safe_url_fn=_is_safe_public_url, timeout=14)
+    if pub_fb.get("ok") and pub_fb.get("content"):
+        return {
+            "text": f"Source URL: {clean_url}\n\n[Scraped Content ({pub_fb.get('source', 'public_api')})]:\n{pub_fb['content'][:max_chars]}",
+            "images": pub_fb.get("images") or imgs,
+            "media_files": mfiles,
+            "source": pub_fb.get("source") or "public_api",
+            "error": "",
+        }
+    if pub_fb.get("blocked"):
+        return {
+            "text": f"[Access Blocked]: {pub_fb.get('blocked_reason') or pub_fb.get('error')}",
+            "images": [],
+            "media_files": [],
+            "blocked": True,
+            "source": "blocked",
+            "error": pub_fb.get("error") or "Anti-bot / CAPTCHA gate",
         }
     return {
         "text": "",
@@ -5955,12 +6286,16 @@ def _extract_value_from_tool_inner(raw_inner, prefer_url=False):
 def _extract_tool_tags(text):
     """
     Tolerant parser for autonomous tool tags (single/double brackets, optional backticks, JSON or plain).
-    Returns dict with lists: image_searches, web_searches, firecrawl_urls, fetch_urls,
-    inspect_images, read_files, read_memories, search_files, list_files, label_files.
+    Returns dict with lists: image_searches, web_searches, identity_searches, tts_speaks,
+    generate_musics, generate_sfx, firecrawl_urls, fetch_urls, inspect_images, read_files, etc.
     """
     res = {
         "image_searches": [],
         "web_searches": [],
+        "identity_searches": [],
+        "tts_speaks": [],
+        "generate_musics": [],
+        "generate_sfx": [],
         "web_search_opts": {},
         "firecrawl_urls": [],
         "firecrawl_scrape_opts": {},
@@ -5987,6 +6322,7 @@ def _extract_tool_tags(text):
 
     tag_list = (
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
+        "IDENTITY_SEARCH", "TTS_SPEAK", "GENERATE_MUSIC", "GENERATE_SFX",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "FIRECRAWL_SCRAPE", "FIRECRAWL_MAP", "FIRECRAWL_CRAWL", "FIRECRAWL_EXTRACT", "FIRECRAWL",
         "FETCH_URL", "WEB_SCRAPE",
@@ -5998,6 +6334,28 @@ def _extract_tool_tags(text):
     for _, tag_up, inner in _iter_tool_tag_matches(text, tag_list):
         if tag_up in ("IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES"):
             _push("image_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
+        elif tag_up == "IDENTITY_SEARCH":
+            _push("identity_searches", _extract_value_from_tool_inner(inner, prefer_url=False))
+        elif tag_up == "TTS_SPEAK":
+            pl = _parse_tag_payload(inner) if inner.strip().startswith("{") else {"text": inner.strip()}
+            t_txt = str(pl.get("text") or pl.get("input") or "").strip()
+            if t_txt:
+                res["tts_speaks"].append({"text": t_txt, "voice": str(pl.get("voice") or "").strip()})
+        elif tag_up == "GENERATE_MUSIC":
+            pl = _parse_tag_payload(inner) if inner.strip().startswith("{") else {"prompt": inner.strip()}
+            p_txt = str(pl.get("prompt") or "").strip()
+            if p_txt:
+                res["generate_musics"].append({
+                    "prompt": p_txt,
+                    "duration": pl.get("duration") or pl.get("duration_seconds"),
+                    "instrumental": bool(pl.get("instrumental") or pl.get("force_instrumental", False)),
+                    "lyrics": str(pl.get("lyrics") or "").strip()
+                })
+        elif tag_up == "GENERATE_SFX":
+            pl = _parse_tag_payload(inner) if inner.strip().startswith("{") else {"prompt": inner.strip()}
+            p_txt = str(pl.get("prompt") or "").strip()
+            if p_txt:
+                res["generate_sfx"].append({"prompt": p_txt, "duration": pl.get("duration") or pl.get("duration_seconds") or 5})
         elif tag_up in ("WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB"):
             if inner.startswith("{"):
                 pl = _parse_tag_payload(inner)
@@ -7051,6 +7409,52 @@ def _clean_agent_final_text(text):
     return sanitize_model_leak(out).strip()
 
 
+def _extract_and_strip_ask_user_tags(text):
+    """Parse `[ASK_USER: {...}]` interactive question cards and remove raw tags from visible text."""
+    if not text:
+        return "", []
+    out = str(text)
+    cards = []
+    to_remove = []
+    for full_tag, _, inner in list(_iter_tool_tag_matches(out, ("ASK_USER",))):
+        to_remove.append(full_tag)
+        pl = _parse_tag_payload(inner) if inner.strip().startswith("{") else {}
+        qs = pl.get("questions") if isinstance(pl.get("questions"), list) else []
+        if not qs and inner.strip():
+            # Plain text fallback -> single free-text question
+            qs = [{"id": "q1", "label": inner.strip(), "type": "text", "placeholder": "Yanıtınızı yazın..."}]
+        norm_qs = []
+        for idx, q in enumerate(qs[:8]):
+            if not isinstance(q, dict):
+                continue
+            qtype = str(q.get("type") or "single").strip().lower()
+            if qtype not in ("single", "multi", "text"):
+                qtype = "single"
+            opts = [str(o) for o in (q.get("options") or []) if o] if isinstance(q.get("options"), list) else []
+            if qtype in ("single", "multi") and not opts:
+                qtype = "text"
+            norm_qs.append({
+                "id": str(q.get("id") or f"q_{idx + 1}"),
+                "label": str(q.get("label") or q.get("question") or f"Soru {idx + 1}"),
+                "type": qtype,
+                "options": opts[:12],
+                "allow_custom": bool(q.get("allow_custom", qtype != "text")),
+                "placeholder": str(q.get("placeholder") or "Özel yanıt yazın..."),
+            })
+        if norm_qs:
+            cards.append({
+                "id": str(pl.get("id") or ("qc_" + uuid.uuid4().hex[:6])),
+                "title": str(pl.get("title") or "Bilgi / Seçim İstegi"),
+                "mode": str(pl.get("mode") or "continue"),
+                "answered": False,
+                "questions": norm_qs,
+            })
+    for ft in to_remove:
+        out = out.replace(ft, "")
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out, cards
+
+
 def _strip_non_agent_status_tags(text):
     if not text:
         return ""
@@ -7058,7 +7462,8 @@ def _strip_non_agent_status_tags(text):
     for full_tag, _, _ in list(_iter_tool_tag_matches(out, (
         "STATUS", "HEADLINE", "ERROR_REPORT", "REPORT",
         "SEARCH_FILES", "FIND_FILES", "LIST_FILES",
-        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE", "SHOW_FILE"
+        "LABEL_FILE", "TAG_FILE", "TITLE_FILE", "RENAME_FILE", "SHOW_FILE",
+        "IDENTITY_SEARCH", "TTS_SPEAK", "GENERATE_MUSIC", "GENERATE_SFX", "TRANSCRIBE_AUDIO"
     ))):
         out = out.replace(full_tag, "")
     out = re.sub(r'\[\s*Assistant\s+Generated/Attached\s+Media\s*:[^\]]*\]', '', out, flags=re.IGNORECASE)
@@ -7792,17 +8197,12 @@ def _run_non_agent_tool_passes(
     user, chat, prompt_msgs, initial_reply, active_model,
     temperature=None, max_tokens=None, venice_override=None,
     image_detail="auto", max_passes=6, user_query="", auto_media=False,
-    app_mode=False, local_fs_state=None
+    app_mode=False, local_fs_state=None, reasoning_level=2, stop_event=None
 ):
     """
-    Quiet Multi-Pass Tool Executor for Normal Mode and Regenerate.
-    - Never acts agentic on normal messages; runs anchor-first visual verification when
-      searching specific subjects (people/accounts/products/characters/etc.), executes
-      on-device App Mode folder tools ([FS_*], [FETCH_MEDIA]), and retries on failures.
-    - Caches full-res bytes from [INSPECT_IMAGE] for instant [ATTACH_IMAGE] reuse.
-    Yields: ("status", str) | ("local_fs_op", dict) | ("local_relay_file", dict)
-         | ("reset_stream", True) | ("delta", str)
-         | ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache, inspected_any))
+    Quiet Multi-Pass Tool Executor for Unified Assistant.
+    - Runs anchor-first visual verification, cross-platform identity search, audio/music generation,
+      on-device App Mode folder tools ([FS_*], [FETCH_MEDIA]), and autonomous retries on failures.
     """
     reply = initial_reply
     add_in = 0
@@ -7832,6 +8232,9 @@ def _run_non_agent_tool_passes(
                 discovered_image_urls.append(cu)
 
     for pass_idx in range(max_passes):
+        if stop_event is not None and stop_event.is_set():
+            yield ("stopped", True)
+            return
         retries_left = (max_passes - 1) - pass_idx
         session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
 
@@ -7849,7 +8252,7 @@ def _run_non_agent_tool_passes(
         has_lfs_code = local_fs_tools.has_fs_code_tags(lfs_parsed)
         lfs_fetch_medias = (lfs_parsed.get("fetch_medias") or []) if isinstance(lfs_parsed, dict) else []
         discovery_keys = (
-            "image_searches", "web_searches", "firecrawl_urls",
+            "image_searches", "web_searches", "identity_searches", "firecrawl_urls",
             "firecrawl_maps", "firecrawl_crawls", "firecrawl_extracts", "fetch_urls",
             "inspect_images", "read_files", "read_memories", "search_files", "list_files",
         )
@@ -8099,6 +8502,27 @@ def _run_non_agent_tool_passes(
             else:
                 pass_had_failures = True
                 tool_parts.append({"type": "text", "text": f"[WEB_SEARCH '{wq}' FAILED]: No results found."})
+            loaded_any = True
+
+        for iq_id in (tags.get("identity_searches") or [])[:2]:
+            key = ("ident", iq_id.lower())
+            if key in executed_keys:
+                continue
+            executed_keys.add(key)
+            yield ("status", "Çapraz platform profil & takma ad taranıyor...")
+            id_res = web_media_engine.cross_platform_identity_search(
+                iq_id, firecrawl_api_key=_get_firecrawl_api_key(), venice_api_key=_get_venice_api_key()
+            )
+            if id_res.get("profiles") or id_res.get("discovered_aliases") or id_res.get("web_matches"):
+                txt_id = id_res.get("summary") or ""
+                for pf in (id_res.get("profiles") or []):
+                    if pf.get("avatar_url"):
+                        _remember_imgs([pf["avatar_url"]])
+                tool_parts.append({"type": "text", "text": txt_id})
+                save_chat_memory_artifact(chat, "identity_search", iq_id, txt_id)
+            else:
+                pass_had_failures = True
+                tool_parts.append({"type": "text", "text": f"[IDENTITY_SEARCH '{iq_id}']: Herkese açık profil bulunamadı."})
             loaded_any = True
 
         fc_scrape_opts_na = tags.get("firecrawl_scrape_opts") or {}
@@ -8407,25 +8831,106 @@ def _run_non_agent_tool_passes(
         meta_p = {"used_model": active_model}
         parts_p = []
         yield ("reset_stream", True)
-        for delta_p in _stream_llm_with_vision_fallback(
+        for item_p in _stream_llm_with_vision_fallback(
             conv_msgs,
             active_model,
             temperature=temperature,
             max_tokens=max_tokens,
             venice_params_override=venice_override,
             usage_out=usage_p,
-            meta_out=meta_p
+            meta_out=meta_p,
+            reasoning_level=reasoning_level,
+            yield_structured=True
         ):
+            if stop_event is not None and stop_event.is_set():
+                yield ("stopped", True)
+                return
             if meta_p.get("needs_reset"):
                 meta_p["needs_reset"] = False
                 parts_p.clear()
                 yield ("reset_stream", True)
-            parts_p.append(delta_p)
-            yield ("delta", delta_p)
+            kind_p, txt_p = item_p if isinstance(item_p, tuple) else ("content", item_p)
+            if kind_p == "reasoning" and txt_p:
+                yield ("reasoning_delta", txt_p)
+            elif kind_p == "content" and txt_p:
+                parts_p.append(txt_p)
+                yield ("delta", txt_p)
         active_model = meta_p.get("used_model") or active_model
         reply = sanitize_model_leak(strip_thinking_tags("".join(parts_p))).strip()
         add_in += int(usage_p.get("prompt_tokens") or pricing_engine.estimate_tokens(conv_msgs))
         add_out += int(usage_p.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+
+    # Execute in-chat Audio / Music / SFX tags on final assistant output
+    final_tags = _extract_tool_tags(reply)
+    if final_tags.get("tts_speaks") or final_tags.get("generate_musics") or final_tags.get("generate_sfx"):
+        v_key_aud = _get_venice_api_key()
+        v_base_aud = DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+        for tts_req in (final_tags.get("tts_speaks") or [])[:2]:
+            yield ("status", "Ses sentezleniyor (TTS)...")
+            tts_m = (
+                next((m for m in DB["models"] if m.get("type") == "tts" and m.get("active", True)), None)
+                or {"id": "tts-kokoro", "name": "Aethel Voice Lite", "api_model_id": "tts-kokoro", "type": "tts", "capabilities": {"voices": ["af_sky"]}}
+            )
+            ok_q, err_q = preflight_check_credit(user, tts_m, feature_key="audio_tts")
+            if ok_q:
+                try:
+                    a_bytes, a_mime, a_ext, a_chars = audio_engine.generate_tts(
+                        v_key_aud, tts_m, tts_req.get("text", ""), voice=tts_req.get("voice"), base_url=v_base_aud
+                    )
+                    _, out_a = _persist_audio_output(user, a_bytes, a_ext, a_mime, tts_req.get("text", "")[:90], tts_m.get("name"), mode="tts", chat=chat)
+                    c_a, u_a = pricing_engine.calculate_audio_charge(tts_m, DB, chars=a_chars)
+                    atomic_charge_credits(user["username"], c_a, log_entry={"model": tts_m.get("name"), "api_model_id": tts_m.get("api_model_id"), "action": "audio_tts_chat", "media_count": 1, "raw_usd_cost": u_a})
+                    pre_generated_files.append(out_a)
+                except Exception as exc_a:
+                    reply += f"\n\n*(Ses üretimi hatası: {sanitize_user_error(exc_a)})*"
+            else:
+                reply += f"\n\n*({err_q})*"
+
+        for mus_req in (final_tags.get("generate_musics") or [])[:1]:
+            yield ("status", "Müzik besteleniyor...")
+            mus_m = (
+                next((m for m in DB["models"] if m.get("type") == "music" and m.get("active", True) and not (m.get("capabilities") or {}).get("voice_changer") and not (m.get("capabilities") or {}).get("is_sfx")), None)
+                or {"id": "ace-step-15", "name": "Aethel Beat Studio", "api_model_id": "ace-step-15", "type": "music", "capabilities": {"duration_options": [60, 90, 120, 150, 180, 210], "supports_force_instrumental": True}}
+            )
+            ok_q, err_q = preflight_check_credit(user, mus_m, feature_key="audio_music")
+            if ok_q:
+                try:
+                    a_bytes, a_mime, a_ext, used_d = audio_engine.generate_music_or_sfx(
+                        v_key_aud, mus_m, mus_req.get("prompt", ""),
+                        duration_seconds=mus_req.get("duration"),
+                        force_instrumental=mus_req.get("instrumental", False),
+                        lyrics=mus_req.get("lyrics"), base_url=v_base_aud
+                    )
+                    _, out_a = _persist_audio_output(user, a_bytes, a_ext, a_mime, mus_req.get("prompt", "")[:90], mus_m.get("name"), mode="music", chat=chat)
+                    c_a, u_a = pricing_engine.calculate_audio_charge(mus_m, DB, duration_seconds=(used_d or 60), units=1)
+                    atomic_charge_credits(user["username"], c_a, log_entry={"model": mus_m.get("name"), "api_model_id": mus_m.get("api_model_id"), "action": "audio_music_chat", "media_count": 1, "raw_usd_cost": u_a})
+                    pre_generated_files.append(out_a)
+                except Exception as exc_a:
+                    reply += f"\n\n*(Müzik üretimi hatası: {sanitize_user_error(exc_a)})*"
+            else:
+                reply += f"\n\n*({err_q})*"
+
+        for sfx_req in (final_tags.get("generate_sfx") or [])[:2]:
+            yield ("status", "Ses efekti üretiliyor...")
+            sfx_m = (
+                next((m for m in DB["models"] if m.get("type") == "music" and m.get("active", True) and (m.get("capabilities") or {}).get("is_sfx")), None)
+                or {"id": "elevenlabs-sound-effects-v2", "name": "Sound Effects", "api_model_id": "elevenlabs-sound-effects-v2", "type": "music", "capabilities": {"is_sfx": True, "min_duration": 1, "max_duration": 22}}
+            )
+            ok_q, err_q = preflight_check_credit(user, sfx_m, feature_key="audio_music")
+            if ok_q:
+                try:
+                    a_bytes, a_mime, a_ext, used_d = audio_engine.generate_music_or_sfx(
+                        v_key_aud, sfx_m, sfx_req.get("prompt", ""),
+                        duration_seconds=sfx_req.get("duration") or 5, base_url=v_base_aud
+                    )
+                    _, out_a = _persist_audio_output(user, a_bytes, a_ext, a_mime, sfx_req.get("prompt", "")[:90], sfx_m.get("name"), mode="sfx", chat=chat)
+                    c_a, u_a = pricing_engine.calculate_audio_charge(sfx_m, DB, duration_seconds=(used_d or 5), units=1)
+                    atomic_charge_credits(user["username"], c_a, log_entry={"model": sfx_m.get("name"), "api_model_id": sfx_m.get("api_model_id"), "action": "audio_sfx_chat", "media_count": 1, "raw_usd_cost": u_a})
+                    pre_generated_files.append(out_a)
+                except Exception as exc_a:
+                    reply += f"\n\n*(Ses efekti hatası: {sanitize_user_error(exc_a)})*"
+            else:
+                reply += f"\n\n*({err_q})*"
 
     reply = _strip_non_agent_status_tags(reply)
     yield ("result", (reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, None, media_already_processed, image_cache, inspected_any))
@@ -8445,7 +8950,9 @@ def api_assistant_send_stream():
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
-    agent_mode = bool(data.get("agent_mode", False))
+    reasoning_level = subscription_engine.clamp_reasoning_level(
+        user, DB, data.get("reasoning_level") or (5 if data.get("agent_mode") else 2)
+    )
     app_mode = bool(data.get("app_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     context_limit = min(max(int(data.get("context_limit") or 16384), 4096), 131072)
@@ -8462,30 +8969,30 @@ def api_assistant_send_stream():
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and (code_mode or agent_mode or app_mode):
+    if max_tokens is None and (code_mode or reasoning_level >= 4 or app_mode):
         max_tokens = 4096
 
     if not content and not attachments and not referenced_file_ids:
-        return jsonify({"error": "Please enter a message or attach a file."}), 400
+        return jsonify({"error": "Lütfen bir mesaj yazın veya dosya ekleyin."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "No active chat model found."}), 400
+        return jsonify({"error": "Aktif sohbet modeli bulunamadı."}), 400
 
-    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1, reasoning_level=reasoning_level)
     if not ok:
         return jsonify({"error": sanitize_user_error(err)}), 403
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
-        return jsonify({"error": "Access denied to this chat."}), 403
+        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
 
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
-        title_src = content or (attachments[0].get("name", "File Analysis") if attachments else "New Chat")
+        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
         chat = {
             "id": chat_id,
             "user": user["username"],
@@ -8504,6 +9011,12 @@ def api_assistant_send_stream():
         image_detail=image_detail,
         referenced_file_ids=referenced_file_ids
     )
+    is_admin_snap = (user.get("role") == "admin")
+    avail_audio = [
+        pricing_engine.sanitize_model_for_client(m, is_admin=is_admin_snap)
+        for m in DB.get("models", [])
+        if m.get("active", True) and m.get("type") in ("tts", "asr", "music")
+    ]
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=(None if app_mode else (chat.get("workspace_files") or workspace_files)),
@@ -8513,7 +9026,9 @@ def api_assistant_send_stream():
         auto_media=auto_media,
         chat=chat,
         app_mode=app_mode,
-        local_fs_state=local_fs_state
+        local_fs_state=local_fs_state,
+        reasoning_level=reasoning_level,
+        available_audio_models=avail_audio
     )
     if web_search:
         ws_ctx = build_web_search_context(content)
@@ -8526,107 +9041,108 @@ def api_assistant_send_stream():
     )
     venice_override = build_assistant_venice_params(web_search=web_search)
 
+    uname_snap = user["username"]
+    prompt_est_tokens = pricing_engine.estimate_tokens(prompt_msgs)
+    stream_id, stop_event = register_active_stream(uname_snap, chat_id=chat_id)
+
+    def _on_ast_stopped_drain(used_m, final_usage, full_upstream_txt, full_upstream_reason):
+        m_used = used_m or model_obj
+        in_t = int((final_usage or {}).get("prompt_tokens") or prompt_est_tokens)
+        out_t = int(
+            (final_usage or {}).get("completion_tokens")
+            or pricing_engine.estimate_tokens((full_upstream_txt or "") + "\n" + (full_upstream_reason or ""))
+        )
+        r_tok = int((final_usage or {}).get("reasoning_tokens") or 0)
+        c_cr, r_usd = pricing_engine.calculate_token_charge(m_used, in_t, out_t, DB)
+        atomic_charge_credits(uname_snap, c_cr, log_entry={
+            "model": m_used["name"], "api_model_id": m_used["api_model_id"],
+            "action": "assistant_stopped_drain", "input_tokens": in_t, "output_tokens": out_t,
+            "reasoning_tokens": r_tok, "raw_usd_cost": r_usd
+        })
+
     def generate():
         full_reply = []
+        full_reasoning = []
         usage_out = {}
         meta_out = {"used_model": model_obj}
         total_in = 0
         total_out = 0
+        total_reason_tok = 0
         active_model = model_obj
+        was_stopped = False
         try:
-            if agent_mode:
-                reply = ""
-                generated_files = []
-                agent_trace = None
-                for kind, payload in run_assistant_agent_loop(
-                    user, chat, prompt_msgs, model_obj,
-                    temperature=temperature, max_tokens=max_tokens,
-                    venice_override=venice_override, auto_media=auto_media,
-                    image_detail=image_detail, user_query_text=content,
-                    app_mode=app_mode, local_fs_state=local_fs_state
-                ):
-                    if kind == "agent_state":
-                        yield f"data: {json.dumps({'agent_state': payload}, ensure_ascii=False)}\n\n"
-                    elif kind == "status":
-                        yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
-                    elif kind == "local_fs_op":
-                        yield f"data: {json.dumps({'local_fs_op': payload}, ensure_ascii=False)}\n\n"
-                    elif kind == "local_relay_file":
-                        yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
-                    elif kind == "result":
-                        reply, generated_files, total_in, total_out, active_model, agent_trace = payload
-
-                if app_mode and local_fs_state is not None:
-                    for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
-                        yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
-                has_local_ag = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
-                if not (reply or "").strip() and not generated_files and not has_local_ag:
-                    chat["messages"].pop()
-                    yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
-                    return
-                if not (reply or "").strip() and local_fs_state:
-                    if local_fs_state.get("relay_files"):
-                        reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
-                    elif local_fs_state.get("ops"):
-                        reply = "Cihaz klasörü güncellendi."
-
-                if reply:
-                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
-
-                charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model or model_obj, total_in, total_out, DB)
-                _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
-                    "model": (active_model or model_obj)["name"], "api_model_id": (active_model or model_obj)["api_model_id"],
-                    "action": "assistant_agent", "input_tokens": total_in, "output_tokens": total_out,
-                    "raw_usd_cost": raw_usd
-                })
-                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
-
-                msg_obj = {"role": "assistant", "content": reply}
-                if generated_files:
-                    msg_obj["generated_files"] = generated_files
-                if local_fs_state and local_fs_state.get("relay_files"):
-                    msg_obj["local_relay_files"] = local_fs_state["relay_files"]
-                if agent_trace:
-                    msg_obj["agent_trace"] = agent_trace
-                chat["messages"].append(msg_obj)
-                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                save_db()
-                yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': (active_model or model_obj)['name']}}, ensure_ascii=False)}\n\n"
-                return
-
-            for delta in _stream_llm_with_vision_fallback(
+            yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat_id, 'reasoning_level': reasoning_level}, ensure_ascii=False)}\n\n"
+            for kind, payload in run_drainable_llm_stream(
                 prompt_msgs,
                 model_obj,
+                stop_event=stop_event,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 venice_params_override=venice_override,
                 usage_out=usage_out,
-                meta_out=meta_out
+                meta_out=meta_out,
+                reasoning_level=reasoning_level,
+                on_stopped_drain=_on_ast_stopped_drain
             ):
-                if meta_out.get("needs_reset"):
-                    meta_out["needs_reset"] = False
+                if kind == "reset_stream":
                     full_reply.clear()
+                    full_reasoning.clear()
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                full_reply.append(delta)
-                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+                elif kind == "stopped":
+                    was_stopped = True
+                    break
+                elif kind == "reasoning" and payload:
+                    full_reasoning.append(payload)
+                    yield f"data: {json.dumps({'reasoning_delta': payload}, ensure_ascii=False)}\n\n"
+                elif kind == "content" and payload:
+                    full_reply.append(payload)
+                    yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
 
             active_model = meta_out.get("used_model") or model_obj
-            reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
-            total_in += int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
+            raw_joined = "".join(full_reply)
+            reply = sanitize_model_leak(strip_thinking_tags(raw_joined)).strip()
+            reason_txt = sanitize_model_leak("".join(full_reasoning)).strip()
+
+            if was_stopped:
+                reply, qcards_partial = _extract_and_strip_ask_user_tags(reply)
+                reply = _strip_non_agent_status_tags(reply)
+                if reply or reason_txt:
+                    msg_obj = {"role": "assistant", "content": reply or "(Akış durduruldu)", "stopped": True}
+                    if reason_txt:
+                        msg_obj["reasoning_content"] = reason_txt
+                    if qcards_partial:
+                        msg_obj["interactive_questions"] = qcards_partial
+                    chat["messages"].append(msg_obj)
+                else:
+                    if chat.get("messages"):
+                        chat["messages"].pop()
+                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                save_db()
+                u_now = DB["users"].get(uname_snap)
+                yield f"data: {json.dumps({'stopped': True, 'chat': _client_chat_snapshot(chat), 'quota': subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)}, ensure_ascii=False)}\n\n"
+                return
+
+            total_in += int(usage_out.get("prompt_tokens") or prompt_est_tokens)
             total_out += int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+            total_reason_tok += int(usage_out.get("reasoning_tokens") or 0)
 
             discovered_image_urls = []
             pre_generated_files = []
             media_already_processed = False
             image_cache = {}
             inspected_any = False
+            tool_max_passes = 8 if reasoning_level >= 5 else 6
             for kind, payload in _run_non_agent_tool_passes(
                 user, chat, prompt_msgs, reply, active_model,
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
-                max_passes=6, user_query=content, auto_media=auto_media,
-                app_mode=app_mode, local_fs_state=local_fs_state
+                max_passes=tool_max_passes, user_query=content, auto_media=auto_media,
+                app_mode=app_mode, local_fs_state=local_fs_state,
+                reasoning_level=reasoning_level, stop_event=stop_event
             ):
+                if stop_event.is_set() or kind == "stopped":
+                    was_stopped = True
+                    break
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "local_fs_op":
@@ -8635,12 +9151,31 @@ def api_assistant_send_stream():
                     yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                elif kind == "reasoning_delta":
+                    full_reasoning.append(payload)
+                    yield f"data: {json.dumps({'reasoning_delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
                     reply, active_model, add_in, add_out, discovered_image_urls, pre_generated_files, _, media_already_processed, image_cache, inspected_any = payload
                     total_in += add_in
                     total_out += add_out
+
+            reason_txt = sanitize_model_leak("".join(full_reasoning)).strip()
+            if was_stopped:
+                reply = _strip_non_agent_status_tags(reply)
+                if reply or pre_generated_files:
+                    msg_obj = {"role": "assistant", "content": reply or "(Akış durduruldu)", "stopped": True}
+                    if pre_generated_files:
+                        msg_obj["generated_files"] = list(pre_generated_files)
+                    if reason_txt:
+                        msg_obj["reasoning_content"] = reason_txt
+                    chat["messages"].append(msg_obj)
+                chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                save_db()
+                u_now = DB["users"].get(uname_snap)
+                yield f"data: {json.dumps({'stopped': True, 'chat': _client_chat_snapshot(chat), 'quota': subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)}, ensure_ascii=False)}\n\n"
+                return
 
             # Uncensored fallback check if response refused/censored
             if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(content, reply):
@@ -8659,18 +9194,20 @@ def api_assistant_send_stream():
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
+            reply, interactive_questions = _extract_and_strip_ask_user_tags(reply)
+
             has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
-            if not reply and not pre_generated_files and not has_local_outputs:
-                chat["messages"].pop()
-                yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
+            if not reply and not pre_generated_files and not has_local_outputs and not interactive_questions:
+                if chat.get("messages"):
+                    chat["messages"].pop()
+                yield f"data: {json.dumps({'error': 'Model boş yanıt döndürdü. Kota düşülmedi.'}, ensure_ascii=False)}\n\n"
                 return
 
-            # Charge text tokens atomically
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, total_in, total_out, DB)
-            _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
+            _, _, new_bal = atomic_charge_credits(uname_snap, charge_credits, log_entry={
                 "model": active_model["name"], "api_model_id": active_model["api_model_id"],
                 "action": "assistant_chat", "input_tokens": total_in, "output_tokens": total_out,
-                "raw_usd_cost": raw_usd
+                "reasoning_tokens": total_reason_tok, "raw_usd_cost": raw_usd
             })
 
             generated_files = list(pre_generated_files or [])
@@ -8700,18 +9237,29 @@ def api_assistant_send_stream():
                     elif kind == "result":
                         reply, extra_files = payload
                         generated_files.extend(extra_files)
-                new_bal = int(DB["users"].get(user["username"], {}).get("credits", new_bal))
+                new_bal = int(DB["users"].get(uname_snap, {}).get("credits", new_bal))
 
             if app_mode and local_fs_state is not None:
                 for f_op in local_fs_tools.extract_fenced_workspace_ops(reply, local_fs_state):
                     yield f"data: {json.dumps({'local_fs_op': f_op}, ensure_ascii=False)}\n\n"
             reply = _strip_non_agent_status_tags(reply)
-            if not reply and local_fs_state:
-                if local_fs_state.get("relay_files"):
+            if not reply:
+                if local_fs_state and local_fs_state.get("relay_files"):
                     reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
-                elif local_fs_state.get("ops"):
+                elif local_fs_state and local_fs_state.get("ops"):
                     reply = "Cihaz klasörü güncellendi."
+                elif interactive_questions:
+                    reply = "Devam etmeden önce birkaç seçiminizi bekliyorum:"
+
+            if interactive_questions:
+                yield f"data: {json.dumps({'interactive_questions': interactive_questions}, ensure_ascii=False)}\n\n"
+
             msg_obj = {"role": "assistant", "content": reply}
+            if reason_txt:
+                msg_obj["reasoning_content"] = reason_txt
+                msg_obj["reasoning_level"] = reasoning_level
+            if interactive_questions:
+                msg_obj["interactive_questions"] = interactive_questions
             if generated_files:
                 msg_obj["generated_files"] = generated_files
             if local_fs_state and local_fs_state.get("relay_files"):
@@ -8719,11 +9267,15 @@ def api_assistant_send_stream():
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': total_in, 'output_tokens': total_out, 'model': active_model['name']}}, ensure_ascii=False)}\n\n"
+            u_now = DB["users"].get(uname_snap)
+            quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             if chat.get("messages"):
                 chat["messages"].pop()
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
+        finally:
+            unregister_active_stream(stream_id)
 
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -9417,7 +9969,12 @@ def api_assistant_regenerate_stream(chat_id):
                     reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
                 elif local_fs_state.get("ops"):
                     reply = "Cihaz klasörü güncellendi."
+            reply, iq_regen = _extract_and_strip_ask_user_tags(reply)
+            if iq_regen:
+                yield f"data: {json.dumps({'interactive_questions': iq_regen}, ensure_ascii=False)}\n\n"
             msg_obj = {"role": "assistant", "content": reply}
+            if iq_regen:
+                msg_obj["interactive_questions"] = iq_regen
             if generated_files:
                 msg_obj["generated_files"] = generated_files
             if local_fs_state and local_fs_state.get("relay_files"):
@@ -9425,7 +9982,9 @@ def api_assistant_regenerate_stream(chat_id):
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
-            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': active_model['name']}}, ensure_ascii=False)}\n\n"
+            is_adm_r = (user.get("role") == "admin")
+            quota_now = subscription_engine.get_user_quota_summary(user, DB, include_internal=is_adm_r)
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'quota': quota_now, 'credits': new_bal if is_adm_r else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
@@ -10326,17 +10885,21 @@ def api_admin_state():
         ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Media: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
 
     # Sanitize users so password_hash / recovery_key_hash are never sent to admin UI
-    safe_users = {
-        uname: security_utils.sanitize_user_for_client(u, include_admin_fields=True)
-        for uname, u in DB.get("users", {}).items()
-    }
+    safe_users = {}
+    for uname, u in DB.get("users", {}).items():
+        su = security_utils.sanitize_user_for_client(u, include_admin_fields=True)
+        su["quota"] = subscription_engine.get_user_quota_summary(u, DB, include_internal=True)
+        safe_users[uname] = su
+
     enriched_models = [pricing_engine.enrich_model_with_pricing(m, DB) for m in DB.get("models", [])]
+    subscription_engine.ensure_plans_and_bank_settings(DB)
     safe_db = {
         "users": safe_users,
         "models": enriched_models,
         "settings": DB.get("settings", {}),
         "access_keys": DB.get("access_keys", {}),
         "devices": DB.get("devices", {}),
+        "subscription_plans": DB.get("subscription_plans", []),
     }
 
     now = time.time()
@@ -10365,6 +10928,13 @@ def api_admin_state():
         "pg_connected": pg_connected,
         "pg_host": pg_host,
         "db": safe_db,
+        "subscription_plans": DB.get("subscription_plans", []),
+        "bank_config": {
+            "bank_site_url": DB["settings"].get("bank_site_url", ""),
+            "bank_checkout_path": DB["settings"].get("bank_checkout_path", "/checkout"),
+            "bank_webhook_secret": DB["settings"].get("bank_webhook_secret", ""),
+            "bank_api_key": DB["settings"].get("bank_api_key", ""),
+        },
         "pricing_config": pricing_engine.get_pricing_config(DB),
         "usage_logs": list(reversed(DB.get("usage_logs", [])[-60:])),
         "ram_items": ram_items,
@@ -11158,6 +11728,610 @@ def api_admin_migrate_media_from_pg():
                     c_obj.close()
                 except Exception:
                     pass
+
+
+@app.route("/api/stream/stop/<stream_id>", methods=["POST"])
+@login_required
+def api_stream_stop(stream_id):
+    user = get_current_user()
+    ok, err = request_stop_active_stream(
+        stream_id,
+        username=user["username"],
+        is_admin=(user.get("role") == "admin")
+    )
+    if not ok:
+        return jsonify({"success": False, "error": err}), 404
+    return jsonify({"success": True, "stream_id": stream_id})
+
+
+@app.route("/api/assistant/chats/<chat_id>/answer-question", methods=["POST"])
+@login_required
+def api_assistant_answer_question(chat_id):
+    user = get_current_user()
+    chat = DB["assistant_chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Sohbet bulunamadı."}), 404
+
+    data = request.json or {}
+    qcard_id = str(data.get("question_card_id") or "").strip()
+    answers = data.get("answers") if isinstance(data.get("answers"), dict) else {}
+    mode = str(data.get("mode") or "continue").strip().lower()
+    summary_text = str(data.get("summary_text") or "").strip()
+
+    with db_lock:
+        for msg in reversed(chat.get("messages") or []):
+            if not isinstance(msg, dict):
+                continue
+            qcards = msg.get("interactive_questions")
+            if not isinstance(qcards, list):
+                continue
+            for qc in qcards:
+                if isinstance(qc, dict) and (not qcard_id or qc.get("id") == qcard_id):
+                    qc["answered"] = True
+                    qc["user_answers"] = answers
+                    qc["answer_mode"] = mode
+                    qc["answered_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        if mode == "note" and summary_text:
+            notes = chat.setdefault("notes", [])
+            notes.append({
+                "id": "note_" + uuid.uuid4().hex[:8],
+                "title": str(data.get("title") or "Kullanıcı Tercihi")[:80],
+                "summary": summary_text[:800],
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+            })
+            if len(notes) > 40:
+                chat["notes"] = notes[-40:]
+        chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        save_db_unlocked()
+
+    return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
+
+
+@app.route("/api/assistant/export-zip", methods=["POST"])
+@login_required
+def api_assistant_export_zip():
+    data = request.json or {}
+    project_name = re.sub(r"[^a-zA-Z0-9_\-.]+", "_", str(data.get("project_name") or "aethel_project").strip()).strip("._") or "aethel_project"
+    files_map = data.get("files") if isinstance(data.get("files"), dict) else {}
+    if not files_map:
+        return jsonify({"error": "İndirilecek dosya bulunamadı."}), 400
+
+    buf = BytesIO()
+    written = 0
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for raw_path, content in list(files_map.items())[:150]:
+            rel = str(raw_path or "").replace("\\", "/").strip().lstrip("/")
+            if not rel or rel.startswith("/") or ".." in rel.split("/"):
+                continue
+            safe_parts = [p for p in rel.split("/") if p and p not in (".", "..")]
+            if not safe_parts:
+                continue
+            arc_name = "/".join(safe_parts)
+            zf.writestr(arc_name, str(content or ""))
+            written += 1
+
+    if written == 0:
+        return jsonify({"error": "Geçerli bir dosya yolu bulunamadı."}), 400
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"{project_name}.zip"
+    )
+
+
+def _persist_audio_output(user, audio_bytes, ext, mime_type, prompt, model_name, mode="tts", chat=None):
+    media_id = "med_" + uuid.uuid4().hex[:8]
+    safe_ext = re.sub(r"[^a-z0-9]", "", str(ext or "mp3").lower()) or "mp3"
+    filename = f"aethel_{media_id}.{safe_ext}"
+    filepath = os.path.join(MEDIA_DIR, filename)
+    with open(filepath, "wb") as f:
+        f.write(audio_bytes)
+    save_media_blob_to_pg(filename, mime_type or f"audio/{safe_ext}", audio_bytes)
+    size_kb = round(len(audio_bytes) / 1024.0, 2)
+    pub_url = f"/static/media/{filename}"
+    rec = {
+        "id": media_id,
+        "user": user["username"],
+        "type": "audio",
+        "mode": mode,
+        "prompt": str(prompt or "")[:300],
+        "model": str(model_name or "Aethel Audio"),
+        "file_path": pub_url,
+        "size_kb": size_kb,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    }
+    DB.setdefault("media", {})[media_id] = rec
+    out_obj = {
+        "id": media_id,
+        "type": "audio",
+        "mode": mode,
+        "media_url": pub_url,
+        "mime": mime_type or "audio/mpeg",
+        "title": str(prompt or mode)[:80],
+        "filename": filename,
+    }
+    if chat is not None:
+        sf = attachment_store.register_session_file(
+            chat, name=filename, mime=mime_type or "audio/mpeg", kind="audio",
+            media_url=pub_url, raw_bytes=audio_bytes, media_id=media_id,
+            title=out_obj["title"], source="generated"
+        )
+        out_obj["file_id"] = sf["file_id"]
+    return rec, out_obj
+
+
+@app.route("/api/audio/models", methods=["GET"])
+@login_required
+def api_audio_models():
+    user = get_current_user()
+    is_admin = (user.get("role") == "admin")
+    list_m = [
+        pricing_engine.sanitize_model_for_client(
+            pricing_engine.enrich_model_with_pricing(m, DB),
+            is_admin=is_admin
+        )
+        for m in DB.get("models", [])
+        if m.get("active", True) and m.get("type") in ("tts", "asr", "music")
+    ]
+    return jsonify({
+        "success": True,
+        "models": list_m,
+        "cloned_voices": user.get("cloned_voices") or []
+    })
+
+
+@app.route("/api/audio/speech", methods=["POST"])
+@login_required
+def api_audio_speech():
+    user = get_current_user()
+    data = request.json or {}
+    text = str(data.get("text") or "").strip()
+    model_id = data.get("model_id")
+    voice = str(data.get("voice") or "").strip()
+    fmt = str(data.get("response_format") or "").strip()
+    speed = data.get("speed", 1.0)
+    if not text:
+        return jsonify({"error": "Seslendirilecek metin boş olamaz."}), 400
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "tts"), None)
+        or next((m for m in DB["models"] if m.get("type") == "tts" and m.get("active", True)), None)
+        or {"id": "tts-kokoro", "name": "Aethel Voice Lite", "api_model_id": "tts-kokoro", "type": "tts", "capabilities": {"voices": ["af_sky", "af_bella", "am_adam", "am_michael"], "supported_formats": ["mp3", "wav", "opus"]}}
+    )
+    ok, err = preflight_check_credit(user, model_obj, feature_key="audio_tts")
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    api_key = _get_venice_api_key()
+    base_url = DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+    try:
+        audio_bytes, mime, ext, chars = audio_engine.generate_tts(
+            api_key, model_obj, text, voice=voice, response_format=fmt, speed=speed, base_url=base_url
+        )
+        credits, raw_usd = pricing_engine.calculate_audio_charge(model_obj, DB, chars=chars)
+        rec, out_obj = _persist_audio_output(user, audio_bytes, ext, mime, text[:120], model_obj.get("name"), mode="tts")
+        atomic_charge_credits(user["username"], credits, log_entry={
+            "model": model_obj.get("name"), "api_model_id": model_obj.get("api_model_id"),
+            "action": "audio_tts", "media_count": 1, "raw_usd_cost": raw_usd
+        })
+        save_db()
+        return jsonify({
+            "success": True,
+            "media": rec,
+            "audio": out_obj,
+            "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=(user.get("role") == "admin"))
+        })
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+
+@app.route("/api/audio/voices/clone", methods=["POST"])
+@login_required
+def api_audio_clone_voice():
+    user = get_current_user()
+    if "file" not in request.files:
+        return jsonify({"error": "Referans ses dosyası yükleyin."}), 400
+    f = request.files["file"]
+    raw = f.read()
+    if len(raw) > 20 * 1024 * 1024:
+        return jsonify({"error": "Ses dosyası 20 MB'dan küçük olmalıdır."}), 400
+    label = str(request.form.get("name") or f.filename or "Özel Ses").strip()[:50]
+    model_id = str(request.form.get("model_id") or "").strip()
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "tts"), None)
+        or next((m for m in DB["models"] if m.get("type") == "tts" and (m.get("capabilities") or {}).get("voice_cloning") and m.get("active", True)), None)
+        or {"id": "tts-chatterbox-hd", "name": "Aethel Voice Clone HD", "api_model_id": "tts-chatterbox-hd", "type": "tts", "capabilities": {"voice_cloning": True}}
+    )
+    ok, err = preflight_check_credit(user, model_obj, feature_key="voice_cloning")
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    try:
+        res = audio_engine.clone_voice(
+            _get_venice_api_key(), model_obj.get("api_model_id", "tts-chatterbox-hd"),
+            raw, filename=f.filename or "sample.mp3", mime_type=f.mimetype or "audio/mpeg",
+            base_url=DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+        )
+        res["name"] = label
+        voices_list = user.setdefault("cloned_voices", [])
+        voices_list.append(res)
+        user["cloned_voices"] = voices_list[-20:]
+        save_db()
+        return jsonify({"success": True, "voice": res, "cloned_voices": user["cloned_voices"]})
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+
+@app.route("/api/audio/voices/cloned", methods=["GET"])
+@login_required
+def api_audio_list_cloned_voices():
+    user = get_current_user()
+    return jsonify({"success": True, "cloned_voices": user.get("cloned_voices") or []})
+
+
+@app.route("/api/audio/voices/cloned/<voice_id>", methods=["DELETE"])
+@login_required
+def api_audio_delete_cloned_voice(voice_id):
+    user = get_current_user()
+    user["cloned_voices"] = [v for v in (user.get("cloned_voices") or []) if isinstance(v, dict) and v.get("id") != voice_id]
+    save_db()
+    return jsonify({"success": True, "cloned_voices": user["cloned_voices"]})
+
+
+@app.route("/api/audio/transcribe", methods=["POST"])
+@login_required
+def api_audio_transcribe():
+    user = get_current_user()
+    if "file" not in request.files:
+        return jsonify({"error": "Ses dosyası yükleyin."}), 400
+    f = request.files["file"]
+    raw = f.read()
+    if len(raw) > 25 * 1024 * 1024:
+        return jsonify({"error": "Ses dosyası 25 MB'dan küçük olmalıdır."}), 400
+    model_id = str(request.form.get("model_id") or "").strip()
+    timestamps = str(request.form.get("timestamps") or "false").lower() == "true"
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "asr"), None)
+        or next((m for m in DB["models"] if m.get("type") == "asr" and m.get("active", True)), None)
+        or {"id": "openai/whisper-large-v3", "name": "Aethel Ear STT", "api_model_id": "openai/whisper-large-v3", "type": "asr", "capabilities": {"usd_per_second": 0.0001}}
+    )
+    ok, err = preflight_check_credit(user, model_obj, feature_key="audio_stt")
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    try:
+        out = audio_engine.transcribe_audio(
+            _get_venice_api_key(), model_obj, raw,
+            filename=f.filename or "audio.webm", mime_type=f.mimetype or "audio/webm",
+            timestamps=timestamps, base_url=DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+        )
+        dur_sec = max(5.0, float(out.get("duration_seconds") or 10.0))
+        credits, raw_usd = pricing_engine.calculate_audio_charge(model_obj, DB, duration_seconds=dur_sec)
+        atomic_charge_credits(user["username"], credits, log_entry={
+            "model": model_obj.get("name"), "api_model_id": model_obj.get("api_model_id"),
+            "action": "audio_stt", "media_count": 1, "raw_usd_cost": raw_usd
+        })
+        save_db()
+        out["success"] = True
+        out["quota"] = subscription_engine.get_user_quota_summary(user, DB, include_internal=(user.get("role") == "admin"))
+        return jsonify(out)
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+
+@app.route("/api/audio/music", methods=["POST"])
+@login_required
+def api_audio_music():
+    user = get_current_user()
+    data = request.json or {}
+    prompt = str(data.get("prompt") or "").strip()
+    model_id = str(data.get("model_id") or "").strip()
+    duration = data.get("duration_seconds")
+    instrumental = bool(data.get("force_instrumental", False))
+    lyrics = str(data.get("lyrics") or "").strip()
+    if not prompt:
+        return jsonify({"error": "Müzik veya efekt açıklaması boş olamaz."}), 400
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "music"), None)
+        or next((m for m in DB["models"] if m.get("type") == "music" and m.get("active", True) and not (m.get("capabilities") or {}).get("voice_changer")), None)
+        or {"id": "ace-step-15", "name": "Aethel Beat Studio", "api_model_id": "ace-step-15", "type": "music", "capabilities": {"duration_options": [60, 90, 120, 150, 180, 210], "supports_force_instrumental": True}}
+    )
+    ok, err = preflight_check_credit(user, model_obj, feature_key="audio_music")
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    try:
+        audio_bytes, mime, ext, used_dur = audio_engine.generate_music_or_sfx(
+            _get_venice_api_key(), model_obj, prompt,
+            duration_seconds=duration, force_instrumental=instrumental, lyrics=lyrics,
+            base_url=DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+        )
+        credits, raw_usd = pricing_engine.calculate_audio_charge(model_obj, DB, duration_seconds=(used_dur or duration or 60), units=1)
+        rec, out_obj = _persist_audio_output(user, audio_bytes, ext, mime, prompt[:140], model_obj.get("name"), mode="music")
+        atomic_charge_credits(user["username"], credits, log_entry={
+            "model": model_obj.get("name"), "api_model_id": model_obj.get("api_model_id"),
+            "action": "audio_music", "media_count": 1, "raw_usd_cost": raw_usd
+        })
+        save_db()
+        return jsonify({
+            "success": True,
+            "media": rec,
+            "audio": out_obj,
+            "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=(user.get("role") == "admin"))
+        })
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+
+@app.route("/api/audio/voice-change", methods=["POST"])
+@login_required
+def api_audio_voice_change():
+    user = get_current_user()
+    if "file" not in request.files:
+        return jsonify({"error": "Ses dosyası yükleyin."}), 400
+    f = request.files["file"]
+    raw = f.read()
+    model_id = str(request.form.get("model_id") or "").strip()
+    voice = str(request.form.get("voice") or "").strip()
+    clean_noise = str(request.form.get("remove_background_noise") or "false").lower() == "true"
+
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "music"), None)
+        or next((m for m in DB["models"] if (m.get("capabilities") or {}).get("voice_changer") and m.get("active", True)), None)
+        or {"id": "elevenlabs-voice-changer", "name": "Voice Changer", "api_model_id": "elevenlabs-voice-changer", "type": "music", "capabilities": {"voice_changer": True}}
+    )
+    ok, err = preflight_check_credit(user, model_obj, feature_key="voice_changer")
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    try:
+        audio_bytes, mime, ext = audio_engine.change_voice(
+            _get_venice_api_key(), model_obj, raw,
+            filename=f.filename or "input.mp3", voice=voice,
+            remove_background_noise=clean_noise,
+            base_url=DB["settings"].get("api_base_url", "https://api.venice.ai/api/v1")
+        )
+        credits, raw_usd = pricing_engine.calculate_audio_charge(model_obj, DB, duration_seconds=20, units=1)
+        rec, out_obj = _persist_audio_output(user, audio_bytes, ext, mime, f"Ses Dönüştürme ({voice})", model_obj.get("name"), mode="voice_changer")
+        atomic_charge_credits(user["username"], credits, log_entry={
+            "model": model_obj.get("name"), "api_model_id": model_obj.get("api_model_id"),
+            "action": "voice_changer", "media_count": 1, "raw_usd_cost": raw_usd
+        })
+        save_db()
+        return jsonify({
+            "success": True,
+            "media": rec,
+            "audio": out_obj,
+            "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=(user.get("role") == "admin"))
+        })
+    except Exception as e:
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+
+# ==========================================
+# SUBSCRIPTION & EXTERNAL BANK INTEGRATION API
+# ==========================================
+
+@app.route("/api/billing/plans", methods=["GET"])
+def api_billing_plans():
+    return jsonify({
+        "success": True,
+        "plans": subscription_engine.get_public_plans(DB),
+        "bank_configured": bool(str(DB.get("settings", {}).get("bank_site_url") or "").strip())
+    })
+
+
+@app.route("/api/billing/status", methods=["GET"])
+@login_required
+def api_billing_status():
+    user = get_current_user()
+    is_admin = (user.get("role") == "admin")
+    return jsonify({
+        "success": True,
+        "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=is_admin),
+        "plans": subscription_engine.get_public_plans(DB),
+        "bank_configured": bool(str(DB.get("settings", {}).get("bank_site_url") or "").strip())
+    })
+
+
+@app.route("/api/billing/checkout-intent", methods=["POST"])
+@login_required
+def api_billing_checkout_intent():
+    user = get_current_user()
+    data = request.json or {}
+    plan_id = str(data.get("plan_id") or "").strip()
+    return_url = str(data.get("return_url") or "").strip()
+    if not plan_id:
+        return jsonify({"error": "Plan seçimi zorunludur."}), 400
+    with db_lock:
+        intent, err = subscription_engine.create_checkout_intent(DB, user["username"], plan_id, return_url=return_url)
+        if err:
+            return jsonify({"error": err}), 400
+        save_db_unlocked()
+    return jsonify({"success": True, "intent": intent})
+
+
+@app.route("/api/billing/checkout-status/<session_id>", methods=["GET"])
+@login_required
+def api_billing_checkout_status(session_id):
+    user = get_current_user()
+    sess = DB.get("billing_sessions", {}).get(session_id)
+    if not sess or (sess.get("username") != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Ödeme oturumu bulunamadı."}), 404
+    is_admin = (user.get("role") == "admin")
+    return jsonify({
+        "success": True,
+        "session_id": session_id,
+        "status": sess.get("status", "pending"),
+        "plan_id": sess.get("plan_id"),
+        "quota": subscription_engine.get_user_quota_summary(user, DB, include_internal=is_admin)
+    })
+
+
+@app.route("/api/billing/bank/verify-intent/<session_id>", methods=["GET"])
+def api_billing_bank_verify_intent(session_id):
+    """Server-to-server endpoint allowing the external Bank app to verify a pending checkout intent."""
+    api_key_hdr = (request.headers.get("X-Bank-Api-Key") or "").strip()
+    expected_key = str(DB.get("settings", {}).get("bank_api_key") or "").strip()
+    if not expected_key or not api_key_hdr or not hmac.compare_digest(api_key_hdr, expected_key):
+        return jsonify({"error": "Unauthorized bank API key."}), 401
+    sess = DB.get("billing_sessions", {}).get(session_id)
+    if not sess:
+        return jsonify({"error": "Checkout session not found."}), 404
+    return jsonify({"success": True, "intent": sess})
+
+
+@app.route("/api/billing/bank/webhook", methods=["POST"])
+def api_billing_bank_webhook():
+    """HMAC-SHA256 verified webhook endpoint called by the separate Bank website upon payment/subscription events."""
+    raw_body = request.get_data() or b""
+    sig_hdr = request.headers.get("X-Bank-Signature") or request.headers.get("X-Aethel-Signature") or ""
+    ts_hdr = request.headers.get("X-Bank-Timestamp") or request.headers.get("X-Aethel-Timestamp") or ""
+    secret = str(DB.get("settings", {}).get("bank_webhook_secret") or "").strip()
+
+    if not subscription_engine.verify_webhook_signature(raw_body, sig_hdr, ts_hdr, secret):
+        return jsonify({"error": "Invalid webhook signature."}), 401
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception:
+        return jsonify({"error": "Invalid JSON body."}), 400
+
+    with db_lock:
+        ok, res = subscription_engine.process_bank_webhook_event(DB, payload)
+        if not ok:
+            return jsonify({"error": res}), 400
+        save_db_unlocked()
+    return jsonify({"success": True, "result": res})
+
+
+# ==========================================
+# ADMIN SUBSCRIPTION, BANK & MODEL MANAGEMENT
+# ==========================================
+
+@app.route("/api/admin/plans", methods=["GET", "POST"])
+@admin_required
+def api_admin_plans():
+    if request.method == "GET":
+        subscription_engine.ensure_plans_and_bank_settings(DB)
+        return jsonify({"success": True, "plans": DB.get("subscription_plans", [])})
+
+    data = request.json or {}
+    pid = re.sub(r"[^a-z0-9_-]", "", str(data.get("id") or "").strip().lower())
+    if not pid:
+        return jsonify({"error": "Plan ID zorunludur (örn: plus)."}), 400
+    with db_lock:
+        plans = DB.setdefault("subscription_plans", [])
+        existing = next((p for p in plans if isinstance(p, dict) and p.get("id") == pid), None)
+        plan_rec = dict(existing or {})
+        plan_rec.update({
+            "id": pid,
+            "name": str(data.get("name") or plan_rec.get("name") or pid.title()).strip(),
+            "price": max(0.0, float(data.get("price") if data.get("price") is not None else plan_rec.get("price", 0))),
+            "currency": str(data.get("currency") or plan_rec.get("currency") or "TRY").upper()[:6],
+            "billing_period": str(data.get("billing_period") or plan_rec.get("billing_period") or "monthly"),
+            "monthly_budget_usd": max(0.05, float(data.get("monthly_budget_usd") if data.get("monthly_budget_usd") is not None else plan_rec.get("monthly_budget_usd", 1.0))),
+            "max_reasoning_level": max(1, min(6, int(data.get("max_reasoning_level") if data.get("max_reasoning_level") is not None else plan_rec.get("max_reasoning_level", 2)))),
+            "badge": str(data.get("badge") if "badge" in data else plan_rec.get("badge", "")).strip(),
+            "active": bool(data.get("active", plan_rec.get("active", True))),
+            "sort_order": int(data.get("sort_order") if data.get("sort_order") is not None else plan_rec.get("sort_order", len(plans) + 1)),
+            "features": dict(data.get("features") if isinstance(data.get("features"), dict) else plan_rec.get("features", {})),
+            "highlights": list(data.get("highlights") if isinstance(data.get("highlights"), list) else plan_rec.get("highlights", []))
+        })
+        if existing:
+            idx = plans.index(existing)
+            plans[idx] = plan_rec
+        else:
+            plans.append(plan_rec)
+        plans.sort(key=lambda x: int(x.get("sort_order", 99)))
+        save_db_unlocked()
+    return jsonify({"success": True, "plan": plan_rec, "plans": DB["subscription_plans"]})
+
+
+@app.route("/api/admin/plans/<plan_id>", methods=["DELETE"])
+@admin_required
+def api_admin_delete_plan(plan_id):
+    if plan_id == "free":
+        return jsonify({"error": "Ücretsiz temel plan silinemez."}), 400
+    with db_lock:
+        DB["subscription_plans"] = [p for p in DB.get("subscription_plans", []) if p.get("id") != plan_id]
+        save_db_unlocked()
+    return jsonify({"success": True, "plans": DB.get("subscription_plans", [])})
+
+
+@app.route("/api/admin/bank-config", methods=["POST"])
+@admin_required
+def api_admin_bank_config():
+    data = request.json or {}
+    with db_lock:
+        subscription_engine.ensure_plans_and_bank_settings(DB)
+        if "bank_site_url" in data:
+            DB["settings"]["bank_site_url"] = str(data.get("bank_site_url") or "").strip()
+        if "bank_checkout_path" in data:
+            DB["settings"]["bank_checkout_path"] = str(data.get("bank_checkout_path") or "/checkout").strip()
+        if data.get("rotate_secrets"):
+            import secrets as _sec
+            DB["settings"]["bank_webhook_secret"] = "whsec_" + _sec.token_hex(24)
+            DB["settings"]["bank_api_key"] = "bk_live_" + _sec.token_hex(24)
+        save_db_unlocked()
+    return jsonify({
+        "success": True,
+        "bank_config": {
+            "bank_site_url": DB["settings"].get("bank_site_url", ""),
+            "bank_checkout_path": DB["settings"].get("bank_checkout_path", "/checkout"),
+            "bank_webhook_secret": DB["settings"].get("bank_webhook_secret", ""),
+            "bank_api_key": DB["settings"].get("bank_api_key", ""),
+        }
+    })
+
+
+@app.route("/api/admin/users/<username>/subscription", methods=["POST"])
+@admin_required
+def api_admin_user_subscription(username):
+    u = DB.get("users", {}).get(username)
+    if not u:
+        return jsonify({"error": "Kullanıcı bulunamadı."}), 404
+    data = request.json or {}
+    with db_lock:
+        sub = subscription_engine.ensure_user_subscription(u, DB)
+        if data.get("plan_id"):
+            plan = subscription_engine.get_plan_by_id(DB, data["plan_id"])
+            sub["plan_id"] = plan["id"]
+            sub["status"] = "active"
+        if data.get("reset_usage"):
+            sub["cycle_spent_usd"] = 0.0
+        if "bonus_usd" in data and data.get("bonus_usd") is not None:
+            sub["bonus_usd"] = max(0.0, float(data["bonus_usd"]))
+        save_db_unlocked()
+    return jsonify({"success": True, "quota": subscription_engine.get_user_quota_summary(u, DB, include_internal=True)})
+
+
+@app.route("/api/admin/models/bulk-toggle", methods=["POST"])
+@admin_required
+def api_admin_models_bulk_toggle():
+    data = request.json or {}
+    active_val = bool(data.get("active", False))
+    mids = data.get("model_ids") if isinstance(data.get("model_ids"), list) else None
+    mtype = data.get("type") or None
+    with db_lock:
+        changed = pricing_engine.bulk_set_models_active(DB, active=active_val, model_ids=mids, mtype=mtype)
+        save_db_unlocked()
+    return jsonify({"success": True, "changed": changed, "active": active_val})
+
+
+@app.route("/api/admin/models/apply-whitelabel", methods=["POST"])
+@admin_required
+def api_admin_models_apply_whitelabel():
+    with db_lock:
+        renamed = pricing_engine.apply_whitelabel_to_db_models(DB)
+        save_db_unlocked()
+    return jsonify({"success": True, "renamed": renamed})
 
 
 if __name__ == "__main__":

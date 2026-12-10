@@ -1293,3 +1293,424 @@ def free_search_web(
             if len(merged) >= max_results:
                 return merged
     return merged
+
+
+_PLATFORM_LINK_PATTERNS = [
+    ("GitHub", r"https?://(?:www\.)?github\.com/([A-Za-z0-9_-]{2,39})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("X / Twitter", r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{2,30})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Instagram", r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9_.]{2,30})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("YouTube", r"https?://(?:www\.)?youtube\.com/@([A-Za-z0-9_.-]{2,40})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("TikTok", r"https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9_.]{2,30})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Twitch", r"https?://(?:www\.)?twitch\.tv/([A-Za-z0-9_]{2,30})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Reddit", r"https?://(?:www\.)?reddit\.com/(?:u|user)/([A-Za-z0-9_-]{2,30})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Bluesky", r"https?://(?:www\.)?bsky\.app/profile/([A-Za-z0-9_.-]{3,60})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Telegram", r"https?://(?:www\.)?t\.me/([A-Za-z0-9_]{3,32})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Linktree", r"https?://(?:www\.)?linktr\.ee/([A-Za-z0-9_.]{2,40})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Beacons", r"https?://(?:www\.)?beacons\.ai/([A-Za-z0-9_.]{2,40})(?=[/?#\s.,);\x22'>!]|$)"),
+    ("Carrd", r"https?://([A-Za-z0-9-]{2,40})\.carrd\.co(?=[/?#\s.,);\x22'>!]|$)"),
+]
+
+_RESERVED_PLATFORM_SEGMENTS = {
+    "home", "explore", "search", "login", "signup", "settings", "about", "help",
+    "privacy", "terms", "i", "intent", "share", "watch", "reel", "p", "r",
+    "features", "pricing", "marketplace", "topics", "orgs", "users", "s"
+}
+
+
+def extract_linked_identities(text_or_urls):
+    """
+    Scan text snippets, bios, or URLs to extract distinct platform accounts and handles,
+    revealing cross-platform aliases owned or linked by the same person/creator.
+    """
+    if isinstance(text_or_urls, (list, tuple)):
+        haystack = "\n".join(str(x or "") for x in text_or_urls)
+    else:
+        haystack = str(text_or_urls or "")
+
+    found = []
+    seen = set()
+    for platform, pat in _PLATFORM_LINK_PATTERNS:
+        for m in re.finditer(pat, haystack, flags=re.I):
+            handle = str(m.group(1) or "").strip().rstrip("./")
+            if not handle or handle.lower() in _RESERVED_PLATFORM_SEGMENTS:
+                continue
+            key = (platform, handle.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append({
+                "platform": platform,
+                "handle": handle,
+                "url": m.group(0).strip().rstrip(".,);'\">!"),
+            })
+    return found
+
+
+def cross_platform_identity_search(query, firecrawl_api_key="", venice_api_key="", timeout=12):
+    """
+    Zero-token cross-platform public identity & alias finder.
+    Queries public APIs (GitHub, Bluesky, Reddit JSON, Wikipedia/Wikidata) alongside
+    link-hub / alias search operators, then cross-references bio links to surface
+    different usernames owned by the same public figure/creator.
+    Strictly public data only — never bypasses private/login walls or CAPTCHAs.
+    """
+    q = str(query or "").strip()
+    if not q:
+        return {"query": q, "profiles": [], "discovered_aliases": [], "web_matches": [], "summary": ""}
+
+    session = get_http_session()
+    handle_guess = ""
+    mh = re.search(r"@([A-Za-z0-9_.-]{2,40})", q)
+    if mh:
+        handle_guess = mh.group(1)
+    elif re.match(r"^[A-Za-z0-9_.-]{2,35}$", q):
+        handle_guess = q
+    clean_q = q.lstrip("@").strip()
+
+    profiles = []
+    web_matches = []
+    corpus_chunks = []
+
+    def _fetch_github():
+        if session is None:
+            return []
+        out = []
+        try:
+            r = session.get(
+                f"https://api.github.com/search/users?q={quote_plus(clean_q)}&per_page=4",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "AethelResearchBot/1.0"},
+                timeout=8,
+            )
+            if r.status_code == 200:
+                for u in (r.json().get("items") or [])[:3]:
+                    login = u.get("login")
+                    if not login:
+                        continue
+                    ur = session.get(
+                        f"https://api.github.com/users/{login}",
+                        headers={"Accept": "application/vnd.github+json", "User-Agent": "AethelResearchBot/1.0"},
+                        timeout=6,
+                    )
+                    ud = ur.json() if ur.status_code == 200 else u
+                    bio = str(ud.get("bio") or "").strip()
+                    blog = str(ud.get("blog") or "").strip()
+                    tw = str(ud.get("twitter_username") or "").strip()
+                    out.append({
+                        "platform": "GitHub",
+                        "handle": login,
+                        "display_name": ud.get("name") or login,
+                        "url": ud.get("html_url") or f"https://github.com/{login}",
+                        "bio": bio,
+                        "website": blog,
+                        "linked_x": tw,
+                        "avatar_url": ud.get("avatar_url") or "",
+                    })
+                    if tw:
+                        out.append({
+                            "platform": "X / Twitter",
+                            "handle": tw,
+                            "display_name": ud.get("name") or tw,
+                            "url": f"https://x.com/{tw}",
+                            "bio": f"Linked directly from GitHub profile @{login}",
+                        })
+        except Exception:
+            pass
+        return out
+
+    def _fetch_bluesky():
+        if session is None:
+            return []
+        out = []
+        try:
+            r = session.get(
+                f"https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q={quote_plus(clean_q)}&limit=5",
+                headers={"Accept": "application/json"},
+                timeout=8,
+            )
+            if r.status_code == 200:
+                for a in (r.json().get("actors") or [])[:4]:
+                    h = a.get("handle") or ""
+                    if not h:
+                        continue
+                    out.append({
+                        "platform": "Bluesky",
+                        "handle": h,
+                        "display_name": a.get("displayName") or h,
+                        "url": f"https://bsky.app/profile/{h}",
+                        "bio": str(a.get("description") or "").strip(),
+                        "avatar_url": a.get("avatar") or "",
+                    })
+        except Exception:
+            pass
+        return out
+
+    def _fetch_reddit():
+        if session is None:
+            return []
+        out = []
+        target_user = handle_guess or (clean_q if " " not in clean_q else "")
+        if target_user:
+            try:
+                r = session.get(
+                    f"https://www.reddit.com/user/{quote_plus(target_user)}/about.json",
+                    headers={"User-Agent": "AethelResearchBot/1.0 (public lookup)"},
+                    timeout=8,
+                )
+                if r.status_code == 200:
+                    d = (r.json() or {}).get("data") or {}
+                    if d.get("name"):
+                        sub_d = d.get("subreddit") or {}
+                        out.append({
+                            "platform": "Reddit",
+                            "handle": d["name"],
+                            "display_name": sub_d.get("title") or d["name"],
+                            "url": f"https://www.reddit.com/user/{d['name']}",
+                            "bio": str(sub_d.get("public_description") or "").strip(),
+                        })
+            except Exception:
+                pass
+        return out
+
+    def _fetch_wikidata():
+        if session is None:
+            return []
+        out = []
+        try:
+            r = session.get(
+                f"https://www.wikidata.org/w/api.php?action=wbsearchentities&search={quote_plus(clean_q)}&language=en&limit=3&format=json",
+                headers={"Accept": "application/json", "User-Agent": "AethelResearchBot/1.0"},
+                timeout=8,
+            )
+            if r.status_code == 200:
+                for item in (r.json().get("search") or [])[:2]:
+                    qid = item.get("id")
+                    lbl = item.get("label") or ""
+                    desc = item.get("description") or ""
+                    if qid and lbl:
+                        out.append({
+                            "platform": "Wikidata",
+                            "handle": qid,
+                            "display_name": lbl,
+                            "url": f"https://www.wikidata.org/wiki/{qid}",
+                            "bio": desc,
+                        })
+        except Exception:
+            pass
+        return out
+
+    def _fetch_linkhub_search():
+        res = []
+        queries = [
+            f'"{clean_q}" (linktr.ee OR beacons.ai OR carrd.co OR bio.link OR github.com OR x.com OR instagram.com OR youtube.com OR tiktok.com)',
+            f'"{clean_q}" ("also known as" OR "formerly" OR "alt account" OR "hesap" OR "kullanıcı adı")',
+        ]
+        for sub_q in queries:
+            res.extend(free_search_web(sub_q, max_results=5, venice_api_key=venice_api_key))
+        return res
+
+    tasks = {
+        "github": _fetch_github,
+        "bluesky": _fetch_bluesky,
+        "reddit": _fetch_reddit,
+        "wikidata": _fetch_wikidata,
+        "web": _fetch_linkhub_search,
+    }
+    pool = ThreadPoolExecutor(max_workers=len(tasks))
+    try:
+        fmap = {pool.submit(fn): name for name, fn in tasks.items()}
+        try:
+            for fut in as_completed(fmap, timeout=timeout):
+                name = fmap[fut]
+                try:
+                    val = fut.result() or []
+                except Exception:
+                    val = []
+                if name == "web":
+                    web_matches.extend(val)
+                else:
+                    profiles.extend(val)
+        except Exception:
+            pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    for p in profiles:
+        corpus_chunks.extend([p.get("url", ""), p.get("bio", ""), p.get("website", "")])
+    for w in web_matches:
+        corpus_chunks.extend([w.get("url", ""), w.get("title", ""), w.get("snippet", "")])
+
+    discovered_aliases = extract_linked_identities(corpus_chunks)
+    for p in profiles:
+        k = (p.get("platform", ""), str(p.get("handle", "")).lower())
+        if p.get("url") and not any((a["platform"], a["handle"].lower()) == k for a in discovered_aliases):
+            discovered_aliases.append({
+                "platform": p.get("platform", "Profile"),
+                "handle": p.get("handle", ""),
+                "url": p.get("url", ""),
+            })
+
+    lines = [f"[Cross-Platform Public Identity Lookup: {q}]"]
+    if profiles:
+        lines.append("Public API Profiles Found:")
+        for p in profiles[:10]:
+            bio_part = f" — Bio: {p['bio'][:180]}" if p.get("bio") else ""
+            web_part = f" | Web: {p['website']}" if p.get("website") else ""
+            lines.append(f"  * [{p['platform']}] {p.get('display_name') or p['handle']} (@{p['handle']}) -> {p['url']}{bio_part}{web_part}")
+    if discovered_aliases:
+        lines.append("Linked Handles & Cross-Platform Accounts Extracted:")
+        for a in discovered_aliases[:15]:
+            lines.append(f"  * {a['platform']}: @{a['handle']} ({a['url']})")
+    if web_matches:
+        seen_w = set()
+        lines.append("Web / Link-Hub Matches:")
+        for w in web_matches:
+            u = w.get("url", "")
+            if not u or u in seen_w:
+                continue
+            seen_w.add(u)
+            lines.append(f"  * {w.get('title') or u} -> {u} | {w.get('snippet', '')[:200]}")
+            if len(seen_w) >= 8:
+                break
+
+    return {
+        "query": q,
+        "profiles": profiles,
+        "discovered_aliases": discovered_aliases,
+        "web_matches": web_matches[:10],
+        "summary": "\n".join(lines),
+    }
+
+
+def legitimate_public_scrape_fallback(url, safe_url_fn=None, timeout=14):
+    """
+    Legitimate public-API / public-reader / Wayback Machine fallback when direct HTML fetch
+    hits a wall or empty JS shell. Strictly respects access controls — NEVER attempts to solve,
+    spoof, or bypass CAPTCHAs, Turnstile, or private login gates.
+    """
+    raw_u = str(url or "").strip()
+    if not raw_u or (safe_url_fn and not safe_url_fn(raw_u)):
+        return {"ok": False, "error": "Invalid or blocked URL."}
+
+    session = get_http_session()
+    if session is None:
+        return {"ok": False, "error": "HTTP client unavailable."}
+
+    parsed = urlparse(raw_u)
+    host = (parsed.netloc or "").lower()
+    path = parsed.path or ""
+
+    # 1. Reddit official JSON endpoint
+    if "reddit.com" in host and not path.endswith(".json"):
+        try:
+            json_u = f"https://www.reddit.com{path.rstrip('/')}.json"
+            r = session.get(json_u, headers={"User-Agent": "AethelReader/1.0 (public json)"}, timeout=timeout)
+            if r.status_code == 200 and r.content:
+                data = r.json()
+                texts = []
+                if isinstance(data, list):
+                    for block in data[:2]:
+                        children = ((block.get("data") or {}).get("children") or [])
+                        for ch in children[:8]:
+                            cd = ch.get("data") or {}
+                            if cd.get("title"):
+                                texts.append(f"# {cd['title']}")
+                            if cd.get("selftext"):
+                                texts.append(cd["selftext"][:1500])
+                            if cd.get("body"):
+                                texts.append(f"- u/{cd.get('author', 'user')}: {cd['body'][:600]}")
+                elif isinstance(data, dict):
+                    cd = data.get("data") or {}
+                    if cd.get("public_description"):
+                        texts.append(str(cd["public_description"]))
+                if texts:
+                    return {"ok": True, "url": raw_u, "content": "\n\n".join(texts)[:7000], "source": "reddit_official_json"}
+        except Exception:
+            pass
+
+    # 2. Wikipedia REST Summary API
+    m_wiki = re.match(r"^(en|tr|de|fr|es)\.wikipedia\.org$", host)
+    if m_wiki and "/wiki/" in path:
+        try:
+            lang = m_wiki.group(1)
+            slug = path.split("/wiki/", 1)[1].split("#", 1)[0]
+            api_u = f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/{slug}"
+            r = session.get(api_u, headers={"Accept": "application/json", "User-Agent": "AethelReader/1.0"}, timeout=timeout)
+            if r.status_code == 200:
+                d = r.json() or {}
+                extract = d.get("extract") or ""
+                if extract:
+                    return {"ok": True, "url": raw_u, "title": d.get("title", ""), "content": extract[:7000], "source": "wikipedia_rest"}
+        except Exception:
+            pass
+
+    # 3. GitHub Public Repo REST API
+    if host in ("github.com", "www.github.com"):
+        parts = [p for p in path.split("/") if p]
+        if len(parts) >= 2 and parts[0] not in _RESERVED_PLATFORM_SEGMENTS:
+            owner, repo = parts[0], parts[1]
+            try:
+                r = session.get(
+                    f"https://api.github.com/repos/{owner}/{repo}",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "AethelReader/1.0"},
+                    timeout=timeout,
+                )
+                if r.status_code == 200:
+                    rd = r.json() or {}
+                    readme_r = session.get(
+                        f"https://api.github.com/repos/{owner}/{repo}/readme",
+                        headers={"Accept": "application/vnd.github.raw+json", "User-Agent": "AethelReader/1.0"},
+                        timeout=timeout,
+                    )
+                    readme_txt = readme_r.text[:5500] if readme_r.status_code == 200 else ""
+                    summary = f"# {rd.get('full_name', owner + '/' + repo)}\nStars: {rd.get('stargazers_count', 0)} | {rd.get('description') or ''}\n\n{readme_txt}"
+                    return {"ok": True, "url": raw_u, "title": rd.get("full_name", ""), "content": summary[:7000], "source": "github_rest_api"}
+            except Exception:
+                pass
+
+    # 4. YouTube Official oEmbed API
+    if "youtube.com" in host or "youtu.be" in host:
+        try:
+            oe = session.get(f"https://www.youtube.com/oembed?url={quote_plus(raw_u)}&format=json", timeout=10)
+            if oe.status_code == 200:
+                od = oe.json() or {}
+                txt = f"Video Title: {od.get('title', '')}\nChannel: {od.get('author_name', '')} ({od.get('author_url', '')})"
+                return {"ok": True, "url": raw_u, "title": od.get("title", ""), "content": txt, "images": [od["thumbnail_url"]] if od.get("thumbnail_url") else [], "source": "youtube_oembed"}
+        except Exception:
+            pass
+
+    # 5. Jina Public Reader
+    jr = fetch_via_jina_reader(raw_u, safe_url_fn=safe_url_fn, timeout=timeout)
+    if jr.get("ok"):
+        return jr
+    if jr.get("blocked"):
+        return {
+            "ok": False,
+            "blocked": True,
+            "blocked_reason": "Target site requires human verification / CAPTCHA or login (cannot be bypassed).",
+            "error": jr.get("error") or "Anti-bot / CAPTCHA gate",
+        }
+
+    # 6. Internet Archive Wayback Machine public snapshot (archived public copy only)
+    try:
+        wb = session.get(f"https://archive.org/wayback/available?url={quote_plus(raw_u)}", timeout=10)
+        if wb.status_code == 200:
+            snap = ((wb.json() or {}).get("archived_snapshots") or {}).get("closest") or {}
+            snap_u = snap.get("url")
+            if snap.get("available") and snap_u:
+                sr = session.get(snap_u, timeout=timeout)
+                blocked, gate_reason = detect_antibot_gate(sr.status_code, sr.headers, sr.text[:8000])
+                if not blocked and sr.status_code == 200 and sr.text:
+                    clean_txt = _default_strip_html(sr.text)[:6500]
+                    if len(clean_txt) > 120:
+                        return {
+                            "ok": True,
+                            "url": raw_u,
+                            "archive_url": snap_u,
+                            "content": f"[Archive Snapshot ({snap.get('timestamp', '')})]\n{clean_txt}",
+                            "source": "wayback_archive",
+                        }
+    except Exception:
+        pass
+
+    return {"ok": False, "error": "Public endpoints could not retrieve content for this URL."}
+

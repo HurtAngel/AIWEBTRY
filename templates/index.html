@@ -22,7 +22,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261210a">
     <script>
         if ("serviceWorker" in navigator) {
             window.addEventListener("load", () => {
@@ -55,7 +55,7 @@
                 <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#1f2228] border border-white/[0.12] text-[#a8c7fa] shadow-inner"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L4.5 20h3.3L12 10.2L16.2 20h3.3L12 3z"/><path d="M7.2 15.6Q12 12.6 16.8 15.6"/><circle cx="12" cy="17.2" r="1.35" fill="currentColor" stroke="none"/></svg></div>
                 <div>
                     <h1 id="authSiteTitle" class="text-[22px] font-semibold tracking-tight text-white font-display">Aethel</h1>
-                    <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-0.5">Gizli Yapay Zeka Roleplay ve Yaratıcı Stüdyo</p>
+                    <p id="authSiteSubtitle" class="text-[13px] text-[#9aa0a6] mt-0.5">Yapay Zeka Asistanı &amp; Yaratıcı Stüdyo</p>
                 </div>
             </div>
 
@@ -138,13 +138,13 @@
             </div>
 
             <nav class="space-y-1">
-                <button onclick="switchTab('rp')" id="tabBtn_rp" class="tab-btn nav-item nav-item-active w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
-                    <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
-                    <span>Yapay Zeka Roleplay</span>
-                </button>
-                <button onclick="switchTab('assistant')" id="tabBtn_assistant" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
+                <button onclick="switchTab('assistant')" id="tabBtn_assistant" class="tab-btn nav-item nav-item-active w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                     <span>Yapay Zeka Asistanı</span>
+                </button>
+                <button onclick="switchTab('rp')" id="tabBtn_rp" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
+                    <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
+                    <span>Yapay Zeka Roleplay</span>
                 </button>
                 <button onclick="switchTab('dm')" id="tabBtn_dm" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -159,6 +159,10 @@
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
                     <span>Video Stüdyo</span>
                 </button>
+                <button onclick="switchTab('audio')" id="tabBtn_audio" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
+                    <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    <span>Ses &amp; Müzik</span>
+                </button>
                 <button onclick="switchTab('studio')" id="tabBtn_studio" class="tab-btn nav-item w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium">
                     <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
                     <span>Karakterler ve LoRA</span>
@@ -171,9 +175,14 @@
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                 <span>Uygulamayı Kur</span>
             </button>
-            <button type="button" onclick="openCreditPopover()" id="userCreditsBox" class="w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition" title="Kredi Fiyatlandırmasını ve Son Kullanımları Gör">
-                <span id="userCreditsLabel" class="text-[#9aa0a6]">Kredi</span>
-                <span id="userCredits" class="font-semibold tabular-nums">0</span>
+            <button type="button" onclick="handleBillingBadgeClick()" id="userCreditsBox" class="w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition" title="Abonelik Planı ve Kalan Kullanım Kotası">
+                <div class="w-full flex items-center justify-between gap-2">
+                    <span id="userCreditsLabel" class="text-[#9aa0a6] truncate">Aethel Free</span>
+                    <span id="userCredits" class="font-semibold tabular-nums text-emerald-400">%100</span>
+                </div>
+                <div id="userQuotaBarWrap" class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+                    <div id="userQuotaBarFill" class="h-full rounded-full bg-emerald-400 transition-all duration-300" style="width: 100%"></div>
+                </div>
             </button>
             <div class="flex items-center gap-1">
                 <button onclick="openSettingsModal('profile')" class="flex-1 flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-white/[0.06] text-[#eceef1] text-xs font-medium truncate text-left transition" title="Profil ve Ayarlar">
@@ -202,12 +211,12 @@
             <button id="mobileDrawerBtn" onclick="toggleMobileDrawer()" class="icon-btn w-9 h-9" title="Menü / Liste" aria-label="Menü">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
             </button>
-            <span id="mobileHeaderTitle" class="font-semibold text-[15px] tracking-tight truncate max-w-[140px] text-[#eceef1]">Yapay Zeka Roleplay</span>
+            <span id="mobileHeaderTitle" class="font-semibold text-[15px] tracking-tight truncate max-w-[140px] text-[#eceef1]">Yapay Zeka Asistanı</span>
         </div>
 
         <div class="flex items-center gap-1 shrink-0">
-            <button type="button" onclick="openCreditPopover()" id="userCreditsMobileBox" class="px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition" title="Krediler ve Kullanım">
-                <span id="userCreditsMobile">0</span>
+            <button type="button" onclick="handleBillingBadgeClick()" id="userCreditsMobileBox" class="px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center gap-1.5 tabular-nums cursor-pointer transition" title="Abonelik ve Kullanım Kotası">
+                <span id="userCreditsMobile">%100</span>
             </button>
             <button onclick="switchTab('studio')" class="icon-btn w-8 h-8" title="Karakterler ve LoRA" aria-label="Karakter Stüdyosu">
                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>
@@ -245,8 +254,8 @@
     <!-- ANA İÇERİK ALANI -->
     <main id="mainContentArea" class="flex-1 min-h-0 overflow-hidden relative flex flex-col">
 
-        <!-- 1. SEKME: AI ROLEPLAY -->
-        <section id="tab_rp" class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden w-full">
+        <!-- 2. SEKME: AI ROLEPLAY -->
+        <section id="tab_rp" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
             <aside id="rpSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[290px] lg:w-[300px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-5 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between lg:hidden pb-3 border-b border-white/[0.08]">
                     <span class="text-sm font-semibold text-[#eceef1]">Karakterler ve Sohbetler</span>
@@ -400,8 +409,8 @@
             </div>
         </section>
 
-        <!-- TAB 2: AI ASSISTANT & CODE WORKSPACE -->
-        <section id="tab_assistant" class="flex-1 min-h-0 hidden flex-col lg:flex-row overflow-hidden w-full">
+        <!-- 1. SEKME: AI ASİSTAN & ÇALIŞMA ALANI -->
+        <section id="tab_assistant" class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden w-full">
             <aside id="astSidebarPanel" class="fixed lg:static inset-y-0 left-0 z-50 w-[280px] lg:w-[260px] drawer-surface flex flex-col shrink-0 h-full overflow-y-auto p-4 space-y-4 -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-out">
                 <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
                     <h2 class="text-xs font-semibold text-[#eceef1]">Sohbet Geçmişi</h2>
@@ -421,11 +430,16 @@
                 <!-- CHAT COLUMN -->
                 <div class="flex-1 min-h-0 flex flex-col overflow-hidden min-w-0 relative">
                     <div class="min-h-[52px] px-3 lg:px-5 py-1.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[#0f1012]/95 z-10">
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                             <select id="astModelSelect" onchange="saveUserPreferences(); syncModelPickerButtons();" class="hidden"></select>
-                            <button type="button" id="astModelSelectBtn" onclick="openModelPicker('astModelSelect')" class="inline-flex items-center gap-2 px-3.5 h-8 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] hover:border-white/20 text-[#eceef1] text-xs font-medium max-w-[190px] sm:max-w-[260px] transition cursor-pointer" title="Asistan Modeli Seç">
+                            <button type="button" id="astModelSelectBtn" onclick="openModelPicker('astModelSelect')" class="inline-flex items-center gap-2 px-3.5 h-8 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] hover:border-white/20 text-[#eceef1] text-xs font-medium max-w-[165px] sm:max-w-[230px] transition cursor-pointer" title="Asistan Modeli Seç">
                                 <span id="astModelSelectLabel" class="truncate">Model Seç</span>
                                 <svg class="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                            </button>
+                            <button type="button" id="astReasoningBtn" onclick="openReasoningPicker()" class="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] hover:border-white/20 text-[#eceef1] text-[11.5px] font-medium transition cursor-pointer shrink-0" title="Akıl Yürütme (Reasoning) Seviyesi">
+                                <span id="astReasoningBtnDot" class="w-2 h-2 rounded-full bg-[#38bdf8] shrink-0" style="box-shadow: 0 0 8px #38bdf8;"></span>
+                                <span class="hidden md:inline text-[#9aa0a6]">Akıl:</span>
+                                <span id="astReasoningBtnLabel" class="font-semibold">Dengeli</span>
                             </button>
                         </div>
                         <div class="flex items-center gap-1.5">
@@ -434,21 +448,19 @@
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
                                 <span class="hidden sm:inline">Kod</span>
                             </label>
-                            <label class="pill-toggle" title="Web Arama">
+                            <label class="pill-toggle" title="Web Arama &amp; Kimlik Araştırması">
                                 <input id="astWebSearch" type="checkbox" onchange="saveUserPreferences()">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" x2="22" y1="12" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                                 <span class="hidden sm:inline">Web</span>
-                            </label>
-                            <label class="pill-toggle" title="Otonom Ajan Modu (Çok adımlı akıl yürütme, web araştırması, öz-denetim, doğrulama ve yeniden deneme)">
-                                <input id="astAgentMode" type="checkbox" onchange="saveUserPreferences()">
-                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                                <span class="hidden sm:inline">Ajan</span>
                             </label>
                             <label class="pill-toggle" title="Uygulama Modu (Cihaz Klasörü + RAM İndirme)">
                                 <input id="astAppMode" type="checkbox" onchange="onAstAppModeToggle(); saveUserPreferences();">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
                                 <span class="hidden sm:inline">Uygulama</span>
                             </label>
+                            <button type="button" onclick="exportActiveAstChat()" class="icon-btn w-8 h-8" title="Sohbeti Markdown (.md) Olarak İndir" aria-label="Sohbeti İndir">
+                                <svg class="w-[16px] h-[16px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                            </button>
                             <button onclick="toggleAstParams()" class="icon-btn w-8 h-8" title="Model Parametreleri" aria-label="Parametreler">
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="1" x2="7" y1="14" y2="14"/><line x1="9" x2="15" y1="8" y2="8"/><line x1="17" x2="23" y1="16" y2="16"/></svg>
                             </button>
@@ -463,12 +475,12 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="font-semibold text-[#eceef1]">Model Parametreleri</span>
                             <div class="flex flex-wrap items-center gap-2">
-                                <label class="pill-toggle" title="Asistanın otonom olarak Görsel, Video ve PDF üretmesine izin ver">
+                                <label class="pill-toggle" title="Asistanın otonom olarak Görsel, Video, Ses ve PDF üretmesine izin ver">
                                     <input id="astAutoMedia" type="checkbox" checked onchange="saveUserPreferences()">
                                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
-                                    <span>Otomatik Medya &amp; PDF</span>
+                                    <span>Otomatik Medya &amp; Ses</span>
                                 </label>
-                                <span class="px-2.5 py-0.5 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-[11px]">Düşünme: Kapalı</span>
+                                <button type="button" onclick="openReasoningPicker()" class="px-2.5 py-1 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#a8c7fa] text-[11px] font-medium cursor-pointer transition">Akıl Yürütme Seviyesi →</button>
                             </div>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -520,6 +532,7 @@
                     <div id="astAttachStrip" class="hidden px-4 py-2 bg-[#141518] border-t border-white/[0.07] flex flex-wrap items-center gap-2 shrink-0"></div>
 
                     <div class="px-3 lg:px-6 pb-3 pt-1.5 shrink-0 z-20 bg-[#0f1012] relative">
+                        <div id="astSlashMenu" class="hidden max-w-[780px] mx-auto mb-2 panel-surface border rounded-2xl p-2 shadow-2xl space-y-1"></div>
                         <div id="astSessionFilesMenu" class="hidden max-w-[780px] mx-auto mb-2 panel-surface border rounded-2xl p-2.5 shadow-2xl space-y-2">
                             <div class="flex items-center justify-between gap-2 px-1 pb-1.5 border-b border-white/[0.07]">
                                 <span class="text-[11px] font-semibold text-[#eceef1] shrink-0">Sohbet Dosyaları &amp; Görseller</span>
@@ -533,8 +546,8 @@
                             <input id="astSessionFilesSearch" type="text" oninput="renderAstSessionFilesUI()" placeholder="Başlık, #no veya file_id ara..." class="w-full rounded-xl px-2.5 py-1.5 text-xs bg-[#121316] border border-white/10 text-white placeholder-[#6c727a] outline-none">
                             <div id="astSessionFilesList" class="max-h-60 overflow-y-auto space-y-1"></div>
                         </div>
-                        <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1.5 px-2.5 py-1.5">
-                            <label class="icon-btn w-9 h-9 shrink-0 mb-0.5" title="Dosya veya Görsel Ekle" aria-label="Dosya Ekle">
+                        <div class="max-w-[780px] mx-auto composer-shell flex items-end gap-1 px-2.5 py-1.5">
+                            <label class="icon-btn w-9 h-9 shrink-0 mb-0.5 cursor-pointer" title="Dosya veya Görsel Ekle" aria-label="Dosya Ekle">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                                 <input id="astAttachFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.html,.css,.sql,.xml,.yaml,.yml" onchange="handleAstFileSelect(this)" class="hidden">
                             </label>
@@ -542,8 +555,12 @@
                                 <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
                                 <span id="astSessionFilesCount" class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#a8c7fa] text-[#0f1012] text-[10px] font-bold flex items-center justify-center">0</span>
                             </button>
-                            <textarea id="astInput" rows="1" placeholder="Herhangi bir şey sorun..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
-                            <button onclick="sendAssistantMessage()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
+                            <button type="button" id="astSlashBtn" onclick="toggleAstSlashMenu()" class="icon-btn w-8 h-9 shrink-0 mb-0.5 font-mono text-sm font-bold text-[#9aa0a6]" title="Hızlı Komutlar (/)" aria-label="Hızlı Komutlar">/</button>
+                            <textarea id="astInput" rows="1" placeholder="Herhangi bir şey sorun veya / yazın..." onpaste="handleAstPaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey && window.innerWidth>=1024){event.preventDefault(); sendAssistantMessage();}" oninput="handleAstInputSlash(this); this.style.height='';this.style.height=Math.min(this.scrollHeight, 140)+'px'" class="composer-input flex-1 px-2 py-2.5 text-[14.5px] leading-normal resize-none min-h-[42px] max-h-36"></textarea>
+                            <button type="button" id="astMicBtn" onclick="toggleAstMicInput()" class="icon-btn w-9 h-9 shrink-0 mb-0.5" title="Sesle Yaz (STT Mikrofon)" aria-label="Sesle Yaz">
+                                <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                            </button>
+                            <button onclick="handleAstSendOrStop()" id="astSendBtn" class="btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5" title="Gönder" aria-label="Gönder">
                                 <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                             </button>
                         </div>
@@ -886,7 +903,155 @@
             </div>
         </section>
 
-        <!-- 6. SEKME: KARAKTER & LORA STÜDYOSU -->
+        <!-- 6. SEKME: SES & MÜZİK STÜDYOSU (TTS, VOICE CLONE, MUSIC/SFX, VOICE CHANGER & STT) -->
+        <section id="tab_audio" class="flex-1 min-h-0 hidden overflow-y-auto scroll-smooth-box p-4 lg:p-6 w-full bg-[#0f1012]">
+            <div class="max-w-7xl mx-auto space-y-5 pb-12 lg:pb-8">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-display font-semibold text-base text-[#eceef1]">Ses &amp; Müzik Stüdyosu</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Metin seslendirme (TTS), sıfır örnek ses klonlama, yapay zeka müzik &amp; efekt üretimi, ses dönüştürme ve deşifre.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" id="audSubBtn_tts" onclick="switchAudioStudioMode('tts')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer bg-[#a8c7fa] text-[#0b0d11]">Seslendirme (TTS)</button>
+                        <button type="button" id="audSubBtn_clone" onclick="switchAudioStudioMode('clone')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer btn-surface text-[#c4c7c5]">Ses Klonlama</button>
+                        <button type="button" id="audSubBtn_music" onclick="switchAudioStudioMode('music')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer btn-surface text-[#c4c7c5]">Müzik &amp; SFX</button>
+                        <button type="button" id="audSubBtn_changer" onclick="switchAudioStudioMode('changer')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer btn-surface text-[#c4c7c5]">Dönüştür &amp; STT</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <div class="lg:col-span-5 panel-surface border rounded-3xl p-5 space-y-4 h-fit">
+                        <!-- TTS PANEL -->
+                        <div id="audPanel_tts" class="space-y-3.5">
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Seslendirme (TTS) Modeli</label>
+                                <select id="audTtsModelSelect" onchange="renderAudioStudioControls()" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                            </div>
+                            <div id="audTtsCloneBadge" class="hidden px-3 py-1.5 rounded-xl bg-[#a8c7fa]/10 border border-[#a8c7fa]/30 text-[11px] text-[#a8c7fa]">
+                                Seçili model klonlanmış özel seslerinizi destekliyor.
+                            </div>
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div class="space-y-1">
+                                    <label class="text-xs font-medium text-[#9aa0a6] block">Ses Karakteri</label>
+                                    <select id="audTtsVoiceSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                                </div>
+                                <div class="space-y-1">
+                                    <label class="text-xs font-medium text-[#9aa0a6] block">Çıktı Formatı</label>
+                                    <select id="audTtsFormatSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                                </div>
+                            </div>
+                            <div class="space-y-1.5">
+                                <div class="flex justify-between text-[11px] text-[#9aa0a6]">
+                                    <span>Konuşma Hızı</span>
+                                    <span id="audTtsSpeedVal" class="text-[#eceef1] font-medium tabular-nums">1.00x</span>
+                                </div>
+                                <input id="audTtsSpeed" type="range" min="0.5" max="1.8" step="0.05" value="1.0" oninput="document.getElementById('audTtsSpeedVal').innerText=parseFloat(this.value).toFixed(2)+'x'" class="w-full h-1.5 bg-[#2a2d33] rounded-lg accent-[#a8c7fa]">
+                            </div>
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Seslendirilecek Metin</label>
+                                <textarea id="audTtsText" rows="4" placeholder="Metni buraya yazın..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                            </div>
+                            <button type="button" id="audTtsRunBtn" onclick="runAudioTts()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Ses Üret</button>
+                        </div>
+
+                        <!-- VOICE CLONING PANEL -->
+                        <div id="audPanel_clone" class="hidden space-y-3.5">
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Ses Klonlama Modeli</label>
+                                <select id="audCloneModelSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                            </div>
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Klon Ses Adı</label>
+                                <input id="audCloneName" type="text" placeholder="Örn: Anlatıcı Sesim" class="w-full rounded-2xl px-3.5 py-2.5 text-sm">
+                            </div>
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Referans Ses Dosyası (5-30 sn temiz konuşma)</label>
+                                <input id="audCloneFile" type="file" accept="audio/*" class="w-full rounded-2xl p-2.5 text-xs bg-[#131417] border border-white/10">
+                            </div>
+                            <button type="button" id="audCloneRunBtn" onclick="runVoiceClone()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Sesi Klonla</button>
+                            <div class="pt-3 border-t border-white/[0.07] space-y-2">
+                                <h4 class="text-xs font-medium text-[#9aa0a6]">Kayıtlı Klon Sesler</h4>
+                                <div id="audClonedVoicesList" class="space-y-1.5 max-h-44 overflow-y-auto"></div>
+                            </div>
+                        </div>
+
+                        <!-- MUSIC & SFX PANEL -->
+                        <div id="audPanel_music" class="hidden space-y-3.5">
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Müzik / Ses Efekti Modeli</label>
+                                <select id="audMusicModelSelect" onchange="renderAudioStudioControls()" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                                <div class="space-y-1">
+                                    <label class="text-xs font-medium text-[#9aa0a6] block">Süre</label>
+                                    <select id="audMusicDurationSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                                </div>
+                                <label id="audMusicInstrumentalWrap" class="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-[#131417] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
+                                    <input id="audMusicInstrumental" type="checkbox" class="accent-[#a8c7fa]">
+                                    <span>Enstrümantal (Sözsüz)</span>
+                                </label>
+                            </div>
+                            <div class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Müzik / Efekt Tarifi</label>
+                                <textarea id="audMusicPrompt" rows="3" placeholder="Örn: Sinematik synthwave gece sürüşü veya yağmur + şimşek efekti..." class="w-full rounded-2xl p-3 text-sm resize-none"></textarea>
+                            </div>
+                            <div id="audMusicLyricsWrap" class="space-y-1">
+                                <label class="text-xs font-medium text-[#9aa0a6] block">Şarkı Sözleri (Opsiyonel)</label>
+                                <textarea id="audMusicLyrics" rows="3" placeholder="[Verse 1] ..." class="w-full rounded-2xl p-3 text-xs resize-none"></textarea>
+                            </div>
+                            <button type="button" id="audMusicRunBtn" onclick="runAudioMusic()" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Müzik / SFX Üret</button>
+                        </div>
+
+                        <!-- VOICE CHANGER & STT PANEL -->
+                        <div id="audPanel_changer" class="hidden space-y-5">
+                            <div class="space-y-3 pb-4 border-b border-white/[0.08]">
+                                <h3 class="text-xs font-semibold text-[#eceef1]">Ses Dönüştürücü (Voice Changer)</h3>
+                                <div class="space-y-1">
+                                    <label class="text-xs font-medium text-[#9aa0a6] block">Model</label>
+                                    <select id="audVcModelSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2.5">
+                                    <div class="space-y-1">
+                                        <label class="text-xs font-medium text-[#9aa0a6] block">Hedef Ses</label>
+                                        <input id="audVcTargetVoice" type="text" value="Rachel" class="w-full rounded-2xl px-3 py-2 text-xs">
+                                    </div>
+                                    <label class="flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#131417] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer self-end">
+                                        <input id="audVcNoise" type="checkbox" checked class="accent-[#a8c7fa]">
+                                        <span>Gürültü Sil</span>
+                                    </label>
+                                </div>
+                                <input id="audVcFile" type="file" accept="audio/*" class="w-full rounded-2xl p-2.5 text-xs bg-[#131417] border border-white/10">
+                                <button type="button" id="audVcRunBtn" onclick="runVoiceChanger()" class="w-full py-2.5 rounded-2xl btn-primary font-semibold text-xs">Sesi Dönüştür</button>
+                            </div>
+
+                            <div class="space-y-3">
+                                <h3 class="text-xs font-semibold text-[#eceef1]">Konuşmadan Metne (STT Deşifre)</h3>
+                                <div class="space-y-1">
+                                    <label class="text-xs font-medium text-[#9aa0a6] block">Deşifre Modeli</label>
+                                    <select id="audAsrModelSelect" class="w-full rounded-2xl p-2.5 text-xs"></select>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <input id="audAsrFile" type="file" accept="audio/*" class="flex-1 rounded-2xl p-2 text-xs bg-[#131417] border border-white/10 min-w-0">
+                                    <label class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#131417] border border-white/[0.08] text-[11px] text-[#eceef1] cursor-pointer shrink-0">
+                                        <input id="audAsrTimestamps" type="checkbox" class="accent-[#a8c7fa]">
+                                        <span>Zaman</span>
+                                    </label>
+                                </div>
+                                <button type="button" id="audAsrRunBtn" onclick="runAudioTranscribe()" class="w-full py-2.5 rounded-2xl btn-surface font-semibold text-xs">Sesi Metne Çevir</button>
+                                <textarea id="audAsrResultBox" rows="4" readonly class="hidden w-full rounded-2xl p-3 text-xs bg-[#131417]"></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-7 space-y-4">
+                        <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Ses &amp; Müzik Galerisi</h3>
+                        <div id="audGalleryGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 7. SEKME: KARAKTER & LORA STÜDYOSU -->
         <section id="tab_studio" class="flex-1 min-h-0 hidden overflow-y-auto scroll-smooth-box p-4 lg:p-6 w-full bg-[#0f1012]">
             <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6 pb-12 lg:pb-8">
                 <div class="panel-surface border rounded-3xl p-5 lg:p-6 space-y-4">
@@ -965,18 +1130,18 @@
     </main>
 
     <!-- MOBİL ALT NAVİGASYON (AŞAĞI SÜRÜKLEYEREK KAPATILIR) -->
-    <nav id="mobileBottomNav" class="lg:hidden min-h-[62px] pb-safe grid grid-cols-5 items-center px-2 pt-2.5 pb-1">
+    <nav id="mobileBottomNav" class="lg:hidden min-h-[62px] pb-safe grid grid-cols-6 items-center px-1.5 pt-2.5 pb-1">
         <!-- Alt barı aşağı sürükleyip kapatmak için tutamaç -->
         <div id="bottomDragHandle" class="absolute top-0 left-1/2 -translate-x-1/2 w-24 h-3 flex items-start justify-center pt-1 cursor-grab" style="touch-action: none;" title="Aşağı sürükleyip gizle">
             <div class="chrome-grab-pill"></div>
         </div>
-        <button onclick="switchTab('rp')" id="mTabBtn_rp" class="mob-nav-item mob-nav-item-active flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
-            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
-            <span>RP</span>
-        </button>
-        <button onclick="switchTab('assistant')" id="mTabBtn_assistant" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
+        <button onclick="switchTab('assistant')" id="mTabBtn_assistant" class="mob-nav-item mob-nav-item-active flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>Asistan</span>
+        </button>
+        <button onclick="switchTab('rp')" id="mTabBtn_rp" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
+            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
+            <span>RP</span>
         </button>
         <button onclick="switchTab('dm')" id="mTabBtn_dm" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -989,6 +1154,10 @@
         <button onclick="switchTab('video')" id="mTabBtn_video" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
             <span>Video</span>
+        </button>
+        <button onclick="switchTab('audio')" id="mTabBtn_audio" class="mob-nav-item flex flex-col items-center justify-center py-1.5 gap-0.5 text-[10px] font-medium">
+            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <span>Ses</span>
         </button>
     </nav>
 
@@ -1234,6 +1403,127 @@
         </div>
     </div>
 
+    <!-- UNIVERSAL OPTION PICKER MODAL (REPLACES ALL NATIVE BROWSER <select> CONTROLS) -->
+    <div id="optionPickerModal" onclick="if(event.target===this) closeOptionPicker()" class="fixed inset-0 z-[94] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.75)] max-h-[82vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <h3 id="optionPickerTitle" class="font-semibold text-[15px] text-[#eceef1] font-display">Seçim Yapın</h3>
+                <button type="button" onclick="closeOptionPicker()" class="icon-btn w-8 h-8" title="Kapat">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+            <div id="optionPickerSearchWrap" class="hidden shrink-0">
+                <input id="optionPickerSearch" type="text" placeholder="Ara..." oninput="renderOptionPickerList()" class="w-full rounded-2xl px-3.5 py-2 text-xs">
+            </div>
+            <div id="optionPickerList" class="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0"></div>
+        </div>
+    </div>
+
+    <!-- 6-LEVEL ANIMATED 2D REASONING PICKER MODAL -->
+    <div id="reasoningPickerModal" onclick="if(event.target===this) closeReasoningPicker()" class="fixed inset-0 z-[93] bg-black/80 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.8)] max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <div>
+                    <h3 class="font-semibold text-base text-[#eceef1] font-display">Akıl Yürütme (Reasoning) Seviyesi</h3>
+                    <p class="text-[11.5px] text-[#9aa0a6] mt-0.5">Hızlı verimlilikten harıl harıl yanan tam analize kadar 6 seviye seçin.</p>
+                </div>
+                <button type="button" onclick="closeReasoningPicker()" class="icon-btn w-8 h-8" title="Kapat">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+
+            <div class="relative rounded-2xl overflow-hidden border border-white/[0.08] bg-[#0c0d10]">
+                <canvas id="reasoningAnimCanvas" class="w-full h-36 block"></canvas>
+                <div class="p-3.5 bg-[#121318]/90 border-t border-white/[0.07] space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span id="reasoningStageTitle" class="text-sm font-bold text-[#38bdf8]">Seviye 2 · Dengeli (Esinti)</span>
+                        <span id="reasoningStageBadge" class="px-2.5 py-0.5 rounded-full border text-[10.5px] font-semibold">Minimal</span>
+                    </div>
+                    <p id="reasoningStageDesc" class="text-xs text-[#c4c7c5] leading-relaxed"></p>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <div class="space-y-1.5">
+                    <div class="flex justify-between text-[11px] text-[#9aa0a6] px-1">
+                        <span>1 · Verimli Yapraklar</span>
+                        <span>6 · İnferno Alev</span>
+                    </div>
+                    <input id="reasoningLevelSlider" type="range" min="1" max="6" step="1" value="2" oninput="_REASONING_PREVIEW_LVL=parseInt(this.value,10); updateReasoningModalUi(_REASONING_PREVIEW_LVL, getAllowedMaxReasoning());" class="w-full h-2 bg-[#252830] rounded-lg accent-[#a8c7fa] cursor-pointer">
+                </div>
+                <div id="reasoningLevelPills" class="grid grid-cols-3 sm:grid-cols-6 gap-1.5"></div>
+                <div id="reasoningLockNotice" class="hidden px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11.5px] text-amber-200">
+                    Bu seviye mevcut abonelik paketinizin üzerinde. Kullanmak için paketinizi yükseltebilirsiniz.
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/[0.08] shrink-0">
+                <button type="button" onclick="closeReasoningPicker()" class="px-4 py-2 rounded-2xl btn-surface text-xs font-medium">Kapat</button>
+                <button type="button" id="reasoningApplyBtn" class="px-5 py-2 rounded-2xl btn-primary font-semibold text-xs">Seviye 2 Uygula</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SUBSCRIPTION & QUOTA % MODAL -->
+    <div id="subscriptionModal" onclick="if(event.target===this) closeSubscriptionModal()" class="fixed inset-0 z-[93] bg-black/80 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-3xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.8)] max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <div>
+                    <h3 class="font-semibold text-base text-[#eceef1] font-display">Abonelik Planı &amp; Kullanım Kotası</h3>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Paket limitiniz gerçek zamanlı yüzde (%) barı olarak izlenir.</p>
+                </div>
+                <button type="button" onclick="closeSubscriptionModal()" class="icon-btn w-8 h-8" title="Kapat">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                </button>
+            </div>
+
+            <div class="overflow-y-auto space-y-4 pr-0.5 flex-1 min-h-0">
+                <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.08] space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <span class="text-[11px] text-[#9aa0a6] block">Aktif Paket</span>
+                            <span id="subCurrentPlanName" class="text-base font-bold text-white">Aethel Free</span>
+                        </div>
+                        <div class="text-right">
+                            <span id="subRemainingPctLabel" class="text-xs font-semibold text-emerald-400">Kalan Kullanım Kotası: %100.0</span>
+                            <span id="subRenewLabel" class="text-[11px] text-[#9aa0a6] block"></span>
+                        </div>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div id="subQuotaBarFill" class="h-full rounded-full bg-emerald-400 transition-all duration-500" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div id="subCheckoutStatusBanner" class="hidden p-3 rounded-2xl bg-[#181b22] border border-[#a8c7fa]/30"></div>
+
+                <div id="subPlansGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MULTI-FILE FOLDER PROJECT EXPLORER MODAL -->
+    <div id="projectExplorerModal" onclick="if(event.target===this) closeProjectExplorerModal()" class="fixed inset-0 z-[95] bg-black/85 hidden items-center justify-center p-2 sm:p-5">
+        <div class="panel-surface border w-full max-w-5xl h-[86vh] rounded-3xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col">
+            <div class="px-4 py-3 border-b border-white/[0.08] bg-[#181a20] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm font-semibold text-white">Proje Dosya Gezgini</span>
+                    <span id="modalExpPath" class="text-xs font-mono text-[#a8c7fa] truncate"></span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" id="modalExpDlBtn" class="px-3 py-1.5 rounded-xl btn-surface text-xs font-medium cursor-pointer">Dosyayı İndir</button>
+                    <button type="button" id="modalExpZipBtn" class="px-3.5 py-1.5 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Tüm Projeyi ZIP İndir</button>
+                    <button type="button" onclick="closeProjectExplorerModal()" class="icon-btn w-8 h-8" title="Kapat">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12">
+                <div id="modalExpTree" class="md:col-span-4 border-b md:border-b-0 md:border-r border-white/[0.08] p-3 overflow-y-auto bg-[#14151a] max-h-48 md:max-h-none"></div>
+                <div id="modalExpCode" class="md:col-span-8 overflow-auto p-3.5 code-pre text-xs bg-[#0f1014]"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- COMPREHENSIVE SETTINGS MODAL (PROFILE, PRIVACY & DATA SAVING, PREFERENCES) -->
     <div id="settingsModal" onclick="if(event.target===this) closeSettingsModal()" class="fixed inset-0 z-[90] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="panel-surface border-t sm:border w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.75)] max-h-[88vh] flex flex-col">
@@ -1430,9 +1720,10 @@
         </div>
     </div>
 
-        <script src="/static/js/ui_core.js?v=20261209a"></script>
-    <script src="/static/js/local_app_mode.js?v=20261209a"></script>
-    <script src="/static/js/chat_rp_ast.js?v=20261209a"></script>
-    <script src="/static/js/studio_dm.js?v=20261209a"></script>
+    <script src="/static/js/ui_core.js?v=20261210a"></script>
+    <script src="/static/js/aethel_widgets.js?v=20261210a"></script>
+    <script src="/static/js/local_app_mode.js?v=20261210a"></script>
+    <script src="/static/js/chat_rp_ast.js?v=20261210a"></script>
+    <script src="/static/js/studio_dm.js?v=20261210a"></script>
 </body>
 </html>

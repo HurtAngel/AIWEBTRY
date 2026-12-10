@@ -8,6 +8,107 @@ from datetime import datetime
 DEFAULT_CREDIT_PER_USD = 100000
 DEFAULT_PROFIT_MARGIN = 1.25
 
+_PROPRIETARY_KEYWORDS = (
+    "claude", "anthropic", "gpt-", "openai/", "o1", "o3", "o4",
+    "gemini", "google/", "grok", "xai/", "elevenlabs", "minimax",
+    "lyria", "veo", "sora", "kling", "seed-", "seedance", "ideogram",
+    "recraft", "luma", "runway", "hailuo", "midjourney", "sonilo",
+    "stable-audio"
+)
+
+_OPEN_WEIGHT_BRAND_MAP = [
+    # Chat / Text Open-Weight & Private Venice Models
+    (r"^venice-uncensored", "Aethel Uncensored", "Apache-2.0 / Open-Weight"),
+    (r"deepseek-r1|deepseek.*reason", "Aethel Reasoner", "MIT Open-Weight"),
+    (r"deepseek-v3|deepseek", "Aethel Core", "MIT Open-Weight"),
+    (r"qwen.*coder|qwen3-coder", "Aethel Coder", "Apache-2.0"),
+    (r"qwen.*235b|qwen.*max|qwen3-.*235", "Aethel Ultra", "Apache-2.0"),
+    (r"qwen.*32b|qwen.*30b|qwen3-3", "Aethel Pro", "Apache-2.0"),
+    (r"qwen.*vl|qwen.*vision", "Aethel Vision", "Apache-2.0"),
+    (r"qwen", "Aethel Flash", "Apache-2.0"),
+    (r"zai-org-glm|glm-4|glm-5|glm", "Aethel Nova", "MIT / Open-Weight"),
+    (r"mistral|mixtral|pixtral|devstral", "Aethel Mistral", "Apache-2.0"),
+    (r"llama-3\.[23].*vision|llama.*vision", "Aethel Vision L", "Built with Llama"),
+    (r"llama-3|llama-4|llama", "Aethel Llama", "Built with Llama"),
+    (r"kimi|moonshot", "Aethel Kimi", "Modified MIT"),
+    (r"gemma", "Aethel Gemma", "Gemma Terms"),
+    (r"hermes|dolphin|nous", "Aethel Hermes", "Apache-2.0"),
+    # Audio / TTS / ASR / Music Open-Weight Models
+    (r"tts-kokoro|kokoro", "Aethel Voice Lite", "Apache-2.0"),
+    (r"tts-chatterbox|chatterbox", "Aethel Voice Clone HD", "MIT Open-Weight"),
+    (r"tts-orpheus|orpheus", "Aethel Voice Expressive", "Apache-2.0"),
+    (r"tts-qwen3-1-7b|tts-qwen.*1\.7", "Aethel Voice Pro", "Apache-2.0"),
+    (r"tts-qwen3-0-6b|tts-qwen", "Aethel Voice Fast", "Apache-2.0"),
+    (r"tts-xai", "Aethel Voice Natural", "Private Hosted"),
+    (r"tts-gradium", "Aethel Voice Studio", "Private Hosted"),
+    (r"whisper|parakeet|wizper", "Aethel Ear STT", "MIT / Apache-2.0"),
+    (r"ace-step", "Aethel Beat Studio", "Apache-2.0"),
+    (r"mmaudio", "Aethel SoundFX", "MIT Open-Weight"),
+    # Image / Video Open-Weight Models
+    (r"flux.*pro|flux.*2|flux-dev", "Aethel Imagine Pro", "Open-Weight"),
+    (r"flux.*schnell|flux", "Aethel Imagine Fast", "Apache-2.0"),
+    (r"lustify|pony|wai-nsfw|cyberrealistic|hidream", "Aethel Imagine Uncensored", "Open-Weight"),
+    (r"z-image|qwen-image", "Aethel Imagine HD", "Apache-2.0"),
+    (r"wan-2|wan2|ltx|cogvideo|hunyuan", "Aethel Motion", "Apache-2.0"),
+]
+
+
+def _normalize_slug(model_id):
+    return re.sub(r"[^a-z0-9]+", "-", str(model_id or "").strip().lower()).strip("-")
+
+
+def classify_model_branding(api_model_id, mtype="chat", privacy="", venice_name=""):
+    """
+    Determine legal white-label metadata:
+    - Open-weight / private models (Apache 2.0 / MIT / Llama notice etc.) can be cleanly branded under Aethel.
+    - Proprietary third-party models (Claude, GPT, Gemini, Grok, ElevenLabs, etc.) must NOT be falsely misrepresented
+      as Aethel-built and stay flagged is_proprietary_external=True.
+    """
+    aid_low = str(api_model_id or "").strip().lower()
+    priv_low = str(privacy or "").strip().lower()
+
+    is_proprietary = any(k in aid_low for k in _PROPRIETARY_KEYWORDS)
+    if is_proprietary:
+        base_label = str(venice_name or api_model_id or "External Model").strip()
+        return {
+            "is_private_open_weight": False,
+            "is_proprietary_external": True,
+            "aethel_name": base_label,
+            "license_notice": "Third-party proprietary model",
+        }
+
+    is_open = (
+        priv_low in ("private", "e2ee")
+        or any(re.search(pat, aid_low) for pat, _, _ in _OPEN_WEIGHT_BRAND_MAP)
+    )
+    aethel_name = str(venice_name or api_model_id).strip()
+    license_notice = "Open-Weight"
+    for pat, brand_name, lic in _OPEN_WEIGHT_BRAND_MAP:
+        if re.search(pat, aid_low):
+            suffix = ""
+            if "e2ee" in aid_low and "E2EE" not in brand_name:
+                suffix = " E2EE"
+            elif "turbo" in aid_low and "Fast" not in brand_name:
+                suffix = " Turbo"
+            elif "mini" in aid_low and "Lite" not in brand_name:
+                suffix = " Mini"
+            aethel_name = f"{brand_name}{suffix}"
+            license_notice = lic
+            is_open = True
+            break
+
+    if is_open and not aethel_name.lower().startswith("aethel"):
+        # Derive clean Aethel label from model id without exposing external vendor names
+        clean = re.sub(r"[^a-zA-Z0-9\s.-]+", " ", str(venice_name or api_model_id)).strip()
+        aethel_name = f"Aethel {clean}"[:48]
+
+    return {
+        "is_private_open_weight": bool(is_open),
+        "is_proprietary_external": False,
+        "aethel_name": aethel_name,
+        "license_notice": license_notice,
+    }
+
 
 def get_pricing_config(db):
     settings = db.get("settings", {})
@@ -68,12 +169,16 @@ def _find_first_usd(obj):
     """Recursively locate the first positive float 'usd' field inside nested Venice pricing structures."""
     if obj is None:
         return None
-    if isinstance(obj, (int, float)) and obj > 0:
+    if isinstance(obj, (int, float)) and obj >= 0:
         return float(obj)
     if isinstance(obj, dict):
         if "usd" in obj and isinstance(obj["usd"], (int, float)) and obj["usd"] >= 0:
             return float(obj["usd"])
-        for preferred in ("generation", "default", "standard", "medium", "1024x1024", "720p", "5s", "edit", "inpaint", "unit", "per_image", "per_second"):
+        for preferred in (
+            "usd", "default", "1K", "720p", "medium", "standard", "1024x1024",
+            "5s", "60", "per_character", "per_second", "per_audio_second",
+            "generation", "edit", "inpaint", "unit", "per_image", "input", "output"
+        ):
             if preferred in obj:
                 val = _find_first_usd(obj[preferred])
                 if val is not None:
@@ -91,7 +196,7 @@ def _find_first_usd(obj):
 
 
 def parse_venice_model_entry(entry):
-    """Parse a single Venice /api/v1/models?type=all entry into normalized pricing metadata."""
+    """Parse a single Venice /api/v1/models entry into normalized pricing + capability metadata."""
     api_id = str(entry.get("id") or "").strip()
     if not api_id:
         return None
@@ -102,6 +207,16 @@ def parse_venice_model_entry(entry):
         mtype = "image"
     elif raw_type == "video":
         mtype = "video"
+    elif raw_type in ("tts", "asr", "music", "audio"):
+        if raw_type == "audio":
+            if "voice-changer" in api_id.lower() or "music" in api_id.lower() or "sound-effects" in api_id.lower():
+                mtype = "music"
+            elif "whisper" in api_id.lower() or "stt" in api_id.lower() or "scribe" in api_id.lower():
+                mtype = "asr"
+            else:
+                mtype = "tts"
+        else:
+            mtype = raw_type
     else:
         return None
 
@@ -124,15 +239,32 @@ def parse_venice_model_entry(entry):
         tags.append("Uncensored")
     if caps.get("supportsVision"):
         tags.append("Vision")
+    if caps.get("supportsReasoning") or caps.get("supportsReasoningEffort"):
+        tags.append("Reasoning")
 
     in_usd = None
     out_usd = None
     unit_usd = None
     edit_usd = None
+    norm_caps = {}
 
     if mtype == "chat":
         in_usd = _find_first_usd(pricing.get("input"))
         out_usd = _find_first_usd(pricing.get("output"))
+        if in_usd is None and pricing:
+            in_usd = _find_first_usd(pricing)
+        norm_caps = {
+            "supportsReasoning": bool(caps.get("supportsReasoning", False)),
+            "supportsReasoningEffort": bool(caps.get("supportsReasoningEffort", False)),
+            "reasoningEffortOptions": [str(x).lower() for x in (caps.get("reasoningEffortOptions") or []) if x],
+            "defaultReasoningEffort": str(caps.get("defaultReasoningEffort") or "").lower(),
+            "supportsVision": bool(caps.get("supportsVision", False)),
+            "supportsFunctionCalling": bool(caps.get("supportsFunctionCalling", False)),
+            "supportsWebSearch": bool(caps.get("supportsWebSearch", False)),
+            "supportsResponseSchema": bool(caps.get("supportsResponseSchema", False)),
+            "availableContextTokens": int(spec.get("availableContextTokens") or 0),
+            "privacy": privacy,
+        }
     elif mtype == "image":
         unit_usd = (
             _find_first_usd(pricing.get("generation"))
@@ -142,6 +274,10 @@ def parse_venice_model_entry(entry):
             or _find_first_usd(pricing)
         )
         edit_usd = _find_first_usd(pricing.get("inpaint")) or _find_first_usd(pricing.get("edit")) or unit_usd
+        norm_caps = {
+            "privacy": privacy,
+            "resolutions": list((pricing.get("resolutions") or {}).keys()) if isinstance(pricing.get("resolutions"), dict) else [],
+        }
     elif mtype == "video":
         unit_usd = (
             _find_first_usd(pricing.get("generation"))
@@ -150,14 +286,121 @@ def parse_venice_model_entry(entry):
             or _find_first_usd(pricing.get("per_second"))
             or _find_first_usd(pricing)
         )
+        norm_caps = {
+            "privacy": privacy,
+            "durations": list((pricing.get("durations") or {}).keys()) if isinstance(pricing.get("durations"), dict) else [],
+            "resolutions": list((pricing.get("resolutions") or {}).keys()) if isinstance(pricing.get("resolutions"), dict) else [],
+        }
+    elif mtype == "tts":
+        # Venice reports TTS either as pricing.input.usd (per 1M chars) or pricing.per_character.usd
+        per_char = _find_first_usd(pricing.get("per_character"))
+        in_1m = _find_first_usd(pricing.get("input"))
+        if in_1m is not None:
+            in_usd = float(in_1m)
+            unit_usd = float(in_1m) / 1000.0  # per 1K characters
+        elif per_char is not None:
+            in_usd = float(per_char) * 1_000_000.0
+            unit_usd = float(per_char) * 1000.0
+        else:
+            unit_usd = _find_first_usd(pricing)
+            if unit_usd is not None:
+                in_usd = float(unit_usd)
+
+        voices = spec.get("voices") if isinstance(spec.get("voices"), list) else []
+        supp_formats = spec.get("supported_formats") or spec.get("supportedFormats")
+        if not isinstance(supp_formats, list):
+            supp_formats = ["mp3", "wav", "opus", "flac", "pcm"]
+        voice_cloning = bool(
+            spec.get("voice_cloning")
+            or spec.get("voiceCloning")
+            or caps.get("supportsVoiceCloning")
+            or caps.get("voiceCloning")
+            or "chatterbox" in api_id.lower()
+        )
+        queued_tts = bool(spec.get("queued") or api_id.lower().startswith("elevenlabs-tts-"))
+        if voice_cloning:
+            tags.append("VoiceClone")
+        if privacy == "private":
+            tags.append("Private")
+        norm_caps = {
+            "voices": [str(v) for v in voices if v],
+            "default_format": str(spec.get("default_format") or spec.get("defaultFormat") or "mp3"),
+            "supported_formats": [str(f) for f in supp_formats if f],
+            "voice_cloning": voice_cloning,
+            "queued": queued_tts,
+            "privacy": privacy,
+        }
+    elif mtype == "asr":
+        per_sec = (
+            _find_first_usd(pricing.get("per_second"))
+            or _find_first_usd(pricing.get("per_audio_second"))
+            or _find_first_usd(pricing.get("input"))
+            or _find_first_usd(pricing)
+        )
+        unit_usd = float(per_sec) * 60.0 if per_sec is not None else None  # per 1 minute baseline
+        norm_caps = {
+            "usd_per_second": round(float(per_sec), 8) if per_sec is not None else 0.0001,
+            "timestamps": bool(caps.get("supportsTimestamps", True)),
+            "timestamp_granularity": str(spec.get("timestamp_granularity") or ("word" if ("scribe" in api_id.lower() or "xai" in api_id.lower()) else "segment")),
+            "privacy": privacy,
+        }
+    elif mtype == "music":
+        is_vc = bool(spec.get("voice_changer") or spec.get("voiceChanger") or "voice-changer" in api_id.lower())
+        is_sfx = bool("sound-effects" in api_id.lower() or "text-to-audio" in api_id.lower())
+        dur_opts = spec.get("duration_options") or spec.get("durationOptions")
+        if not isinstance(dur_opts, list):
+            dur_opts = []
+        min_dur = spec.get("min_duration") or spec.get("min_duration_seconds") or spec.get("minDuration")
+        max_dur = spec.get("max_duration") or spec.get("max_duration_seconds") or spec.get("maxDuration")
+        supp_force_inst = bool(
+            spec.get("supports_force_instrumental")
+            or spec.get("supportsForceInstrumental")
+            or caps.get("supportsForceInstrumental", False)
+        )
+        lyrics_req = bool(spec.get("lyrics_required") or spec.get("lyricsRequired", False))
+        voices = spec.get("voices") if isinstance(spec.get("voices"), list) else []
+
+        per_sec = _find_first_usd(pricing.get("per_second")) or _find_first_usd(pricing.get("per_audio_second"))
+        gen_usd = _find_first_usd(pricing.get("generation")) or _find_first_usd(pricing.get("durations")) or _find_first_usd(pricing)
+        if gen_usd is not None:
+            unit_usd = float(gen_usd)
+        elif per_sec is not None:
+            unit_usd = float(per_sec) * (5.0 if is_sfx else 30.0)
+
+        if is_vc:
+            tags.append("VoiceChanger")
+        elif is_sfx:
+            tags.append("SFX")
+        else:
+            tags.append("Music")
+
+        norm_caps = {
+            "voice_changer": is_vc,
+            "is_sfx": is_sfx,
+            "voices": [str(v) for v in voices if v],
+            "duration_options": [int(d) for d in dur_opts if isinstance(d, (int, float))],
+            "min_duration": int(min_dur) if isinstance(min_dur, (int, float)) else (1 if is_sfx else 10),
+            "max_duration": int(max_dur) if isinstance(max_dur, (int, float)) else (22 if is_sfx else 210),
+            "supports_force_instrumental": supp_force_inst,
+            "lyrics_required": lyrics_req,
+            "usd_per_second": round(float(per_sec), 8) if per_sec is not None else None,
+            "privacy": privacy,
+        }
+
+    branding = classify_model_branding(api_id, mtype, privacy, display_name)
 
     return {
         "api_model_id": api_id,
         "venice_name": display_name,
+        "aethel_name": branding["aethel_name"],
+        "is_private_open_weight": branding["is_private_open_weight"],
+        "is_proprietary_external": branding["is_proprietary_external"],
+        "license_notice": branding["license_notice"],
         "type": mtype,
         "privacy": privacy,
         "offline": offline,
         "tags": tags,
+        "capabilities": norm_caps,
         "supports_vision": bool(caps.get("supportsVision", False)),
         "supports_e2ee": bool(caps.get("supportsE2EE", False)),
         "context_tokens": int(spec.get("availableContextTokens") or 0),
@@ -168,11 +411,128 @@ def parse_venice_model_entry(entry):
     }
 
 
+def fetch_venice_live_models(api_key, base_url="https://api.venice.ai/api/v1"):
+    """
+    Fetch live models across all Venice types (`type=all` plus missing `tts`/`asr`/`music` endpoints)
+    along with `/models/compatibility_mapping` aliases.
+    Returns `(raw_models_list, compat_map_dict, error_str_or_none)`.
+    """
+    key = str(api_key or "").strip()
+    if not key:
+        return [], {}, "Venice API key is not configured."
+    base = str(base_url or "https://api.venice.ai/api/v1").rstrip("/")
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+
+    by_id = {}
+    seen_types = set()
+    try:
+        r = requests.get(f"{base}/models?type=all", headers=headers, timeout=20)
+        if r.status_code != 200:
+            return [], {}, f"Venice Models API HTTP {r.status_code}: {r.text[:200]}"
+        payload = r.json() or {}
+        for item in (payload.get("data") or []):
+            if isinstance(item, dict) and item.get("id"):
+                by_id[str(item["id"]).strip()] = item
+                seen_types.add(str(item.get("type") or "").strip().lower())
+    except Exception as e:
+        return [], {}, f"Venice API connection error: {str(e)}"
+
+    # Ensure TTS, ASR, Music are fetched even if type=all omits any subtype
+    for extra_type in ("tts", "asr", "music"):
+        if extra_type in seen_types:
+            continue
+        try:
+            er = requests.get(f"{base}/models?type={extra_type}", headers=headers, timeout=15)
+            if er.status_code == 200:
+                ep = er.json() or {}
+                for item in (ep.get("data") or []):
+                    if isinstance(item, dict) and item.get("id"):
+                        if not item.get("type"):
+                            item["type"] = extra_type
+                        by_id.setdefault(str(item["id"]).strip(), item)
+        except Exception:
+            pass
+
+    compat_map = {}
+    try:
+        cr = requests.get(f"{base}/models/compatibility_mapping", headers=headers, timeout=12)
+        if cr.status_code == 200:
+            cp = cr.json() or {}
+            raw_map = cp.get("data") if isinstance(cp.get("data"), dict) else cp
+            if isinstance(raw_map, dict):
+                for alias, target in raw_map.items():
+                    if isinstance(alias, str) and isinstance(target, str) and alias.strip() and target.strip():
+                        compat_map[alias.strip()] = target.strip()
+                        compat_map[alias.strip().lower()] = target.strip()
+    except Exception:
+        pass
+
+    return list(by_id.values()), compat_map, None
+
+
+def build_live_lookup_index(parsed_by_id, compat_map=None):
+    """Build multi-key matching index so legacy/dotted/aliased IDs never miss live Venice prices."""
+    exact = dict(parsed_by_id or {})
+    lower = {}
+    slug = {}
+    for mid, val in exact.items():
+        lower[mid.lower()] = val
+        s = _normalize_slug(mid)
+        if s and s not in slug:
+            slug[s] = val
+    return {
+        "exact": exact,
+        "lower": lower,
+        "slug": slug,
+        "compat": dict(compat_map or {}),
+    }
+
+
+def resolve_remote_model(api_model_id, index):
+    """Resolve a local DB model's api_model_id against live Venice catalog via 5 strategies."""
+    aid = str(api_model_id or "").strip()
+    if not aid or not isinstance(index, dict):
+        return None
+    exact = index.get("exact", {})
+    lower = index.get("lower", {})
+    slug = index.get("slug", {})
+    compat = index.get("compat", {})
+
+    # 1. Exact ID
+    if aid in exact:
+        return exact[aid]
+    # 2. Lowercase ID
+    low = aid.lower()
+    if low in lower:
+        return lower[low]
+    # 3. Compatibility alias mapping
+    mapped = compat.get(aid) or compat.get(low)
+    if mapped:
+        if mapped in exact:
+            return exact[mapped]
+        if mapped.lower() in lower:
+            return lower[mapped.lower()]
+        m_slug = _normalize_slug(mapped)
+        if m_slug in slug:
+            return slug[m_slug]
+    # 4. Slug normalization (handles dots/underscores/hyphens, e.g. deepseek-v3.2 vs deepseek-v3-2)
+    aid_slug = _normalize_slug(aid)
+    if aid_slug in slug:
+        return slug[aid_slug]
+    # 5. Family prefix match (e.g. venice-uncensored -> venice-uncensored-1-2)
+    if len(aid_slug) >= 6:
+        candidates = [v for k, v in slug.items() if k.startswith(aid_slug + "-") or aid_slug.startswith(k + "-")]
+        if candidates:
+            # Prefer non-beta or shortest matching diff
+            candidates.sort(key=lambda item: len(item.get("api_model_id", "")))
+            return candidates[0]
+    return None
+
+
 def compute_model_display_credits(model_obj, db):
     """
-    Calculate user-facing integer credit cost dynamically from raw USD * credit_per_usd * profit_margin.
-    - For chat models: estimated credits per 1,000 tokens (weighted 500 in + 500 out) & per 1K in / 1K out breakdown.
-    - For image/video models: credits per unit generation (and per img2img edit).
+    Calculate integer credit cost dynamically from raw USD * credit_per_usd * profit_margin.
+    Maintains legacy fallback defaults only if USD pricing is completely absent.
     """
     cfg = get_pricing_config(db)
     rate = cfg["credit_per_usd"]
@@ -184,8 +544,7 @@ def compute_model_display_credits(model_obj, db):
         out_usd = model_obj.get("output_usd_per_1m")
         if in_usd is not None or out_usd is not None:
             in_val = float(in_usd or 0.0)
-            out_val = float(out_usd or in_val)
-            # Credits per 1,000 tokens (input & output separately + typical 1K avg)
+            out_val = float(out_usd if out_usd is not None else in_val)
             in_per_1k = max(1, math.ceil((in_val / 1000.0) * rate * margin)) if in_val > 0 else 1
             out_per_1k = max(1, math.ceil((out_val / 1000.0) * rate * margin)) if out_val > 0 else 1
             est_per_1k = max(1, math.ceil((((in_val + out_val) / 2.0) / 1000.0) * rate * margin))
@@ -231,8 +590,63 @@ def enrich_model_with_pricing(model_obj, db):
     return m
 
 
+def _compute_tier_badge(model_obj):
+    mtype = model_obj.get("type", "chat")
+    caps = model_obj.get("capabilities") if isinstance(model_obj.get("capabilities"), dict) else {}
+    if caps.get("supportsReasoning") or caps.get("supportsReasoningEffort"):
+        return "Akıl Yürütme"
+    if caps.get("voice_cloning"):
+        return "Ses Klonlama"
+    if caps.get("voice_changer"):
+        return "Ses Dönüştürme"
+    if caps.get("is_sfx"):
+        return "Ses Efekti"
+    if mtype == "tts":
+        return "Seslendirme"
+    if mtype == "asr":
+        return "Deşifre (STT)"
+    if mtype == "music":
+        return "Müzik Üretimi"
+    in_usd = float(model_obj.get("input_usd_per_1m") or 0)
+    if mtype == "chat":
+        if in_usd >= 2.0:
+            return "Ultra"
+        if in_usd >= 0.45:
+            return "Güçlü"
+        if in_usd > 0:
+            return "Hızlı"
+        return "Standart"
+    return "Stüdyo"
+
+
+def sanitize_model_for_client(model_obj, is_admin=False):
+    """
+    Return safe model dict for `/api/init`:
+    - Admins get full enriched pricing, api_model_id, USD costs, etc.
+    - Regular users NEVER see upstream `api_model_id`, Venice USD rates, or raw credit math.
+    """
+    if is_admin:
+        return model_obj
+    m = dict(model_obj)
+    safe = {
+        "id": m.get("id"),
+        "name": m.get("aethel_name") or m.get("name") or "Aethel Model",
+        "type": m.get("type", "chat"),
+        "active": bool(m.get("active", True)),
+        "tags": list(m.get("tags") or []),
+        "capabilities": dict(m.get("capabilities") or {}),
+        "supports_vision": bool(m.get("supports_vision", False)),
+        "supports_e2ee": bool(m.get("supports_e2ee", False)),
+        "context_tokens": int(m.get("context_tokens") or 0),
+        "tier_badge": _compute_tier_badge(m),
+        "is_private_open_weight": bool(m.get("is_private_open_weight", False)),
+        "license_notice": m.get("license_notice", "") if m.get("is_private_open_weight") else "",
+    }
+    return safe
+
+
 def refresh_all_model_costs(db):
-    """Recalculate cached integer 'cost' on all models in DB from current USD + rate + margin."""
+    """Recalculate cached integer 'cost' and metadata on all models in DB from current USD + rate + margin."""
     for m in db.get("models", []):
         if not isinstance(m, dict):
             continue
@@ -240,30 +654,59 @@ def refresh_all_model_costs(db):
         m["cost"] = info["cost"]
         if "edit_cost" in info:
             m["edit_cost"] = info["edit_cost"]
+        if "capabilities" not in m or not isinstance(m["capabilities"], dict):
+            m["capabilities"] = {}
+
+
+def bulk_set_models_active(db, active=False, model_ids=None, mtype=None):
+    """Enable/disable models in bulk (defaults all if model_ids is None)."""
+    target_set = set(model_ids) if isinstance(model_ids, (list, set, tuple)) else None
+    changed = 0
+    for m in db.get("models", []):
+        if not isinstance(m, dict):
+            continue
+        if target_set is not None and m.get("id") not in target_set:
+            continue
+        if mtype and m.get("type") != mtype:
+            continue
+        m["active"] = bool(active)
+        changed += 1
+    return changed
+
+
+def apply_whitelabel_to_db_models(db):
+    """
+    Apply legal Aethel white-label names to private open-weight models in DB["models"].
+    Proprietary external models retain accurate non-deceptive labels and default inactive.
+    """
+    renamed = 0
+    for m in db.get("models", []):
+        if not isinstance(m, dict):
+            continue
+        aid = m.get("api_model_id", "")
+        b = classify_model_branding(aid, m.get("type", "chat"), m.get("privacy", ""), m.get("name", ""))
+        m["is_private_open_weight"] = b["is_private_open_weight"]
+        m["is_proprietary_external"] = b["is_proprietary_external"]
+        m["license_notice"] = b["license_notice"]
+        if b["is_private_open_weight"] and b["aethel_name"]:
+            if m.get("name") != b["aethel_name"]:
+                m["name"] = b["aethel_name"]
+                renamed += 1
+            m["aethel_name"] = b["aethel_name"]
+    return renamed
 
 
 def sync_venice_pricing(db, api_key=None, add_missing=False):
     """
-    Fetch active models & live USD prices from Venice AI (/api/v1/models?type=all).
-    Updates all matching models in DB unless 'manual_override' is True.
-    Optionally appends newly discovered models (inactive by default unless add_missing=True).
+    Fetch active models & live USD prices across all Venice types (`all`, `tts`, `asr`, `music`)
+    plus compatibility mappings. Matches legacy/dotted/aliased IDs cleanly so prices don't get stuck at 1 kr.
+    Newly discovered bulk models are always added with `active: False` by default.
     """
     key = (api_key or db.get("settings", {}).get("venice_api_key") or "").strip()
-    if not key:
-        return {"success": False, "error": "Venice API key is not configured."}
-
     base_url = (db.get("settings", {}).get("api_base_url") or "https://api.venice.ai/api/v1").rstrip("/")
-    url = f"{base_url}/models?type=all"
-    headers = {"Authorization": f"Bearer {key}"}
-
-    try:
-        r = requests.get(url, headers=headers, timeout=20)
-        if r.status_code != 200:
-            return {"success": False, "error": f"Venice Models API HTTP {r.status_code}: {r.text[:200]}"}
-        payload = r.json() or {}
-        raw_models = payload.get("data") if isinstance(payload.get("data"), list) else []
-    except Exception as e:
-        return {"success": False, "error": f"Venice API connection error: {str(e)}"}
+    raw_models, compat_map, err = fetch_venice_live_models(key, base_url=base_url)
+    if err:
+        return {"success": False, "error": err}
 
     parsed_by_id = {}
     for entry in raw_models:
@@ -273,26 +716,35 @@ def sync_venice_pricing(db, api_key=None, add_missing=False):
         if parsed and not parsed.get("offline"):
             parsed_by_id[parsed["api_model_id"]] = parsed
 
+    index = build_live_lookup_index(parsed_by_id, compat_map)
+
     updated_count = 0
     skipped_locked = 0
     added_count = 0
-    existing_api_ids = set()
+    matched_live_ids = set()
 
     for m in db.setdefault("models", []):
         if not isinstance(m, dict):
             continue
         aid = str(m.get("api_model_id") or "").strip()
-        existing_api_ids.add(aid)
-        remote = parsed_by_id.get(aid)
+        remote = resolve_remote_model(aid, index)
         if not remote:
             continue
+        matched_live_ids.add(remote["api_model_id"])
+
+        # Always refresh non-price capabilities & legal branding classification
+        m["tags"] = remote.get("tags", [])
+        m["capabilities"] = remote.get("capabilities", {})
+        m["supports_vision"] = remote.get("supports_vision", False)
+        m["supports_e2ee"] = remote.get("supports_e2ee", False)
+        m["context_tokens"] = remote.get("context_tokens", 0)
+        m["privacy"] = remote.get("privacy", "")
+        m["is_private_open_weight"] = remote.get("is_private_open_weight", False)
+        m["is_proprietary_external"] = remote.get("is_proprietary_external", False)
+        m["license_notice"] = remote.get("license_notice", "")
+
         if m.get("manual_override"):
             skipped_locked += 1
-            # Still update non-price metadata (tags, vision, context)
-            m["tags"] = remote.get("tags", [])
-            m["supports_vision"] = remote.get("supports_vision", False)
-            m["supports_e2ee"] = remote.get("supports_e2ee", False)
-            m["context_tokens"] = remote.get("context_tokens", 0)
             continue
 
         if remote["type"] == "chat":
@@ -305,32 +757,38 @@ def sync_venice_pricing(db, api_key=None, add_missing=False):
                 m["unit_usd"] = remote["unit_usd"]
             if remote["edit_usd"] is not None:
                 m["edit_usd"] = remote["edit_usd"]
+            if remote["input_usd_per_1m"] is not None:
+                m["input_usd_per_1m"] = remote["input_usd_per_1m"]
 
-        m["tags"] = remote.get("tags", [])
-        m["supports_vision"] = remote.get("supports_vision", False)
-        m["supports_e2ee"] = remote.get("supports_e2ee", False)
-        m["context_tokens"] = remote.get("context_tokens", 0)
         m["pricing_synced_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         updated_count += 1
 
+    existing_api_ids = {str(m.get("api_model_id") or "").strip() for m in db.get("models", []) if isinstance(m, dict)}
     if add_missing:
         for aid, remote in parsed_by_id.items():
-            if aid in existing_api_ids:
+            if aid in existing_api_ids or aid in matched_live_ids:
                 continue
+            display = remote["aethel_name"] if remote.get("is_private_open_weight") else remote["venice_name"]
             new_model = {
                 "id": "mdl_" + uuid.uuid4().hex[:6],
-                "name": remote["venice_name"],
+                "name": display,
+                "aethel_name": remote["aethel_name"],
                 "api_model_id": aid,
                 "type": remote["type"],
                 "cost": 1,
                 "endpoint_override": "",
-                "active": False,
+                "active": False,  # Bulk-added models ALWAYS default disabled
                 "manual_override": False,
                 "input_usd_per_1m": remote["input_usd_per_1m"],
                 "output_usd_per_1m": remote["output_usd_per_1m"],
                 "unit_usd": remote["unit_usd"],
                 "edit_usd": remote["edit_usd"],
                 "tags": remote.get("tags", []),
+                "capabilities": remote.get("capabilities", {}),
+                "privacy": remote.get("privacy", ""),
+                "is_private_open_weight": remote.get("is_private_open_weight", False),
+                "is_proprietary_external": remote.get("is_proprietary_external", False),
+                "license_notice": remote.get("license_notice", ""),
                 "supports_vision": remote.get("supports_vision", False),
                 "supports_e2ee": remote.get("supports_e2ee", False),
                 "context_tokens": remote.get("context_tokens", 0),
@@ -399,7 +857,6 @@ def calculate_token_charge(model_obj, prompt_tokens, completion_tokens, db):
         credits = max(1, math.ceil(raw_usd * rate * margin))
         return credits, round(raw_usd, 6)
 
-    # Fallback when model has no synced USD yet: scale linearly from model.cost per 1k tokens
     base_per_1k = max(1, int(model_obj.get("cost") or 1))
     total_tok = max(1, in_tok + out_tok)
     credits = max(1, math.ceil((total_tok / 1000.0) * base_per_1k))
@@ -425,27 +882,54 @@ def calculate_media_charge(model_obj, count, db, is_edit=False, extra_credits=0)
     raw_usd = round(total_credits / (rate * margin), 6)
     return total_credits, raw_usd
 
+
+def calculate_audio_charge(model_obj, db, chars=0, duration_seconds=0, units=1):
+    """Calculate exact cost & credits for TTS (by chars), ASR (by seconds), Music/SFX & Voice Changer."""
+    cfg = get_pricing_config(db)
+    rate = cfg["credit_per_usd"]
+    margin = cfg["profit_margin"]
+    mtype = model_obj.get("type", "tts")
+    caps = model_obj.get("capabilities") if isinstance(model_obj.get("capabilities"), dict) else {}
+
+    raw_usd = 0.0
+    if mtype == "tts":
+        per_1m = model_obj.get("input_usd_per_1m")
+        if per_1m is None and model_obj.get("unit_usd") is not None:
+            per_1m = float(model_obj["unit_usd"]) * 1000.0
+        if per_1m is not None and float(per_1m) > 0:
+            raw_usd = (max(1, int(chars or 1)) / 1_000_000.0) * float(per_1m)
+        else:
+            raw_usd = (max(1, int(chars or 1)) / 1000.0) * 0.005
+    elif mtype == "asr":
+        per_sec = caps.get("usd_per_second")
+        if per_sec is None and model_obj.get("unit_usd") is not None:
+            per_sec = float(model_obj["unit_usd"]) / 60.0
+        per_sec = float(per_sec or 0.0001)
+        secs = max(1.0, float(duration_seconds or 10.0))
+        raw_usd = secs * per_sec
+    else:  # music / sfx / voice_changer
+        per_sec = caps.get("usd_per_second")
+        if per_sec is not None and float(per_sec) > 0 and duration_seconds:
+            raw_usd = float(per_sec) * max(1.0, float(duration_seconds))
+        elif model_obj.get("unit_usd") is not None and float(model_obj["unit_usd"]) > 0:
+            raw_usd = float(model_obj["unit_usd"]) * max(1, int(units or 1))
+        else:
+            raw_usd = 0.05 * max(1, int(units or 1))
+
+    credits = max(1, math.ceil(raw_usd * rate * margin))
+    return credits, round(raw_usd, 6)
+
+
 def audit_venice_pricing(db, api_key=None, apply_fixes=False):
     """
-    Compare all existing models in DB against live Venice AI (/api/v1/models?type=all) USD pricing.
-    Returns a detailed diff report (match, mismatch, missing, locked) and optionally applies fixes.
+    Compare all existing models in DB against live Venice AI catalog USD pricing.
+    Uses the same 5-tier alias/normalization index so all matched models stay accurate.
     """
     key = (api_key or db.get("settings", {}).get("venice_api_key") or "").strip()
-    if not key:
-        return {"success": False, "error": "Venice API key is not configured."}
-
     base_url = (db.get("settings", {}).get("api_base_url") or "https://api.venice.ai/api/v1").rstrip("/")
-    url = f"{base_url}/models?type=all"
-    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
-
-    try:
-        r = requests.get(url, headers=headers, timeout=20)
-        if r.status_code != 200:
-            return {"success": False, "error": f"Venice Models API HTTP {r.status_code}: {r.text[:200]}"}
-        payload = r.json() or {}
-        raw_models = payload.get("data") if isinstance(payload.get("data"), list) else []
-    except Exception as e:
-        return {"success": False, "error": f"Venice API connection error: {str(e)}"}
+    raw_models, compat_map, err = fetch_venice_live_models(key, base_url=base_url)
+    if err:
+        return {"success": False, "error": err}
 
     parsed_by_id = {}
     for entry in raw_models:
@@ -455,6 +939,8 @@ def audit_venice_pricing(db, api_key=None, apply_fixes=False):
         if parsed:
             parsed_by_id[parsed["api_model_id"]] = parsed
 
+    index = build_live_lookup_index(parsed_by_id, compat_map)
+
     report = []
     mismatches = 0
     fixed_count = 0
@@ -463,7 +949,7 @@ def audit_venice_pricing(db, api_key=None, apply_fixes=False):
         if not isinstance(m, dict):
             continue
         aid = str(m.get("api_model_id") or "").strip()
-        remote = parsed_by_id.get(aid)
+        remote = resolve_remote_model(aid, index)
         if not remote:
             report.append({
                 "id": m.get("id"), "name": m.get("name"), "api_model_id": aid, "type": m.get("type"),

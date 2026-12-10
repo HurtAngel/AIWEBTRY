@@ -56,9 +56,10 @@ document.addEventListener("keydown", e => {
 let STATE = {
     user: null, users_directory: [], dm_groups: [], settings: {}, models: [], characters: [], trained_models: [],
     chats: [], assistant_chats: [], media: [],
+    quota: null, subscription_plans: [], cloned_voices: [],
     activeRpChat: null, activeAstChat: null, activeDmUser: null, activeDmGroup: null,
     dmAttachmentBase64: "", rpAttachments: [], astAttachments: [], astReferencedFileIds: [], avatarBase64: "", charRefBase64: "",
-    imgSourceMedia: "", vidSourceMedia: "", activeTab: "rp",
+    imgSourceMedia: "", vidSourceMedia: "", activeTab: "assistant", astReasoningLevel: 2,
     editingCharId: null, multiEditImages: [],
     topChromeHidden: false, bottomChromeHidden: false,
     _recoveryKeyPrompted: false, _prefsTimer: null
@@ -280,11 +281,19 @@ function formatRpText(text) {
     if (!text) return "";
     /* escapeHtml turns user double quotes into &quot;, so HTML class="..." attributes are NEVER matched */
     let safe = escapeHtml(text);
-    safe = safe.replace(/^(\s*(?:\(?OOC:[^\n]*))/gim, '<span class="rp-ooc">$1</span>');
+    safe = safe.replace(/(?:^|\n)[ \t]*(?:\(\(([\s\S]*?)\)\)|\(\s*OOC\s*:\s*([^\n)]+)\)|\[\s*OOC\s*:\s*([^\n\]]+)\]|OOC\s*:\s*([^\n]+))(?=\n|$)/gi, (full, a, b, c, d) => {
+        const lead = full.startsWith("\n") ? "\n" : "";
+        const body = (a || b || c || d || "").trim();
+        return `${lead}<div class="rp-ooc-card"><span class="rp-ooc-badge">OOC</span><span>${body}</span></div>`;
+    });
+    safe = safe.replace(/(?:\(\(([^)\n]+)\)\)|\(\s*OOC\s*:\s*([^)\n]+)\)|\[\s*OOC\s*:\s*([^\]\n]+)\])/gi, (_, a, b, c) => {
+        const body = (a || b || c || "").trim();
+        return `<span class="rp-ooc"><span class="font-bold mr-1">OOC:</span>${body}</span>`;
+    });
     safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong class="rp-bold">$1</strong>');
     safe = safe.replace(/\*([^*]+)\*/g, '<span class="rp-action">$1</span>');
     safe = safe.replace(/&quot;((?:(?!&quot;).)+?)&quot;/g, '<span class="rp-quote">&ldquo;$1&rdquo;</span>');
-    return linkifySafeHtml(safe).replace(/\n/g, "<br>");
+    return linkifySafeHtml(safe).replace(/\n/g, "<br>").replace(/<\/div>(?:<br>)+/g, "</div>");
 }
 
 function toggleMobileDrawer() {
@@ -375,6 +384,9 @@ async function loadInit() {
         STATE.chats = data.chats || [];
         STATE.assistant_chats = data.assistant_chats || [];
         STATE.media = data.media || [];
+        STATE.quota = data.quota || null;
+        STATE.subscription_plans = data.plans || data.subscription_plans || [];
+        STATE.cloned_voices = data.cloned_voices || [];
 
         renderHeader();
         renderModels();
@@ -384,6 +396,10 @@ async function loadInit() {
         renderStudio();
         renderMediaGalleries();
         loadDmContacts();
+        if (typeof upgradeAllNativeSelects === "function") upgradeAllNativeSelects(document);
+        if (typeof populateAudioModelSelects === "function") populateAudioModelSelects();
+        if (typeof syncReasoningButton === "function") syncReasoningButton();
+        switchTab(STATE.activeTab || "assistant");
 
         if (!STATE.activeRpChat && STATE.chats.length > 0) selectRpChat(STATE.chats[0].id);
         else renderRpMessages();
@@ -411,12 +427,21 @@ async function loadInit() {
     }
 }
 
+function handleBillingBadgeClick() {
+    if (STATE.user && STATE.user.role === "admin") {
+        openCreditPopover();
+    } else if (typeof openSubscriptionModal === "function") {
+        openSubscriptionModal();
+    }
+}
+
 function renderHeader() {
     if (!STATE.user) return;
     const isAdmin = STATE.user.role === "admin";
     const deskBox = document.getElementById("userCreditsBox");
     const deskLbl = document.getElementById("userCreditsLabel");
     const mobBox = document.getElementById("userCreditsMobileBox");
+    const quotaFill = document.getElementById("userQuotaBarFill");
     if (isAdmin) {
         const balText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
             ? `$${Number(STATE.venice_balance).toFixed(2)}`
@@ -424,15 +449,36 @@ function renderHeader() {
         document.getElementById("userCredits").innerText = balText;
         document.getElementById("userCreditsMobile").innerText = balText;
         if (deskLbl) deskLbl.innerText = "Yönetici · Venice";
-        if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.12] hover:border-white/25 text-white text-xs font-medium flex items-center justify-between cursor-pointer transition";
-        if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.14] text-white text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
+        if (quotaFill) {
+            quotaFill.style.width = "100%";
+            quotaFill.className = "h-full rounded-full bg-[#a8c7fa] transition-all duration-300";
+        }
+        if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.12] hover:border-white/25 text-white text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition";
+        if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.14] text-white text-[11px] font-semibold flex items-center gap-1.5 tabular-nums cursor-pointer transition";
     } else {
-        const crFmt = Number(STATE.user.credits || 0).toLocaleString();
-        document.getElementById("userCredits").innerText = crFmt;
-        document.getElementById("userCreditsMobile").innerText = crFmt;
-        if (deskLbl) deskLbl.innerText = "Kredi";
-        if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex items-center justify-between cursor-pointer transition";
-        if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center tabular-nums cursor-pointer transition";
+        const q = STATE.quota || {};
+        const remPct = Math.max(0, Math.min(100, Number(q.remaining_percent ?? 100)));
+        const remStr = `%${remPct.toFixed(remPct >= 10 || remPct === 0 ? 0 : 1)}`;
+        const planTitle = q.plan_name || "Aethel Free";
+        const pctColor = remPct <= 15 ? "text-rose-400" : (remPct <= 35 ? "text-amber-300" : "text-emerald-400");
+        const barColor = remPct <= 15 ? "bg-rose-400" : (remPct <= 35 ? "bg-amber-400" : "bg-emerald-400");
+        const uCred = document.getElementById("userCredits");
+        const uCredMob = document.getElementById("userCreditsMobile");
+        if (uCred) {
+            uCred.innerText = remStr;
+            uCred.className = `font-semibold tabular-nums ${pctColor}`;
+        }
+        if (uCredMob) {
+            uCredMob.innerText = remStr;
+            uCredMob.className = `font-semibold tabular-nums ${pctColor}`;
+        }
+        if (deskLbl) deskLbl.innerText = planTitle;
+        if (quotaFill) {
+            quotaFill.style.width = `${remPct}%`;
+            quotaFill.className = `h-full rounded-full transition-all duration-300 ${barColor}`;
+        }
+        if (deskBox) deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition";
+        if (mobBox) mobBox.className = "px-2.5 h-7 rounded-full bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] text-[#eceef1] text-[11px] font-semibold flex items-center gap-1.5 tabular-nums cursor-pointer transition";
     }
     document.getElementById("userNameBadge").innerText = STATE.user.persona_name || STATE.user.username;
     const avImg = document.getElementById("userAvatarImg");
@@ -455,14 +501,19 @@ function renderModels() {
     const chatModels = STATE.models.filter(m => m.type === "chat" && m.active);
     const imgModels = STATE.models.filter(m => m.type === "image" && m.active);
     const vidModels = STATE.models.filter(m => m.type === "video" && m.active);
+    const isAdmin = STATE.user && STATE.user.role === "admin";
 
     const fillChat = (elId, list) => {
         const el = document.getElementById(elId);
         if (!el) return;
         const prev = el.value;
         el.innerHTML = list.map(m => {
-            const est = m.est_credits_per_1k || m.cost || 1;
-            return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (~${est} cr/1K)</option>`;
+            if (isAdmin) {
+                const est = m.est_credits_per_1k || m.cost || 1;
+                return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (~${est} cr/1K)</option>`;
+            }
+            const tier = m.tier_badge ? ` · ${m.tier_badge}` : "";
+            return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${escapeHtml(tier)}</option>`;
         }).join("");
         if (prev && list.some(m => m.id === prev)) el.value = prev;
     };
@@ -471,8 +522,12 @@ function renderModels() {
         if (!el) return;
         const prev = el.value;
         el.innerHTML = list.map(m => {
-            const c = useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
-            return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${c} cr)</option>`;
+            if (isAdmin) {
+                const c = useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
+                return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${c} cr)</option>`;
+            }
+            const tier = m.tier_badge ? ` · ${m.tier_badge}` : "";
+            return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${escapeHtml(tier)}</option>`;
         }).join("");
         if (prev && list.some(m => m.id === prev)) el.value = prev;
     };
@@ -496,19 +551,22 @@ function renderModels() {
     const cTrnEl = document.getElementById("cTrainedModel");
     if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- Hafıza Paketi Yok --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
     syncModelPickerButtons();
+    if (typeof populateAudioModelSelects === "function") populateAudioModelSelects();
+    if (typeof upgradeAllNativeSelects === "function") upgradeAllNativeSelects(document);
 }
 
 /* Custom Model Picker UI (Replaces Native Browser <select> Popups) */
 let MODEL_PICKER_CTX = null;
 const MODEL_PICKER_META = {
     rpModelSelect: { type: "chat", title: "Roleplay Modeli", sub: "Roleplay oturumları için yapay zeka modelini seçin.", useEditCost: false },
-    astModelSelect: { type: "chat", title: "Asistan Modeli", sub: "Asistan, Kod ve PDF için yapay zeka modelini seçin.", useEditCost: false },
+    astModelSelect: { type: "chat", title: "Asistan Modeli", sub: "Asistan, Kod, Akıl Yürütme ve Belgeler için modeli seçin.", useEditCost: false },
     imgModelSelect: { type: "image", title: "Görsel Üretim Modeli", sub: "Görsel Stüdyo için model seçin.", useEditCost: false },
     i2iModelSelect: { type: "image", title: "Görsel Düzenleme (Img2Img) Modeli", sub: "Sohbet içi görsel düzenleme için model seçin.", useEditCost: true },
     vidModelSelect: { type: "video", title: "Video Üretim Modeli", sub: "Video Stüdyo için model seçin.", useEditCost: false }
 };
 
 function syncModelPickerButtons() {
+    const isAdmin = STATE.user && STATE.user.role === "admin";
     Object.keys(MODEL_PICKER_META).forEach(selId => {
         const sel = document.getElementById(selId);
         const lbl = document.getElementById(selId + "Label");
@@ -519,7 +577,9 @@ function syncModelPickerButtons() {
             return;
         }
         const meta = MODEL_PICKER_META[selId];
-        if (m.type === "chat") {
+        if (!isAdmin) {
+            lbl.innerText = m.name;
+        } else if (m.type === "chat") {
             const est = m.est_credits_per_1k || m.cost || 1;
             lbl.innerText = `${m.name} · ~${est} kr`;
         } else {
@@ -551,13 +611,16 @@ function renderModelPickerList() {
     if (!MODEL_PICKER_CTX) return;
     const box = document.getElementById("modelPickerList");
     if (!box) return;
+    const isAdmin = STATE.user && STATE.user.role === "admin";
     const sel = document.getElementById(MODEL_PICKER_CTX.selectId);
     const activeId = sel ? sel.value : "";
     const q = (document.getElementById("modelPickerSearch")?.value || "").trim().toLowerCase();
     const list = (STATE.models || []).filter(m => {
         if (!m.active || m.type !== MODEL_PICKER_CTX.type) return false;
         if (!q) return true;
-        return (m.name || "").toLowerCase().includes(q) || (m.api_model_id || "").toLowerCase().includes(q);
+        const matchName = (m.name || "").toLowerCase().includes(q);
+        const matchId = isAdmin && (m.api_model_id || "").toLowerCase().includes(q);
+        return matchName || matchId;
     });
 
     if (!list.length) {
@@ -568,12 +631,16 @@ function renderModelPickerList() {
     box.innerHTML = list.map(m => {
         const isSelected = m.id === activeId;
         const tags = Array.isArray(m.tags) ? m.tags : [];
-        const tagsHtml = tags.length
-            ? `<div class="flex flex-wrap gap-1 mt-1">${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
+        const noticeTag = m.license_notice ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-400/20 text-[10px] font-medium text-emerald-300">${escapeHtml(m.license_notice)}</span>` : "";
+        const tagsHtml = (tags.length || m.license_notice)
+            ? `<div class="flex flex-wrap gap-1 mt-1">${noticeTag}${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
             : "";
         let priceMain = "";
         let priceSub = "";
-        if (m.type === "chat") {
+        if (!isAdmin) {
+            priceMain = m.tier_badge || (m.is_proprietary_external ? "Harici" : "Aethel");
+            priceSub = (m.capabilities && m.capabilities.supportsReasoning) ? "Akıl Yürütme" : "Dahil";
+        } else if (m.type === "chat") {
             const est = m.est_credits_per_1k || m.cost || 1;
             const inK = m.credits_per_1k_input || est;
             const outK = m.credits_per_1k_output || est;
@@ -685,8 +752,8 @@ function applyUserPreferences() {
     if (typeof prefs.ast_auto_media === "boolean" && document.getElementById("astAutoMedia")) {
         document.getElementById("astAutoMedia").checked = prefs.ast_auto_media;
     }
-    if (typeof prefs.ast_agent_mode === "boolean" && document.getElementById("astAgentMode")) {
-        document.getElementById("astAgentMode").checked = prefs.ast_agent_mode;
+    if (prefs.ast_reasoning_level !== undefined && prefs.ast_reasoning_level !== null) {
+        STATE.astReasoningLevel = Math.max(1, Math.min(6, parseInt(prefs.ast_reasoning_level, 10) || 2));
     }
     if (document.getElementById("astAppMode")) {
         const hasPref = (typeof prefs.ast_app_mode === "boolean");
@@ -695,6 +762,10 @@ function applyUserPreferences() {
         STATE.astAppMode = appOn;
     }
     syncModelPickerButtons();
+    if (typeof syncReasoningButton === "function") syncReasoningButton();
+    if (typeof syncOptionPickerButton === "function") {
+        document.querySelectorAll("select").forEach(s => syncOptionPickerButton(s));
+    }
 }
 
 function saveUserPreferences() {
@@ -712,7 +783,7 @@ function saveUserPreferences() {
         ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
         ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),
         ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked),
-        ast_agent_mode: Boolean(document.getElementById("astAgentMode")?.checked),
+        ast_reasoning_level: STATE.astReasoningLevel || 2,
         ast_app_mode: Boolean(document.getElementById("astAppMode")?.checked)
     };
     try { localStorage.setItem("aethel_user_prefs", JSON.stringify(prefs)); } catch (e) {}
@@ -738,7 +809,7 @@ function insertCommand(cmd, target = "dm") {
 function switchTab(tab) {
     if (tab === "global") tab = "dm";
     STATE.activeTab = tab; closeMobileDrawer();
-    const titles = { rp: "Yapay Zeka Roleplay", assistant: "Yapay Zeka Asistanı", dm: "Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", studio: "Karakterler ve LoRA" };
+    const titles = { assistant: "Yapay Zeka Asistanı", rp: "Yapay Zeka Roleplay", dm: "Mesajlar", image: "Görsel Stüdyo", video: "Video Stüdyo", audio: "Ses & Müzik", studio: "Karakterler ve LoRA" };
     const hdrTitle = document.getElementById("mobileHeaderTitle");
     if (hdrTitle) hdrTitle.innerText = titles[tab] || "Aethel";
 
@@ -748,7 +819,7 @@ function switchTab(tab) {
         else drawerBtn.classList.add("hidden");
     }
 
-    ["rp", "assistant", "dm", "image", "video", "studio"].forEach(t => {
+    ["assistant", "rp", "dm", "image", "video", "audio", "studio"].forEach(t => {
         const sec = document.getElementById("tab_" + t);
         const pcBtn = document.getElementById("tabBtn_" + t);
         const mobBtn = document.getElementById("mTabBtn_" + t);
@@ -764,6 +835,7 @@ function switchTab(tab) {
 
     if (tab === 'dm') { loadDmContacts(); loadDmMessages(); dmPollInterval = setInterval(() => { loadDmMessages(); loadDmContacts(); }, 3500); }
     else if (tab === 'image' || tab === 'video') { renderMediaGalleries(); }
+    else if (tab === 'audio' && typeof initAudioStudio === "function") { initAudioStudio(); }
 }
 
 function toggleAuthResetMode(show) {
@@ -868,7 +940,7 @@ function closeRecoveryKeyModal() {
     document.getElementById("recoveryKeyValue").innerText = "XXXX-XXXX-XXXX-XXXX";
 }
 
-/* Module 6: Clickable Credit Info Popover */
+/* Module 6: Admin Credit Popover / User Subscription Redirect */
 function getActiveModelCostText() {
     let selId = "rpModelSelect";
     if (STATE.activeTab === "assistant") selId = "astModelSelect";
@@ -877,6 +949,7 @@ function getActiveModelCostText() {
     const mid = document.getElementById(selId)?.value;
     const m = (STATE.models || []).find(x => x.id === mid);
     if (!m) return "Model seçin";
+    if (!STATE.user || STATE.user.role !== "admin") return m.name;
     if (m.type === "chat") {
         const inK = m.credits_per_1k_input || m.est_credits_per_1k || m.cost || 1;
         const outK = m.credits_per_1k_output || m.est_credits_per_1k || m.cost || 1;
@@ -887,6 +960,9 @@ function getActiveModelCostText() {
 
 async function openCreditPopover() {
     if (!STATE.user) return;
+    if (STATE.user.role !== "admin" && typeof openSubscriptionModal === "function") {
+        return openSubscriptionModal();
+    }
     const modal = document.getElementById("creditPopoverModal");
     const balEl = document.getElementById("creditPopBalance");
     const costEl = document.getElementById("creditPopActiveCost");

@@ -208,7 +208,8 @@
     <div class="border-b border-white/[0.07] bg-[#131417] px-4 lg:px-6 py-2 sticky top-16 z-20 overflow-x-auto">
         <div class="max-w-7xl mx-auto flex items-center gap-1.5">
             <button onclick="switchAdminSection('pricing')" id="admTab_pricing" class="admin-tab active">Fiyatlandırma ve Eşitleme</button>
-            <button onclick="switchAdminSection('agent')" id="admTab_agent" class="admin-tab">Ajan ve Sansürsüzlük</button>
+            <button onclick="switchAdminSection('billing')" id="admTab_billing" class="admin-tab">Abonelikler &amp; Banka</button>
+            <button onclick="switchAdminSection('agent')" id="admTab_agent" class="admin-tab">Yönlendirme &amp; Sansürsüzlük</button>
             <button onclick="switchAdminSection('ai')" id="admTab_ai" class="admin-tab">Yönetici AI (Haiku 5.5)</button>
             <button onclick="switchAdminSection('logs')" id="admTab_logs" class="admin-tab">Kullanım Kayıtları</button>
             <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Kullanıcılar ve Erişim Anahtarları</button>
@@ -276,23 +277,34 @@
 
             <!-- Model Add/Edit & Pricing Table -->
             <section class="panel-surface rounded-3xl p-5 space-y-4">
-                <div class="flex items-center justify-between">
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Yapay Zeka Model Havuzu ve Canlı Kredi Maliyetleri</h2>
-                    <button onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs">Formu Temizle</button>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Yapay Zeka Model Havuzu ve Canlı Maliyetler</h2>
+                        <p class="text-[11px] text-[#9aa0a6] mt-0.5">Yeni eklenen modeller varsayılan olarak pasiftir. Açık ağırlıklı yerel modeller lisans notuyla Aethel adıyla sunulabilir; harici ticari modeller orijinal adıyla kalır.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" onclick="applyWhitelabelModels()" class="px-3 py-1.5 rounded-xl bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/30 text-[#a8c7fa] text-xs font-semibold cursor-pointer">Aethel White-Label Uygula</button>
+                        <button type="button" onclick="bulkToggleModels(false)" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-medium cursor-pointer">Tümünü Pasif Yap</button>
+                        <button type="button" onclick="bulkToggleModels(true)" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Tümünü Aktif Yap</button>
+                        <button type="button" onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Formu Temizle</button>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
                     <input id="mName" type="text" placeholder="Görünen Ad" class="rounded-xl px-3 py-2 text-xs">
                     <input id="mApiId" type="text" placeholder="Venice API Model ID" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="mType" class="rounded-xl px-3 py-2 text-xs">
-                        <option value="chat">Sohbet / RP Modeli</option>
+                        <option value="chat">Sohbet / Asistan / RP</option>
                         <option value="image">Görsel Modeli</option>
                         <option value="video">Video Modeli</option>
+                        <option value="tts">Seslendirme (TTS)</option>
+                        <option value="asr">Konuşma Tanıma (STT/ASR)</option>
+                        <option value="music">Müzik &amp; Ses Efekti</option>
                     </select>
                     <input id="mEndpoint" type="text" placeholder="Özel Uç Nokta (Opsiyonel)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="mInUsd" type="number" step="0.0001" placeholder="Giriş USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mOutUsd" type="number" step="0.0001" placeholder="Çıkış USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
-                    <input id="mUnitUsd" type="number" step="0.0001" placeholder="Birim USD (Görsel/Video)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mUnitUsd" type="number" step="0.0001" placeholder="Birim USD (Görsel/Video/Ses)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mEditUsd" type="number" step="0.0001" placeholder="Img2Img Düzenleme USD" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mCost" type="number" placeholder="Yedek Kredi Maliyeti" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
@@ -571,7 +583,102 @@
             </section>
         </div>
 
+        <!-- SECTION: SUBSCRIPTION PLANS & EXTERNAL BANK INTEGRATION -->
+        <div id="admSec_billing" class="hidden space-y-5">
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Abonelik Paketleri ve Görünmez Token Bütçeleri</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Kullanıcılar yalnızca paket adını ve kalan kullanım (%) barını görür; gerçek API/USD limiti arkada gizli bütçe olarak denetlenir.</p>
+                    </div>
+                    <button type="button" onclick="resetPlanForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Yeni Plan / Temizle</button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
+                    <input id="planId" type="text" placeholder="Plan ID (ör: pro)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planName" type="text" placeholder="Paket Adı (ör: Aethel Pro)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="planPrice" type="number" step="0.01" min="0" placeholder="Aylık Fiyat (ör: 499)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planCurrency" type="text" value="TRY" placeholder="Para Birimi (TRY / USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="planBudgetUsd" type="number" step="0.05" min="0.05" placeholder="Gizli Aylık API Bütçesi (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <select id="planMaxReasoning" class="rounded-xl px-3 py-2 text-xs" data-title="Maks. Akıl Yürütme Seviyesi">
+                        <option value="1">Seviye 1 · Verimli (Eco)</option>
+                        <option value="2">Seviye 2 · Dengeli (Esinti)</option>
+                        <option value="3">Seviye 3 · Odaklı (Kıvılcım)</option>
+                        <option value="4">Seviye 4 · Derin (Yörünge)</option>
+                        <option value="5">Seviye 5 · Maksimum (Güneş)</option>
+                        <option value="6" selected>Seviye 6 · İnferno (Alev)</option>
+                    </select>
+                    <input id="planBadge" type="text" placeholder="Rozet (ör: Popüler)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="planSortOrder" type="number" value="1" placeholder="Sıralama (1..10)" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <textarea id="planHighlights" rows="2" placeholder="Özellikler (her satıra bir madde)..." class="sm:col-span-2 lg:col-span-3 rounded-xl px-3 py-2 text-xs resize-none"></textarea>
+                    <div class="flex flex-col justify-between gap-2">
+                        <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
+                            <input id="planActive" type="checkbox" checked class="accent-[#a8c7fa]">
+                            <span>Satışta / Aktif</span>
+                        </label>
+                        <button type="button" onclick="saveAdminPlan()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3 cursor-pointer">Planı Kaydet</button>
+                    </div>
+                </div>
+
+                <div id="adminPlansList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+            </section>
+
+            <section class="panel-surface rounded-3xl p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Harici Banka &amp; Ödeme Altyapısı Entegrasyonu</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Kendi harici banka web sitenizi buraya bağlayın. HMAC-SHA256 imzalı webhook doğrulaması ve oturum sorgulama uç noktaları hazırdır.</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="saveBankConfig(true)" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-semibold cursor-pointer">Anahtarları Yenile</button>
+                        <button type="button" onclick="saveBankConfig(false)" class="px-4 py-2 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Banka Ayarlarını Kaydet</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#141518] border border-white/[0.06] p-4 rounded-2xl">
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Harici Banka Site URL</label>
+                        <input id="bankSiteUrl" type="url" placeholder="https://banka-siteniz.example.com" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Ödeme Sayfası Yolu (Path)</label>
+                        <input id="bankCheckoutPath" type="text" placeholder="/checkout" value="/checkout" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">HMAC Webhook Gizli Anahtarı (whsec_...)</label>
+                        <input id="bankWebhookSecret" type="text" readonly class="w-full rounded-xl px-3 py-2 text-xs font-mono opacity-85">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-[11px] text-[#9aa0a6] block">Banka API İstemci Anahtarı (bk_live_...)</label>
+                        <input id="bankApiKey" type="text" readonly class="w-full rounded-xl px-3 py-2 text-xs font-mono opacity-85">
+                    </div>
+                </div>
+
+                <div class="rounded-2xl bg-[#131417] border border-white/[0.08] p-4 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-[#a8c7fa]">Harici Banka Sitesi İçin Vibe-Coding API Sözleşmesi</span>
+                        <button type="button" onclick="copyKeyBtn(this, document.getElementById('bankSpecCode').innerText)" class="px-3 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Sözleşmeyi Kopyala</button>
+                    </div>
+                    <pre id="bankSpecCode" class="text-[11px] font-mono text-[#c4c7c5] whitespace-pre-wrap leading-relaxed select-all bg-[#0f1012] p-3 rounded-xl border border-white/[0.06]"></pre>
+                </div>
+            </section>
+        </div>
+
     </main>
+
+    <!-- CUSTOM ADMIN OPTION PICKER MODAL (REPLACES NATIVE <select>) -->
+    <div id="adminOptionPickerModal" onclick="if(event.target===this) closeAdminOptionPicker()" class="fixed inset-0 z-[95] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.75)] max-h-[82vh] flex flex-col">
+            <div class="flex items-center justify-between pb-2 border-b border-white/[0.08] shrink-0">
+                <h3 id="adminOptionPickerTitle" class="font-semibold text-[15px] text-[#eceef1]">Seçim Yapın</h3>
+                <button type="button" onclick="closeAdminOptionPicker()" class="icon-btn w-8 h-8" title="Kapat">&times;</button>
+            </div>
+            <div id="adminOptionPickerSearchWrap" class="hidden shrink-0">
+                <input id="adminOptionPickerSearch" type="text" placeholder="Ara..." oninput="renderAdminOptionPickerList()" class="w-full rounded-2xl px-3.5 py-2 text-xs">
+            </div>
+            <div id="adminOptionPickerList" class="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0"></div>
+        </div>
+    </div>
 
     <script>
         /* External Browser Zoom Lock */
@@ -603,13 +710,126 @@
         let ADMIN_DATA = null;
 
         function switchAdminSection(sec) {
-            ["pricing", "agent", "ai", "logs", "users", "system"].forEach(s => {
+            ["pricing", "billing", "agent", "ai", "logs", "users", "system"].forEach(s => {
                 document.getElementById("admSec_" + s)?.classList.toggle("hidden", s !== sec);
                 document.getElementById("admTab_" + s)?.classList.toggle("active", s === sec);
             });
             if (sec === "agent" && ADMIN_DATA) {
                 renderPricingConfig();
             }
+            if (sec === "billing" && ADMIN_DATA) {
+                renderAdminBilling();
+            }
+        }
+
+        let _ADM_PICKER_CTX = null;
+        const _ADM_SELECT_OBS = new WeakMap();
+
+        function syncAdminSelectBtn(sel) {
+            if (!sel || !sel.id) return;
+            const lbl = document.getElementById(sel.id + "__admLbl");
+            if (!lbl) return;
+            const opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+            lbl.innerText = opt ? opt.text : "Seçiniz";
+        }
+
+        function upgradeAdminSelect(sel) {
+            if (!sel || !sel.id) return;
+            if (sel.dataset.admPicker === "1") {
+                syncAdminSelectBtn(sel);
+                return;
+            }
+            sel.dataset.admPicker = "1";
+            sel.classList.add("hidden");
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.id = sel.id + "__admBtn";
+            btn.className = "w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#181a1f] hover:bg-[#22252c] border border-white/[0.1] hover:border-white/25 text-[#eceef1] text-xs font-medium cursor-pointer transition text-left min-w-0";
+            btn.onclick = () => openAdminOptionPicker(sel.id);
+            const sp = document.createElement("span");
+            sp.id = sel.id + "__admLbl";
+            sp.className = "truncate flex-1";
+            btn.appendChild(sp);
+            const ch = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            ch.setAttribute("class", "w-3.5 h-3.5 text-[#9aa0a6] shrink-0");
+            ch.setAttribute("viewBox", "0 0 24 24");
+            ch.setAttribute("fill", "none");
+            ch.setAttribute("stroke", "currentColor");
+            ch.setAttribute("stroke-width", "2");
+            ch.innerHTML = `<polyline points="6 9 12 15 18 9"/>`;
+            btn.appendChild(ch);
+            sel.parentNode.insertBefore(btn, sel.nextSibling);
+            syncAdminSelectBtn(sel);
+            if (!_ADM_SELECT_OBS.has(sel)) {
+                const mo = new MutationObserver(() => syncAdminSelectBtn(sel));
+                mo.observe(sel, { childList: true, subtree: true, attributes: true });
+                sel.addEventListener("change", () => syncAdminSelectBtn(sel));
+                _ADM_SELECT_OBS.set(sel, mo);
+            }
+        }
+
+        function upgradeAdminSelects(root = document) {
+            if (!root || !root.querySelectorAll) return;
+            root.querySelectorAll("select").forEach(s => upgradeAdminSelect(s));
+        }
+
+        function openAdminOptionPicker(selId) {
+            const sel = document.getElementById(selId);
+            const modal = document.getElementById("adminOptionPickerModal");
+            if (!sel || !modal) return;
+            _ADM_PICKER_CTX = { selId };
+            let title = sel.getAttribute("data-title") || "";
+            if (!title && sel.previousElementSibling && sel.previousElementSibling.tagName === "LABEL") {
+                title = sel.previousElementSibling.innerText.trim();
+            }
+            document.getElementById("adminOptionPickerTitle").innerText = title || "Seçim Yapın";
+            const sInp = document.getElementById("adminOptionPickerSearch");
+            const sWrap = document.getElementById("adminOptionPickerSearchWrap");
+            if (sInp) sInp.value = "";
+            if (sWrap) sWrap.classList.toggle("hidden", (sel.options ? sel.options.length : 0) <= 6);
+            renderAdminOptionPickerList();
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function renderAdminOptionPickerList() {
+            if (!_ADM_PICKER_CTX) return;
+            const sel = document.getElementById(_ADM_PICKER_CTX.selId);
+            const box = document.getElementById("adminOptionPickerList");
+            if (!sel || !box) return;
+            const q = (document.getElementById("adminOptionPickerSearch")?.value || "").trim().toLowerCase();
+            const cur = sel.value;
+            const opts = Array.from(sel.options || []).filter(o => !q || (o.text || "").toLowerCase().includes(q));
+            if (!opts.length) {
+                box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-6">Eşleşen seçenek yok.</div>`;
+                return;
+            }
+            box.innerHTML = opts.map(o => {
+                const isSel = o.value === cur;
+                const safeV = escapeHtml(o.value).replace(/'/g, "\\'");
+                return `
+                <button type="button" onclick="selectAdminOption('${safeV}')" class="w-full text-left px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${isSel ? 'bg-[#a8c7fa]/12 border-[#a8c7fa]/50 text-white' : 'bg-[#131417] hover:bg-[#1c1e24] border-white/[0.07] text-[#eceef1]'}">
+                    <span class="text-xs font-medium truncate">${escapeHtml(o.text)}</span>
+                    ${isSel ? `<span class="shrink-0 text-[#a8c7fa] font-bold">✓</span>` : ""}
+                </button>`;
+            }).join("");
+        }
+
+        function selectAdminOption(val) {
+            if (!_ADM_PICKER_CTX) return;
+            const sel = document.getElementById(_ADM_PICKER_CTX.selId);
+            if (sel) {
+                sel.value = val;
+                sel.dispatchEvent(new Event("change", { bubbles: true }));
+                syncAdminSelectBtn(sel);
+            }
+            closeAdminOptionPicker();
+        }
+
+        function closeAdminOptionPicker() {
+            const modal = document.getElementById("adminOptionPickerModal");
+            if (modal) { modal.classList.add("hidden"); modal.classList.remove("flex"); }
+            _ADM_PICKER_CTX = null;
         }
 
         async function sendAdminAssistantCommand(presetText = "") {
@@ -708,11 +928,14 @@
 
                 renderPricingConfig();
                 renderModels();
+                renderAdminBilling();
                 renderUsageLogs();
                 renderUsers();
                 renderAccessKeysAndDevices();
                 renderRamItems();
                 renderSettings();
+                upgradeAdminSelects(document);
+                document.querySelectorAll("select").forEach(s => syncAdminSelectBtn(s));
             } catch (err) {
                 if (err && err.name === "AbortError") return;
                 console.warn("loadAdmin error:", err);
@@ -801,6 +1024,7 @@
                 el.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>` +
                     list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${m.active === false ? " (Pasif)" : ""}</option>`).join("");
                 if (selectedVal) el.value = selectedVal;
+                syncAdminSelectBtn(el);
             };
             fillAstSel("cfgAstImageModel", allImgs, cfg.assistant_image_model_id || "");
             fillAstSel("cfgAstEditModel", allImgs, cfg.assistant_edit_model_id || "");
@@ -810,6 +1034,7 @@
 
             UNCENSORED_CHAIN = Array.isArray(cfg.uncensored_fallback_models) ? cfg.uncensored_fallback_models.slice() : [];
             renderUncensoredChainList();
+            upgradeAdminSelects(document);
         }
 
         async function savePricingConfig() {
@@ -900,6 +1125,33 @@
             }
         }
 
+        async function bulkToggleModels(activeState) {
+            const msg = activeState
+                ? "Tüm modeller aktif edilsin mi?"
+                : "Tüm modeller pasif duruma getirilsin mi? Yalnızca istediklerinizi sonradan aktif edebilirsiniz.";
+            if (!confirm(msg)) return;
+            const res = await fetch("/api/admin/models/bulk-toggle", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ active: !!activeState })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "İşlem başarısız.");
+            await loadAdmin();
+        }
+
+        async function applyWhitelabelModels() {
+            const res = await fetch("/api/admin/models/apply-whitelabel", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "White-label işlemi başarısız.");
+            alert(`${data.renamed || 0} model Aethel marka kimliğiyle güncellendi (açık ağırlıklı modellere lisans bildirimi eklendi; ticari modeller orijinal kaldı).`);
+            await loadAdmin();
+        }
+
         function renderModels() {
             const tbody = document.getElementById("modelsTableBody");
             const models = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
@@ -931,6 +1183,9 @@
                 }
 
                 const tagsHtml = (m.tags || []).map(t => `<span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#a8c7fa]">${escapeHtml(t)}</span>`).join(" ");
+                const brandPill = m.is_proprietary_external
+                    ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px]">Harici Ticari</span>`
+                    : (m.license_notice ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px]">${escapeHtml(m.license_notice)}</span>` : "");
                 const lockOn = !!m.manual_override;
                 const activeOn = m.active !== false;
 
@@ -938,7 +1193,7 @@
                 <tr class="hover:bg-white/[0.02]">
                     <td class="py-2.5 px-3">
                         <div class="font-mono text-[11px] text-[#eceef1]">${escapeHtml(m.api_model_id)}</div>
-                        ${tagsHtml ? `<div class="flex flex-wrap gap-1 mt-1">${tagsHtml}</div>` : ""}
+                        ${(tagsHtml || brandPill) ? `<div class="flex flex-wrap gap-1 mt-1">${brandPill}${tagsHtml}</div>` : ""}
                     </td>
                     <td class="py-2.5 px-3 font-medium text-[#eceef1]">${escapeHtml(m.name)}</td>
                     <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] uppercase text-[10px] text-[#9aa0a6]">${escapeHtml(m.type)}</span></td>
@@ -971,6 +1226,7 @@
             nameEl.value = "";
             document.getElementById("mApiId").value = "";
             document.getElementById("mType").value = "chat";
+            syncAdminSelectBtn(document.getElementById("mType"));
             document.getElementById("mEndpoint").value = "";
             document.getElementById("mInUsd").value = "";
             document.getElementById("mOutUsd").value = "";
@@ -987,6 +1243,7 @@
             document.getElementById("mName").value = m.name || "";
             document.getElementById("mApiId").value = m.api_model_id || "";
             document.getElementById("mType").value = m.type || "chat";
+            syncAdminSelectBtn(document.getElementById("mType"));
             document.getElementById("mCost").value = m.cost || 1;
             document.getElementById("mEndpoint").value = m.endpoint_override || "";
             document.getElementById("mInUsd").value = m.input_usd_per_1m ?? "";
@@ -1037,6 +1294,133 @@
             await loadAdmin();
         }
 
+        function renderAdminBilling() {
+            const plans = (ADMIN_DATA && ADMIN_DATA.subscription_plans) || [];
+            const box = document.getElementById("adminPlansList");
+            if (box) {
+                box.innerHTML = plans.map(p => `
+                    <div class="p-4 rounded-2xl card-surface space-y-2.5 flex flex-col justify-between">
+                        <div class="space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-sm text-white">${escapeHtml(p.name)}</span>
+                                <span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[10px] font-mono text-[#a8c7fa]">${escapeHtml(p.id)}</span>
+                            </div>
+                            <div class="text-base font-bold text-[#eceef1] tabular-nums">${Number(p.price || 0).toLocaleString()} ${escapeHtml(p.currency || "TRY")} / ay</div>
+                            <div class="text-[11px] text-emerald-300 font-mono">Gizli Bütçe: $${Number(p.monthly_budget_usd || 0).toFixed(2)} · Akıl Sv.${p.max_reasoning_level || 2}</div>
+                            <div class="text-[10.5px] text-[#9aa0a6]">${(p.highlights || []).slice(0, 3).map(h => "• " + escapeHtml(h)).join("<br>")}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 pt-2 border-t border-white/[0.07]">
+                            <button type="button" onclick="fillAdminPlanForm('${escapeHtml(p.id)}')" class="flex-1 py-1.5 rounded-xl btn-surface text-[11px] font-medium cursor-pointer">Düzenle</button>
+                            ${p.id !== 'free' ? `<button type="button" onclick="deleteAdminPlan('${escapeHtml(p.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 text-[11px] cursor-pointer">Sil</button>` : ""}
+                        </div>
+                    </div>
+                `).join("");
+            }
+
+            const bc = (ADMIN_DATA && ADMIN_DATA.bank_config) || {};
+            if (document.getElementById("bankSiteUrl")) document.getElementById("bankSiteUrl").value = bc.bank_site_url || "";
+            if (document.getElementById("bankCheckoutPath")) document.getElementById("bankCheckoutPath").value = bc.bank_checkout_path || "/checkout";
+            if (document.getElementById("bankWebhookSecret")) document.getElementById("bankWebhookSecret").value = bc.bank_webhook_secret || "";
+            if (document.getElementById("bankApiKey")) document.getElementById("bankApiKey").value = bc.bank_api_key || "";
+            const specEl = document.getElementById("bankSpecCode");
+            if (specEl) {
+                const origin = window.location.origin;
+                specEl.innerText = [
+                    `# Harici Banka Web Sitesi -> Aethel Entegrasyon Sözleşmesi`,
+                    `1) Aethel Kullanıcı Ödeme Niyeti (Aethel tarafından başlatılır):`,
+                    `   Redirect URL: <BANK_SITE_URL><CHECKOUT_PATH>?session_id=...&plan_id=...&amount=...&currency=...&user=...&return_url=...`,
+                    ``,
+                    `2) Banka Sunucusu Oturumu Doğrular:`,
+                    `   GET ${origin}/api/billing/bank/verify-intent/<session_id>`,
+                    `   Header: X-Bank-Api-Key: ${bc.bank_api_key || "<bk_live_...>"}`,
+                    ``,
+                    `3) Ödeme Başarılı Olunca Banka Aethel Webhook'unu Çağırır:`,
+                    `   POST ${origin}/api/billing/bank/webhook`,
+                    `   Body (raw JSON): {"event_id": "evt_...", "session_id": "chk_...", "status": "completed", "plan_id": "pro", "username": "..."}`,
+                    `   Header: X-Aethel-Signature: sha256=<HMAC_SHA256(raw_body, "${bc.bank_webhook_secret || "<whsec_...>"}")>`
+                ].join("\n");
+            }
+        }
+
+        function resetPlanForm() {
+            document.getElementById("planId").value = "";
+            document.getElementById("planName").value = "";
+            document.getElementById("planPrice").value = "";
+            document.getElementById("planCurrency").value = "TRY";
+            document.getElementById("planBudgetUsd").value = "2.50";
+            document.getElementById("planMaxReasoning").value = "4";
+            syncAdminSelectBtn(document.getElementById("planMaxReasoning"));
+            document.getElementById("planBadge").value = "";
+            document.getElementById("planSortOrder").value = "1";
+            document.getElementById("planHighlights").value = "";
+            document.getElementById("planActive").checked = true;
+        }
+
+        function fillAdminPlanForm(pid) {
+            const p = ((ADMIN_DATA && ADMIN_DATA.subscription_plans) || []).find(x => x.id === pid);
+            if (!p) return;
+            document.getElementById("planId").value = p.id || "";
+            document.getElementById("planName").value = p.name || "";
+            document.getElementById("planPrice").value = p.price ?? 0;
+            document.getElementById("planCurrency").value = p.currency || "TRY";
+            document.getElementById("planBudgetUsd").value = p.monthly_budget_usd ?? 1.0;
+            document.getElementById("planMaxReasoning").value = String(p.max_reasoning_level || 2);
+            syncAdminSelectBtn(document.getElementById("planMaxReasoning"));
+            document.getElementById("planBadge").value = p.badge || "";
+            document.getElementById("planSortOrder").value = p.sort_order ?? 1;
+            document.getElementById("planHighlights").value = (p.highlights || []).join("\n");
+            document.getElementById("planActive").checked = p.active !== false;
+        }
+
+        async function saveAdminPlan() {
+            const highlights = (document.getElementById("planHighlights").value || "").split("\n").map(x => x.trim()).filter(Boolean);
+            const res = await fetch("/api/admin/plans", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    id: document.getElementById("planId").value,
+                    name: document.getElementById("planName").value,
+                    price: Number(document.getElementById("planPrice").value || 0),
+                    currency: document.getElementById("planCurrency").value || "TRY",
+                    monthly_budget_usd: Number(document.getElementById("planBudgetUsd").value || 1.0),
+                    max_reasoning_level: Number(document.getElementById("planMaxReasoning").value || 2),
+                    badge: document.getElementById("planBadge").value || "",
+                    sort_order: Number(document.getElementById("planSortOrder").value || 1),
+                    active: document.getElementById("planActive").checked,
+                    highlights
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Plan kaydedilemedi.");
+            resetPlanForm();
+            await loadAdmin();
+        }
+
+        async function deleteAdminPlan(pid) {
+            if (!confirm(`"${pid}" planı silinsin mi?`)) return;
+            const res = await fetch(`/api/admin/plans/${encodeURIComponent(pid)}`, { method: "DELETE" });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Silinemedi.");
+            await loadAdmin();
+        }
+
+        async function saveBankConfig(rotateSecrets = false) {
+            if (rotateSecrets && !confirm("Banka API ve Webhook imzalama anahtarları yenilensin mi? Eski anahtarlar geçersiz kalır.")) return;
+            const res = await fetch("/api/admin/bank-config", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    bank_site_url: document.getElementById("bankSiteUrl").value,
+                    bank_checkout_path: document.getElementById("bankCheckoutPath").value || "/checkout",
+                    rotate_secrets: !!rotateSecrets
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Banka ayarları kaydedilemedi.");
+            await loadAdmin();
+            alert(rotateSecrets ? "Yeni banka anahtarları üretildi ve kaydedildi." : "Banka entegrasyon ayarları kaydedildi.");
+        }
+
         function renderUsageLogs() {
             const tbody = document.getElementById("usageLogsBody");
             const filter = (document.getElementById("usageLogFilter")?.value || "").trim().toLowerCase();
@@ -1062,24 +1446,58 @@
             }).join("");
         }
 
+        async function assignUserPlan(uname, planId) {
+            const res = await fetch(`/api/admin/users/${encodeURIComponent(uname)}/subscription`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ plan_id: planId })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Plan atanamadı.");
+            await loadAdmin();
+        }
+
+        async function resetUserCycleUsage(uname) {
+            const res = await fetch(`/api/admin/users/${encodeURIComponent(uname)}/subscription`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ reset_usage: true })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Kota sıfırlanamadı.");
+            await loadAdmin();
+        }
+
         function renderUsers() {
             const box = document.getElementById("usersList");
-            box.innerHTML = Object.values(ADMIN_DATA.db.users).map(u => `
+            const plans = (ADMIN_DATA && ADMIN_DATA.subscription_plans) || [];
+            box.innerHTML = Object.values(ADMIN_DATA.db.users).map(u => {
+                const q = u.quota || {};
+                const remPct = u.role === 'admin' ? 100 : Number(q.remaining_percent ?? 100);
+                const planSelectId = `uPlanSel_${u.username.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+                const planOpts = plans.map(p => `<option value="${escapeHtml(p.id)}" ${q.plan_id === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("");
+                const quotaMeta = u.role === 'admin'
+                    ? 'Sınırsız Yönetici'
+                    : `%${remPct.toFixed(1)} kalan · ($${Number(q.cycle_spent_usd || 0).toFixed(3)} / $${Number(q.total_budget_usd || 0).toFixed(2)})`;
+                return `
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl card-surface text-xs">
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
                         <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-emerald-400 font-mono text-[10px]">${escapeHtml(u.password_status || 'bcrypt')}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] text-[10px]">Kurtarma: ${u.has_recovery_key ? 'Ayarlı' : 'Bekliyor'}</span>
                         <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#eceef1] text-[11px] tabular-nums">${u.role === 'admin' ? 'Sınırsız' : Number(u.credits || 0).toLocaleString() + ' Kredi'}</span>
-                        <span class="text-[#9aa0a6] text-[11px]">Karakter: ${escapeHtml(u.char_limit)} · Eğitim: ${escapeHtml(u.train_limit)} · Dizin: ${u.show_in_directory === false ? 'Gizli' : 'Görünür'}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 text-[11px] font-mono tabular-nums">${escapeHtml(quotaMeta)}</span>
+                        <span class="text-[#9aa0a6] text-[11px]">Karakter: ${escapeHtml(u.char_limit)} · Eğitim: ${escapeHtml(u.train_limit)}</span>
                     </div>
-                    <div class="flex items-center gap-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        ${u.role !== 'admin' ? `
+                        <select id="${planSelectId}" data-title="${escapeHtml(u.username)} Abonelik Paketi" onchange="assignUserPlan('${escapeHtml(u.username)}', this.value)" class="rounded-xl px-2.5 py-1.5 text-[11px]">${planOpts}</select>
+                        <button type="button" onclick="resetUserCycleUsage('${escapeHtml(u.username)}')" class="px-2.5 py-1.5 rounded-xl btn-surface text-[11px] cursor-pointer" title="Dönem Kullanımını %100'e Sıfırla">Kotayı Sıfırla</button>` : ""}
                         <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Kullanıcıyı Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
                         ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Kullanıcıyı Sil" aria-label="Sil">${ICON.trash}</button>` : ''}
                     </div>
-                </div>
-            `).join("");
+                </div>`;
+            }).join("");
+            upgradeAdminSelects(box);
         }
 
         function fillUserForm(uname) {
@@ -1088,6 +1506,7 @@
             document.getElementById("uName").value = u.username;
             document.getElementById("uPass").value = "";
             document.getElementById("uRole").value = u.role;
+            syncAdminSelectBtn(document.getElementById("uRole"));
             document.getElementById("uCredits").value = u.credits;
             document.getElementById("uCharLimit").value = u.char_limit;
             document.getElementById("uTrainLimit").value = u.train_limit;

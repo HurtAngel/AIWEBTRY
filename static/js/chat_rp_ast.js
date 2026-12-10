@@ -1,4 +1,46 @@
-// Aethel — AI Roleplay & AI Assistant (Workspace, VM, Session Files, Streaming)
+// Aethel — AI Roleplay & AI Assistant (Workspace, VM, Session Files, Concurrent Streaming)
+const RP_ACTIVE_STREAMS = new Map();
+const AST_ACTIVE_STREAMS = new Map();
+
+function _stopStreamSvgIcon() {
+    return `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>`;
+}
+
+function updateRpSendButton() {
+    const btn = document.getElementById("rpSendBtn");
+    if (!btn) return;
+    const chatId = STATE.activeRpChat && STATE.activeRpChat.id;
+    const isStreaming = Boolean(chatId && RP_ACTIVE_STREAMS.has(chatId));
+    if (isStreaming) {
+        btn.disabled = false;
+        btn.className = "btn-stop-stream w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
+        btn.title = "Yanıtı Durdur";
+        btn.innerHTML = _stopStreamSvgIcon();
+    } else {
+        btn.disabled = false;
+        btn.className = "btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
+        btn.title = "Gönder";
+        btn.innerHTML = ICON.send;
+    }
+}
+
+function stopRpStream(chatId) {
+    const st = RP_ACTIVE_STREAMS.get(chatId);
+    if (!st) return;
+    st.userStopped = true;
+    if (st.streamId) {
+        fetch(`/api/stream/stop/${encodeURIComponent(st.streamId)}`, { method: "POST" }).catch(() => {});
+    }
+    if (st.abortCtrl) {
+        setTimeout(() => {
+            if (RP_ACTIVE_STREAMS.has(chatId)) {
+                try { st.abortCtrl.abort(); } catch (_) {}
+            }
+        }, 600);
+    }
+    updateRpSendButton();
+}
+
 function renderRpSidebar() {
     if (!STATE.user) return;
     const myChars = STATE.characters.filter(c => c.creator === STATE.user.username);
@@ -26,12 +68,15 @@ function renderRpSidebar() {
 
     document.getElementById("rpCharListMy").innerHTML = buildCharList(myChars) || `<p class="text-xs text-[#6c727a] px-1">Henüz karakteriniz yok.</p>`;
     document.getElementById("rpCharListCommunity").innerHTML = buildCharList(communityChars) || `<p class="text-xs text-[#6c727a] px-1">Vitrin boş.</p>`;
-    document.getElementById("rpChatList").innerHTML = STATE.chats.map(ch => `
+    document.getElementById("rpChatList").innerHTML = STATE.chats.map(ch => {
+        const isStreaming = RP_ACTIVE_STREAMS.has(ch.id);
+        const pulseDot = isStreaming ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0 mr-1.5" title="Yanıt üretiliyor"></span>` : "";
+        return `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeRpChat && STATE.activeRpChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
-            <span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
+            ${pulseDot}<span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
             <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
-        </div>
-    `).join("") || `<p class="text-xs text-[#6c727a] px-1">Kayıtlı sohbet yok.</p>`;
+        </div>`;
+    }).join("") || `<p class="text-xs text-[#6c727a] px-1">Kayıtlı sohbet yok.</p>`;
 }
 
 function openCreateCharacterTab() {
@@ -116,10 +161,11 @@ function selectRpChat(chatId) {
     document.getElementById("memorySummaryText").innerText = chat.memory_summary || "Henüz uzun süreli hafıza özetlenmedi.";
     document.getElementById("rpScenePrompt").value = "";
     document.getElementById("rpSceneDrawer").classList.add("hidden");
-    renderRpMessages(); renderRpSidebar();
+    renderRpMessages(); renderRpSidebar(); updateRpSendButton();
 }
 
 function renderRpMessages() {
+    updateRpSendButton();
     const box = document.getElementById("rpMessagesBox");
     if (!STATE.activeRpChat) {
         box.innerHTML = `
@@ -139,8 +185,14 @@ function renderRpMessages() {
         return;
     }
 
+    const activeRpSt = RP_ACTIVE_STREAMS.get(STATE.activeRpChat.id);
     const charAvatar = STATE.activeRpChat.character_avatar || "/static/og-image.jpg";
-    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + STATE.activeRpChat.messages.map(m => {
+    const msgsToRender = [...(STATE.activeRpChat.messages || [])];
+    if (activeRpSt && !msgsToRender.some(x => x._streamTarget) && activeRpSt.msgObj) {
+        msgsToRender.push(activeRpSt.msgObj);
+    }
+
+    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + msgsToRender.map(m => {
         const isUser = m.role === "user";
         const swipes = m.swipes || [m.content];
         const swipeNav = (!isUser && swipes.length > 1) ? `
@@ -177,6 +229,11 @@ function renderRpMessages() {
             </div>`;
         }
 
+        const isLiveEmpty = Boolean(m._streamTarget && !m.content);
+        const bodyFormatted = isLiveEmpty
+            ? `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span><span>Yazıyor...</span></span>`
+            : (formatRpText(m.content) + (m._streamTarget ? `<span class="stream-cursor-bar"></span>` : ""));
+
         return `
         <div class="flex justify-start gap-3 group">
             <img src="${charAvatar}" onerror="this.src='/static/og-image.jpg'" class="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0 mt-1 hidden sm:block">
@@ -189,7 +246,7 @@ function renderRpMessages() {
                         <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
                     </div>
                 </div>
-                <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${formatRpText(m.content)}</div>
+                <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${bodyFormatted}</div>
                 ${mediaHtml}
             </div>
         </div>`;
@@ -359,6 +416,12 @@ async function _recoverAfterBackgroundDisconnect(kind, prevChatId) {
 
 async function sendRpMessage() {
     if (!STATE.activeRpChat) return alert("Lütfen önce yan menüden bir karakter seçin!");
+    const rpChatId = STATE.activeRpChat.id;
+    if (RP_ACTIVE_STREAMS.has(rpChatId)) {
+        stopRpStream(rpChatId);
+        return;
+    }
+
     const input = document.getElementById("rpInput");
     const content = input.value.trim();
     const attsToSend = Array.isArray(STATE.rpAttachments) ? [...STATE.rpAttachments] : [];
@@ -366,24 +429,36 @@ async function sendRpMessage() {
     input.value = ""; input.style.height = '';
     STATE.rpAttachments = [];
     renderRpAttachStrip();
-    const btn = document.getElementById("rpSendBtn");
-    btn.disabled = true; btn.innerHTML = ICON.spinner;
 
-    const box = document.getElementById("rpMessagesBox");
-    const rpChatId = STATE.activeRpChat.id;
+    const chatRef = STATE.chats.find(c => c.id === rpChatId) || STATE.activeRpChat;
     const tempUserId = "tmp_u_" + Date.now();
     const tempAiId = "tmp_a_" + Date.now();
-    STATE.activeRpChat.messages.push({ id: tempUserId, role: "user", content: content || "(Ekli Görsel)", attachments: attsToSend, swipes: [content || "(Ekli Görsel)"], active_swipe: 0 });
-    STATE.activeRpChat.messages.push({ id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0, _streamTarget: true });
+    chatRef.messages.push({ id: tempUserId, role: "user", content: content || "(Ekli Görsel)", attachments: attsToSend, swipes: [content || "(Ekli Görsel)"], active_swipe: 0 });
+    const aiMsgObj = { id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0, _streamTarget: true };
+    chatRef.messages.push(aiMsgObj);
+
+    const rpStreamState = {
+        chatId: rpChatId,
+        streamId: null,
+        abortCtrl: new AbortController(),
+        text: "",
+        userStopped: false,
+        msgObj: aiMsgObj
+    };
+    RP_ACTIVE_STREAMS.set(rpChatId, rpStreamState);
+    renderRpSidebar();
     renderRpMessages();
 
-    let streamText = "";
+    const box = document.getElementById("rpMessagesBox");
     let rafScheduled = false;
     const flushRpStreamDom = () => {
         rafScheduled = false;
+        if (!STATE.activeRpChat || STATE.activeRpChat.id !== rpChatId) return;
         const targetEl = document.getElementById("rpStreamTarget");
         if (targetEl) {
-            targetEl.innerHTML = formatRpText(streamText);
+            targetEl.innerHTML = rpStreamState.text
+                ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
+                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Yazıyor...</span></span>`;
             if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
                 box.scrollTop = box.scrollHeight;
             }
@@ -404,6 +479,7 @@ async function sendRpMessage() {
     try {
         const res = await fetch(`/api/rp/chats/${rpChatId}/message/stream`, {
             method: "POST", headers: {"Content-Type": "application/json"},
+            signal: rpStreamState.abortCtrl.signal,
             body: JSON.stringify({
                 content,
                 attachments: attsToSend,
@@ -424,23 +500,31 @@ async function sendRpMessage() {
                 if (!trimmed.startsWith("data:")) continue;
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
+                if (evt.stream_id) rpStreamState.streamId = evt.stream_id;
+                if (evt.quota) {
+                    STATE.quota = evt.quota;
+                    renderHeader();
+                }
                 if (evt.reset_stream) {
-                    streamText = "";
-                    const lastMsg = STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1];
-                    if (lastMsg && lastMsg.id === tempAiId) lastMsg.content = "";
+                    rpStreamState.text = "";
+                    aiMsgObj.content = "";
                     scheduleRpUpdate();
                 }
                 if (evt.delta) {
-                    streamText += evt.delta;
-                    const lastMsg = STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1];
-                    if (lastMsg && lastMsg.id === tempAiId) lastMsg.content = streamText;
+                    rpStreamState.text += evt.delta;
+                    aiMsgObj.content = rpStreamState.text;
                     scheduleRpUpdate();
                 }
-                if (evt.done && evt.chat) {
+                if ((evt.done || evt.stopped) && evt.chat) {
                     completedCleanly = true;
-                    updateChatInState(evt.chat);
-                    STATE.user.credits = evt.credits;
+                    RP_ACTIVE_STREAMS.delete(rpChatId);
+                    if (evt.credits !== undefined && evt.credits !== null) STATE.user.credits = evt.credits;
+                    if (evt.quota) STATE.quota = evt.quota;
                     renderHeader();
+                    updateChatInState(evt.chat);
+                    if (STATE.activeRpChat && STATE.activeRpChat.id !== rpChatId && typeof showAppToast === "function") {
+                        showAppToast(`${evt.chat.character_name || "Roleplay"} yanıtı hazır`);
+                    }
                 }
             }
         };
@@ -453,6 +537,15 @@ async function sendRpMessage() {
             if (done) break;
         }
     } catch (err) {
+        if (rpStreamState.userStopped) {
+            completedCleanly = true;
+            delete aiMsgObj._streamTarget;
+            if (!rpStreamState.text) {
+                chatRef.messages = chatRef.messages.filter(m => m.id !== tempAiId);
+            }
+            if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
+            return;
+        }
         if (_isTransientStreamNetErr(err, wasBackgrounded)) {
             const ok = await _recoverAfterBackgroundDisconnect("rp", rpChatId);
             if (ok) {
@@ -460,42 +553,64 @@ async function sendRpMessage() {
                 return;
             }
         }
-        if (!streamText) {
-            STATE.activeRpChat.messages = STATE.activeRpChat.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
-            renderRpMessages();
+        if (!rpStreamState.text) {
+            chatRef.messages = chatRef.messages.filter(m => m.id !== tempUserId && m.id !== tempAiId);
+            if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
         }
         alert("Mesaj gönderilemedi: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
-        if (!completedCleanly && streamText) {
+        RP_ACTIVE_STREAMS.delete(rpChatId);
+        if (!completedCleanly && rpStreamState.text) {
+            delete aiMsgObj._streamTarget;
             flushRpStreamDom();
         }
-        btn.disabled = false; btn.innerHTML = ICON.send;
+        renderRpSidebar();
+        updateRpSendButton();
     }
 }
 
 async function regenerateLastRp() {
     if (!STATE.activeRpChat || !STATE.activeRpChat.messages.length) return;
-    const box = document.getElementById("rpMessagesBox");
     const rpChatId = STATE.activeRpChat.id;
-    const msgs = STATE.activeRpChat.messages;
+    if (RP_ACTIVE_STREAMS.has(rpChatId)) return;
+
+    const box = document.getElementById("rpMessagesBox");
+    const chatRef = STATE.chats.find(c => c.id === rpChatId) || STATE.activeRpChat;
+    const msgs = chatRef.messages;
     const lastMsg = msgs[msgs.length - 1];
     const hasTrailingAi = (lastMsg && lastMsg.role === "assistant");
+    let aiMsgObj;
     if (hasTrailingAi) {
         lastMsg._streamTarget = true;
         lastMsg.content = "";
+        aiMsgObj = lastMsg;
     } else {
-        msgs.push({ id: "tmp_rp_" + Date.now(), role: "assistant", content: "", _streamTarget: true });
+        aiMsgObj = { id: "tmp_rp_" + Date.now(), role: "assistant", content: "", _streamTarget: true };
+        msgs.push(aiMsgObj);
     }
+
+    const rpStreamState = {
+        chatId: rpChatId,
+        streamId: null,
+        abortCtrl: new AbortController(),
+        text: "",
+        userStopped: false,
+        msgObj: aiMsgObj
+    };
+    RP_ACTIVE_STREAMS.set(rpChatId, rpStreamState);
+    renderRpSidebar();
     renderRpMessages();
 
-    let streamText = "";
     let rafScheduled = false;
     const flushRpStreamDom = () => {
         rafScheduled = false;
+        if (!STATE.activeRpChat || STATE.activeRpChat.id !== rpChatId) return;
         const targetEl = document.getElementById("rpStreamTarget");
         if (targetEl) {
-            targetEl.innerHTML = formatRpText(streamText);
+            targetEl.innerHTML = rpStreamState.text
+                ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
+                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Yazıyor...</span></span>`;
             if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
                 box.scrollTop = box.scrollHeight;
             }
@@ -517,6 +632,7 @@ async function regenerateLastRp() {
         const res = await fetch(`/api/rp/chats/${rpChatId}/regenerate/stream`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
+            signal: rpStreamState.abortCtrl.signal,
             body: JSON.stringify({model_id: document.getElementById("rpModelSelect").value, ...rpOpts})
         });
         if (!res.ok) {
@@ -532,17 +648,25 @@ async function regenerateLastRp() {
                 if (!trimmed.startsWith("data:")) continue;
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
-                if (evt.delta) {
-                    streamText += evt.delta;
-                    const curMsgs = STATE.activeRpChat.messages;
-                    if (curMsgs.length) curMsgs[curMsgs.length - 1].content = streamText;
+                if (evt.stream_id) rpStreamState.streamId = evt.stream_id;
+                if (evt.quota) { STATE.quota = evt.quota; renderHeader(); }
+                if (evt.reset_stream) {
+                    rpStreamState.text = "";
+                    aiMsgObj.content = "";
                     scheduleRpUpdate();
                 }
-                if (evt.done && evt.chat) {
+                if (evt.delta) {
+                    rpStreamState.text += evt.delta;
+                    aiMsgObj.content = rpStreamState.text;
+                    scheduleRpUpdate();
+                }
+                if ((evt.done || evt.stopped) && evt.chat) {
                     completedCleanly = true;
-                    updateChatInState(evt.chat);
-                    STATE.user.credits = evt.credits;
+                    RP_ACTIVE_STREAMS.delete(rpChatId);
+                    if (evt.credits !== undefined && evt.credits !== null) STATE.user.credits = evt.credits;
+                    if (evt.quota) STATE.quota = evt.quota;
                     renderHeader();
+                    updateChatInState(evt.chat);
                 }
             }
         };
@@ -555,6 +679,12 @@ async function regenerateLastRp() {
             if (done) break;
         }
     } catch (err) {
+        if (rpStreamState.userStopped) {
+            completedCleanly = true;
+            delete aiMsgObj._streamTarget;
+            if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
+            return;
+        }
         if (_isTransientStreamNetErr(err, wasBackgrounded)) {
             const ok = await _recoverAfterBackgroundDisconnect("rp", rpChatId);
             if (ok) {
@@ -565,14 +695,17 @@ async function regenerateLastRp() {
         alert("Hata: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
-        if (!completedCleanly && STATE.activeRpChat) {
-            if (!hasTrailingAi && STATE.activeRpChat.messages.length && String(STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1].id || "").startsWith("tmp_rp_")) {
-                STATE.activeRpChat.messages.pop();
-            } else if (STATE.activeRpChat.messages.length) {
-                delete STATE.activeRpChat.messages[STATE.activeRpChat.messages.length - 1]._streamTarget;
+        RP_ACTIVE_STREAMS.delete(rpChatId);
+        if (!completedCleanly) {
+            if (!hasTrailingAi && chatRef.messages.length && String(chatRef.messages[chatRef.messages.length - 1].id || "").startsWith("tmp_rp_")) {
+                chatRef.messages.pop();
+            } else if (chatRef.messages.length) {
+                delete chatRef.messages[chatRef.messages.length - 1]._streamTarget;
             }
-            renderRpMessages();
+            if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
         }
+        renderRpSidebar();
+        updateRpSendButton();
     }
 }
 
@@ -763,11 +896,17 @@ async function manualCompressMemory() {
     updateChatInState(data.chat); alert("Hafıza özetlendi!");
 }
 function updateChatInState(updated) {
+    if (!updated) return;
     const idx = STATE.chats.findIndex(c => c.id === updated.id);
     if (idx !== -1) STATE.chats[idx] = updated;
-    STATE.activeRpChat = updated;
-    document.getElementById("memorySummaryText").innerText = updated.memory_summary || "Henüz özetlenmiş hafıza yok.";
-    renderRpMessages();
+    else STATE.chats.unshift(updated);
+    if (!STATE.activeRpChat || STATE.activeRpChat.id === updated.id) {
+        STATE.activeRpChat = updated;
+        const memEl = document.getElementById("memorySummaryText");
+        if (memEl) memEl.innerText = updated.memory_summary || "Henüz özetlenmiş hafıza yok.";
+        renderRpMessages();
+    }
+    renderRpSidebar();
 }
 
 let CODE_BLOCKS_STORE = [];
@@ -1472,7 +1611,8 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
         "READ_FILE|READ_MEMORY|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|" +
         "FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|" +
         "FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|" +
-        "FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE"
+        "FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE|" +
+        "ASK_USER|IDENTITY_SEARCH|TTS_SPEAK|GENERATE_MUSIC|GENERATE_SFX|PROJECT_FILES"
     );
     const openRe = new RegExp("`?(\\[{1,2})\\s*(?:" + tagNames + ")\\s*:", "ig");
     let result = "";
@@ -1539,28 +1679,39 @@ function stripAstInternalTags(rawText, hideIncompleteTail = false) {
             .replace(/`?\[\[\s*GENERATE_PDF\s*:[\s\S]*$/i, "")
             .replace(/`?\[{1,2}\s*FS_(?:WRITE|PATCH)\s*:[\s\S]*$/i, "")
             .replace(/`?\[GOALS\s*:[\s\S]*$/i, "")
-            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FS_WRITE|FS_PATCH|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE)\b[\s\S]*$/i, "");
+            .replace(/`?\[{1,2}\s*(?:GENERATE_IMAGE|GENERATE_VIDEO|EDIT_IMAGE|ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|IMAGE_SEARCH|SEARCH_IMAGES|FIND_IMAGES|FIRECRAWL_IMAGES|INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|READ_FILE|READ_MEMORY|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|FETCH_URL|WEB_SCRAPE|WEB_SEARCH|FIRECRAWL_SEARCH|SEARCH_WEB|FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|STATUS|HEADLINE|ERROR_REPORT|REPORT|FS_MKDIR|FS_LIST|FS_SEARCH|FS_READ|FS_DELETE|FS_WRITE|FS_PATCH|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|ATTACH_VIDEO|ATTACH_FILE|ASK_USER|IDENTITY_SEARCH|TTS_SPEAK|GENERATE_MUSIC|GENERATE_SFX|PROJECT_FILES)\b[\s\S]*$/i, "");
     }
     return result.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function _applyInlineRichFormatting(s) {
+    let x = s.replace(/\^([0-9,.\-\s]{1,16})\^/g, '<sup class="text-[10px] text-[#a8c7fa] ml-0.5">$1</sup>');
+    x = x.replace(/~~([^~]+)~~/g, '<del class="text-[#9aa0a6] line-through">$1</del>');
+    x = x.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+    x = x.replace(/\*([^*\n]+)\*/g, '<em class="text-[#c4c7c5] italic">$1</em>');
+    x = linkifySafeHtml(x);
+    return x;
 }
 
 function formatInlineMarkdown(text) {
     if (!text) return "";
     const codeSlots = [];
+    const putSlot = (html) => {
+        const idx = codeSlots.length;
+        codeSlots.push(html);
+        return `\u0000CODE${idx}\u0000`;
+    };
+
     let safe = escapeHtml(text);
     safe = safe.replace(/`([^`\n]+)`/g, (_, code) => {
-        const idx = codeSlots.length;
         if (/^https?:\/\/[^\s<>"']+$/i.test(code)) {
-            codeSlots.push(`<a href="${code}" target="_blank" rel="noopener noreferrer" class="text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all"><code class="inline-code">${code}</code></a>`);
-        } else {
-            codeSlots.push(`<code class="inline-code">${code}</code>`);
+            return putSlot(`<a href="${code}" target="_blank" rel="noopener noreferrer" class="text-[#a8c7fa] underline underline-offset-2 hover:text-white transition break-all"><code class="inline-code">${code}</code></a>`);
         }
-        return `\u0000CODE${idx}\u0000`;
+        return putSlot(`<code class="inline-code">${code}</code>`);
     });
     safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)(?:\s+(?:&quot;[^&]*&quot;|"[^"]*"))?\)/gi, (_, alt, url) => {
-        const idx = codeSlots.length;
         const cleanAlt = alt || "Görsel";
-        codeSlots.push(
+        return putSlot(
             `<div class="inline-img-card my-2 max-w-sm rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col" data-url="${url}" data-alt="${cleanAlt}">` +
                 `<img src="${url}" alt="${cleanAlt}" data-alt="${cleanAlt}" data-url="${url}" loading="lazy" onclick="openInlineMarkdownLightbox(this)" class="w-full max-h-72 object-cover cursor-pointer bg-black/20" onerror="handleInlineImgError(this)">` +
                 `<div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">` +
@@ -1574,22 +1725,59 @@ function formatInlineMarkdown(text) {
                 `</div>` +
             `</div>`
         );
-        return `\u0000CODE${idx}\u0000`;
     });
+
+    // Markdown Tables
+    safe = safe.replace(/(?:^|\n)(\|[^\n]+\|\n\|[\s:|\-]+\|\n(?:\|[^\n]+\|(?:\n|$))+)/g, (full, tblRaw) => {
+        const lead = full.startsWith("\n") ? "\n" : "";
+        const rows = tblRaw.trim().split("\n").map(r => r.trim());
+        if (rows.length < 3) return full;
+        const parseCells = (line) => line.replace(/^\||\|$/g, "").split("|").map(c => _applyInlineRichFormatting(c.trim()));
+        const headers = parseCells(rows[0]);
+        const bodyRows = rows.slice(2).map(parseCells);
+        const thHtml = headers.map(h => `<th>${h}</th>`).join("");
+        const trHtml = bodyRows.map(cols => `<tr>${cols.map(c => `<td>${c}</td>`).join("")}</tr>`).join("");
+        return lead + putSlot(`<div class="ast-md-table-wrap"><table class="ast-md-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`);
+    });
+
+    safe = safe.replace(/^#### (.+)$/gm, '<div class="text-[14px] font-semibold text-[#dbeafe] mt-2.5 mb-1">$1</div>');
     safe = safe.replace(/^### (.+)$/gm, '<div class="text-[15px] font-semibold text-white mt-3 mb-1">$1</div>');
     safe = safe.replace(/^## (.+)$/gm, '<div class="text-base font-semibold text-white mt-3.5 mb-1.5">$1</div>');
     safe = safe.replace(/^# (.+)$/gm, '<div class="text-lg font-semibold text-white mt-4 mb-2">$1</div>');
-    safe = safe.replace(/\^([0-9,.\-\s]{1,16})\^/g, '<sup class="text-[10px] text-[#a8c7fa] ml-0.5">$1</sup>');
-    safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
-    safe = safe.replace(/\*([^*\n]+)\*/g, '<em class="text-[#c4c7c5] italic">$1</em>');
-    safe = linkifySafeHtml(safe);
-    safe = safe.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSlots[Number(i)] || "");
-    return safe.replace(/\n/g, "<br>");
+    safe = safe.replace(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/gm, '<hr class="ast-md-hr">');
+
+    safe = _applyInlineRichFormatting(safe);
+
+    // Blockquotes
+    safe = safe.replace(/(?:^|\n)((?:&gt; ?[^\n]*(?:\n|$))+)/g, (full, qBlock) => {
+        const lead = full.startsWith("\n") ? "\n" : "";
+        const inner = qBlock.trim().split("\n").map(ln => ln.replace(/^&gt;\s?/, "")).join("<br>");
+        return lead + putSlot(`<blockquote class="ast-md-blockquote">${inner}</blockquote>`);
+    });
+
+    // Unordered Lists
+    safe = safe.replace(/(?:^|\n)((?:[ \t]*(?:-|\*|•) [^\n]+(?:\n|$))+)/g, (full, uBlock) => {
+        const lead = full.startsWith("\n") ? "\n" : "";
+        const items = uBlock.trim().split("\n").map(ln => `<li>${ln.replace(/^[ \t]*(?:-|\*|•) /, "")}</li>`).join("");
+        return lead + putSlot(`<ul class="ast-md-list">${items}</ul>`);
+    });
+
+    // Ordered Lists
+    safe = safe.replace(/(?:^|\n)((?:[ \t]*\d+\. [^\n]+(?:\n|$))+)/g, (full, oBlock) => {
+        const lead = full.startsWith("\n") ? "\n" : "";
+        const items = oBlock.trim().split("\n").map(ln => `<li>${ln.replace(/^[ \t]*\d+\. /, "")}</li>`).join("");
+        return lead + putSlot(`<ol class="ast-md-list">${items}</ol>`);
+    });
+
+    for (let pass = 0; pass < 2; pass++) {
+        safe = safe.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSlots[Number(i)] || "");
+    }
+    return safe.replace(/\n/g, "<br>").replace(/(<\/(?:table|div|blockquote|ul|ol)>|<hr[^>]*>)(?:<br>)+/gi, "$1");
 }
 
-function formatAssistantContent(rawText) {
+function formatAssistantContent(rawText, isStreaming = false) {
     if (!rawText) return "";
-    rawText = stripAstInternalTags(rawText, false);
+    rawText = stripAstInternalTags(rawText, isStreaming);
     const regex = /```([^\n]*)\n([\s\S]*?)```/g;
     let lastIdx = 0;
     let out = "";
@@ -1649,7 +1837,29 @@ function formatAssistantContent(rawText) {
         lastIdx = regex.lastIndex;
     }
 
-    const rest = rawText.slice(lastIdx);
+    let rest = rawText.slice(lastIdx);
+    if (isStreaming && rest.includes("```")) {
+        const openIdx = rest.indexOf("```");
+        const beforeOpen = rest.slice(0, openIdx);
+        if (beforeOpen.trim()) {
+            out += `<div class="leading-[1.74]">${formatInlineMarkdown(beforeOpen)}</div>`;
+        }
+        const liveFence = rest.slice(openIdx + 3);
+        const nlPos = liveFence.indexOf("\n");
+        const hdr = nlPos >= 0 ? liveFence.slice(0, nlPos).trim() : liveFence.trim();
+        const body = nlPos >= 0 ? liveFence.slice(nlPos + 1) : "";
+        const liveLines = body.split("\n").map((ln, idx) =>
+            `<div class="code-line"><span class="code-ln">${idx + 1}</span><span class="code-txt">${escapeHtml(ln)}</span></div>`
+        ).join("");
+        out += `
+        <div class="code-card border-[#a8c7fa]/30">
+            <div class="code-card-header">
+                <span class="text-xs font-mono font-medium text-[#a8c7fa]">${escapeHtml(hdr || "code")} · yazılıyor...</span>
+            </div>
+            <div class="code-pre">${liveLines}</div>
+        </div>`;
+        rest = "";
+    }
     if (rest) {
         out += `<div class="leading-[1.74]">${formatInlineMarkdown(rest)}</div>`;
     }
@@ -1688,22 +1898,156 @@ async function applyVmConfigBlock(idx, btnEl) {
     }
 }
 
+function getAstStreamKey(chat) {
+    if (!chat) return null;
+    return chat.id || chat._streamKey || null;
+}
+
+function updateAstSendButton() {
+    const btn = document.getElementById("astSendBtn");
+    if (!btn) return;
+    const key = getAstStreamKey(STATE.activeAstChat);
+    const isStreaming = Boolean(key && AST_ACTIVE_STREAMS.has(key));
+    if (isStreaming) {
+        btn.disabled = false;
+        btn.className = "btn-stop-stream w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
+        btn.title = "Yanıtı Durdur";
+        btn.innerHTML = _stopStreamSvgIcon();
+    } else {
+        btn.disabled = false;
+        btn.className = "btn-primary w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
+        btn.title = "Gönder";
+        btn.innerHTML = ICON.send;
+    }
+}
+
+function handleAstSendOrStop() {
+    const key = getAstStreamKey(STATE.activeAstChat);
+    if (key && AST_ACTIVE_STREAMS.has(key)) {
+        stopAssistantStream(key);
+        return;
+    }
+    sendAssistantMessage();
+}
+
+function stopAssistantStream(key) {
+    const st = AST_ACTIVE_STREAMS.get(key);
+    if (!st) return;
+    st.userStopped = true;
+    if (st.streamId) {
+        fetch(`/api/stream/stop/${encodeURIComponent(st.streamId)}`, { method: "POST" }).catch(() => {});
+    }
+    if (st.abortCtrl) {
+        setTimeout(() => {
+            if (AST_ACTIVE_STREAMS.has(key)) {
+                try { st.abortCtrl.abort(); } catch (_) {}
+            }
+        }, 650);
+    }
+    updateAstSendButton();
+}
+
+const AST_SLASH_COMMANDS = [
+    { cmd: "/kod", title: "Çok Dosyalı Proje Üret", desc: "Klasör ve indirilebilir ZIP kod mimarisi oluştur", tpl: "Şu proje için temiz, modüler ve klasör yapılı tam kaynak kodları oluştur (```dil:klasör/dosya.ext``` biçiminde):\n" },
+    { cmd: "/ara", title: "Derin Web Araştırması", desc: "Güncel internet araması + kaynaklı özet", tpl: "Web araması yaparak şu konuyu kaynaklarıyla derinlemesine araştır:\n" },
+    { cmd: "/kimlik", title: "Çapraz Platform Hesap / Kişi Bul", desc: "GitHub, Bluesky, Reddit, Linktr.ee & bağlantı taraması", tpl: "Şu kişi / kullanıcı adı hakkında açık kaynaklardan tüm olası platform ve bağlı hesaplarını araştır:\n" },
+    { cmd: "/sor", title: "Etkileşimli Planla & Sor", desc: "Başlamadan önce seçim kartlarıyla netleştir", tpl: "Bu işe başlamadan önce bana [ASK_USER] etkileşimli soru kartıyla tercihlerimi sor, ardından planı uygula:\n" },
+    { cmd: "/ses", title: "Metni Seslendir (TTS)", desc: "Yapay zeka ses dosyası oluştur", tpl: "Şu metni uygun ses tonuyla seslendir ve oynatıcı olarak paylaş:\n" },
+    { cmd: "/muzik", title: "Müzik / Ses Efekti Bestelet", desc: "Yapay zeka müzik veya SFX üret", tpl: "Şu tarife göre yüksek kaliteli bir müzik/ses efekti üret:\n" },
+    { cmd: "/gorsel", title: "Görsel Oluştur", desc: "Asistan içinden anında görsel üret", tpl: "Şu açıklamaya göre yüksek detaylı bir görsel üret:\n" },
+    { cmd: "/pdf", title: "İndirilebilir PDF Rapor", desc: "Düzenli PDF belgesi olarak dışa aktar", tpl: "Bu konuyu kapsamlı, başlıklandırılmış ve indirilebilir bir PDF belgesi olarak hazırla:\n" }
+];
+
+function toggleAstSlashMenu(forceState = null) {
+    const menu = document.getElementById("astSlashMenu");
+    if (!menu) return;
+    const open = forceState !== null ? forceState : menu.classList.contains("hidden");
+    menu.classList.toggle("hidden", !open);
+    if (open) {
+        menu.innerHTML = `
+            <div class="text-[10.5px] uppercase tracking-wider font-semibold text-[#9aa0a6] px-2 pb-1 border-b border-white/[0.06] flex items-center justify-between">
+                <span>Hızlı Komutlar (/)</span>
+                <button type="button" onclick="toggleAstSlashMenu(false)" class="text-[#9aa0a6] hover:text-white text-xs cursor-pointer">✕</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-1 max-h-56 overflow-y-auto">
+                ${AST_SLASH_COMMANDS.map((c, i) => `
+                <button type="button" onclick="applyAstSlashCommand(${i})" class="text-left px-2.5 py-2 rounded-xl bg-[#131417] hover:bg-[#1e2128] border border-white/[0.06] transition cursor-pointer">
+                    <div class="flex items-center gap-2">
+                        <span class="font-mono text-xs font-bold text-[#a8c7fa]">${escapeHtml(c.cmd)}</span>
+                        <span class="text-xs font-medium text-white truncate">${escapeHtml(c.title)}</span>
+                    </div>
+                    <div class="text-[10.5px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(c.desc)}</div>
+                </button>`).join("")}
+            </div>`;
+    }
+}
+
+function handleAstInputSlash(ta) {
+    if (!ta) return;
+    const val = ta.value || "";
+    if (val === "/" || /^\/[a-zçğıöşü]{0,10}$/i.test(val.trim())) {
+        toggleAstSlashMenu(true);
+    } else if (!val.startsWith("/")) {
+        toggleAstSlashMenu(false);
+    }
+}
+
+function applyAstSlashCommand(idx) {
+    const c = AST_SLASH_COMMANDS[idx];
+    if (!c) return;
+    const inp = document.getElementById("astInput");
+    if (c.cmd === "/ara" || c.cmd === "/kimlik") {
+        const ws = document.getElementById("astWebSearch");
+        if (ws && !ws.checked) { ws.checked = true; saveUserPreferences(); }
+    } else if (c.cmd === "/kod") {
+        const cm = document.getElementById("astCodeMode");
+        if (cm && !cm.checked) { cm.checked = true; saveUserPreferences(); }
+    }
+    toggleAstSlashMenu(false);
+    if (inp) {
+        inp.value = c.tpl;
+        inp.focus();
+        inp.style.height = "";
+        inp.style.height = Math.min(inp.scrollHeight, 140) + "px";
+    }
+}
+
+function useAstStarterPrompt(text, opts = {}) {
+    if (opts.web && document.getElementById("astWebSearch")) document.getElementById("astWebSearch").checked = true;
+    if (opts.code && document.getElementById("astCodeMode")) document.getElementById("astCodeMode").checked = true;
+    if (opts.reasoning && typeof setReasoningLevel === "function") setReasoningLevel(opts.reasoning, false);
+    if (typeof saveUserPreferences === "function") saveUserPreferences();
+    const inp = document.getElementById("astInput");
+    if (inp) {
+        inp.value = text;
+        inp.focus();
+        inp.style.height = "";
+        inp.style.height = Math.min(inp.scrollHeight, 140) + "px";
+    }
+}
+
 function renderAssistantSidebar() {
-    document.getElementById("astChatList").innerHTML = STATE.assistant_chats.map(ch => `
-        <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && STATE.activeAstChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
-            <span onclick="selectAstChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
-        </div>
-    `).join("") || `<p class="text-xs text-[#6c727a] px-1">Sohbet geçmişi boş.</p>`;
+    document.getElementById("astChatList").innerHTML = STATE.assistant_chats.map(ch => {
+        const key = getAstStreamKey(ch);
+        const isStreaming = Boolean(key && AST_ACTIVE_STREAMS.has(key));
+        const pulseDot = isStreaming ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0 mr-1.5" title="Yanıt üretiliyor"></span>` : "";
+        return `
+        <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && getAstStreamKey(STATE.activeAstChat) === key ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
+            ${pulseDot}<span onclick="selectAstChat('${escapeHtml(ch.id || ch._streamKey || "")}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
+            ${ch.id ? `<button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+        </div>`;
+    }).join("") || `<p class="text-xs text-[#6c727a] px-1">Sohbet geçmişi boş.</p>`;
 }
 function selectAstChat(chatId) {
-    STATE.activeAstChat = STATE.assistant_chats.find(c => c.id === chatId) || null;
+    STATE.activeAstChat = STATE.assistant_chats.find(c => c.id === chatId || c._streamKey === chatId) || null;
     STATE.astReferencedFileIds = [];
     toggleAstSessionFilesMenu(false);
+    toggleAstSlashMenu(false);
     syncWorkspaceFromActiveChat();
     renderAstSessionFilesUI();
     renderAssistantSidebar();
     renderAssistantMessages();
+    updateAstSendButton();
 }
 function resetAssistantChat() {
     STATE.activeAstChat = null;
@@ -1711,10 +2055,12 @@ function resetAssistantChat() {
     STATE.astActiveFile = "";
     STATE.astReferencedFileIds = [];
     toggleAstSessionFilesMenu(false);
+    toggleAstSlashMenu(false);
     renderAstSessionFilesUI();
     renderWorkspaceUI();
     renderAssistantSidebar();
     renderAssistantMessages();
+    updateAstSendButton();
 }
 async function deleteAstChat(chatId) {
     await fetch(`/api/assistant/chats/${chatId}`, {method: "DELETE"});
@@ -1978,21 +2324,85 @@ async function handleAstPaste(event) {
     renderAstAttachStrip();
 }
 
+window._AST_REASON_OPEN = window._AST_REASON_OPEN || {};
+
+function toggleAstReasoningAccordion(domId) {
+    const panel = document.getElementById(domId + "_panel");
+    const lbl = document.getElementById(domId + "_lbl");
+    const next = !window._AST_REASON_OPEN[domId];
+    window._AST_REASON_OPEN[domId] = next;
+    if (panel) panel.classList.toggle("hidden", !next);
+    if (lbl) lbl.innerText = next ? "Gizle" : "Göster";
+}
+
+function renderReasoningBoxHtml(reasonText, domId, isLive = false) {
+    if (!reasonText) return "";
+    const isOpen = (domId in window._AST_REASON_OPEN) ? window._AST_REASON_OPEN[domId] : isLive;
+    const chars = String(reasonText).length;
+    return `
+    <div class="mb-2 rounded-2xl bg-[#14161c] border border-white/[0.08] overflow-hidden">
+        <div class="px-3 py-1.5 flex items-center justify-between gap-2 bg-[#181b22]">
+            <div class="flex items-center gap-2 min-w-0">
+                ${isLive ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0"></span>` : `<svg class="w-3.5 h-3.5 text-[#a8c7fa] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>`}
+                <span class="text-[11.5px] font-semibold text-[#eceef1] truncate">${isLive ? "Akıl Yürütülüyor..." : "Düşünce Süreci (Akıl Yürütme)"}</span>
+                <span class="text-[10px] font-mono text-[#6c727a] shrink-0">${chars} krkt</span>
+            </div>
+            <button type="button" onclick="toggleAstReasoningAccordion('${escapeHtml(domId)}')" class="px-2 py-0.5 rounded-lg bg-[#20232a] hover:bg-[#2a2e38] text-[10.5px] text-[#a8c7fa] font-medium cursor-pointer shrink-0">
+                <span id="${escapeHtml(domId)}_lbl">${isOpen ? "Gizle" : "Göster"}</span>
+            </button>
+        </div>
+        <div id="${escapeHtml(domId)}_panel" class="${isOpen ? "" : "hidden"} px-3 py-2.5 text-xs text-[#b5bcc7] leading-relaxed whitespace-pre-wrap max-h-60 overflow-y-auto border-t border-white/[0.06]">${escapeHtml(reasonText)}</div>
+    </div>`;
+}
+
 function renderAssistantMessages() {
+    updateAstSendButton();
     const box = document.getElementById("astMessagesBox");
     CODE_BLOCKS_STORE = [];
     renderAstSessionFilesUI();
-    if (!STATE.activeAstChat) {
+
+    const curAstKey = getAstStreamKey(STATE.activeAstChat);
+    const activeAstSt = curAstKey ? AST_ACTIVE_STREAMS.get(curAstKey) : null;
+    const curMsgs = STATE.activeAstChat ? [...(STATE.activeAstChat.messages || [])] : [];
+    if (activeAstSt && !curMsgs.some(x => x._streamTarget) && activeAstSt.msgObj) {
+        curMsgs.push(activeAstSt.msgObj);
+    }
+
+    if (!STATE.activeAstChat || (!curMsgs.length && !activeAstSt)) {
         box.innerHTML = `
-        <div class="h-full flex flex-col items-center justify-center text-center px-4">
-            <div class="max-w-md w-full space-y-3">
-                <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">Size nasıl yardımcı olabilirim?</h4>
-                <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Dosya veya görsel yükleyin, web'de derin arama yapın, çalışma alanında kod test edin ya da görsel, video ve PDF üretin.</p>
+        <div class="h-full flex flex-col items-center justify-center text-center px-4 py-8">
+            <div class="max-w-2xl w-full space-y-6">
+                <div class="space-y-2">
+                    <div class="w-11 h-11 mx-auto rounded-2xl bg-[#1c1e22] border border-white/[0.1] flex items-center justify-center text-[#a8c7fa] shadow-inner">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L4.5 20h3.3L12 10.2L16.2 20h3.3L12 3z"/><path d="M7.2 15.6Q12 12.6 16.8 15.6"/><circle cx="12" cy="17.2" r="1.4" fill="currentColor" stroke="none"/></svg>
+                    </div>
+                    <h4 class="font-display font-semibold text-2xl text-[#eceef1] tracking-tight">Size nasıl yardımcı olabilirim?</h4>
+                    <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed max-w-lg mx-auto">6 seviyeli akıl yürütme, derin web &amp; kimlik araştırması, klasörlü proje kodu, ses/müzik stüdyosu, görsel ve PDF araçları tek asistanda.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+                    <button type="button" onclick="useAstStarterPrompt('Modern bir dashboard projesi için klasörlü kaynak kodları oluştur (önce plan sorusu sorabilirsin).', {code:true, reasoning:4})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
+                        <div class="text-xs font-semibold text-white">Klasörlü Kod &amp; ZIP Proje</div>
+                        <div class="text-[11px] text-[#9aa0a6] leading-snug">Modüler dosya ağacıyla incele, tek tek veya ZIP indir.</div>
+                    </button>
+                    <button type="button" onclick="useAstStarterPrompt('Şu konu ve kullanıcı adı hakkında açık web kaynaklarından tüm platform bağlantılarını ara: ', {web:true, reasoning:4})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
+                        <div class="text-xs font-semibold text-white">Derin Web &amp; Kimlik Araştırması</div>
+                        <div class="text-[11px] text-[#9aa0a6] leading-snug">Çapraz platform bağlantıları ve güncel web özetleri.</div>
+                    </button>
+                    <button type="button" onclick="useAstStarterPrompt('Şu sahne için sinematik bir arka plan müziği veya seslendirme üret: ', {reasoning:2})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
+                        <div class="text-xs font-semibold text-white">Ses, Müzik &amp; Seslendirme</div>
+                        <div class="text-[11px] text-[#9aa0a6] leading-snug">Doğrudan sohbette TTS, müzik ve ses efektleri üret.</div>
+                    </button>
+                    <button type="button" onclick="useAstStarterPrompt('Bana bir uygulama fikri planlamak için [ASK_USER] etkileşimli kartlarıyla sorular sor.', {reasoning:3})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
+                        <div class="text-xs font-semibold text-white">Etkileşimli Planlama Kartları</div>
+                        <div class="text-[11px] text-[#9aa0a6] leading-snug">Seçenekli kartlarla karar ver, sohbete not et veya ilerle.</div>
+                    </button>
+                </div>
             </div>
         </div>`;
         return;
     }
-    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-6">` + STATE.activeAstChat.messages.map((m, idx) => {
+
+    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-6">` + curMsgs.map((m, idx) => {
         const isUser = m.role === "user";
         const atts = Array.isArray(m.attachments) ? m.attachments : [];
         const attHtml = atts.length ? `<div class="flex flex-wrap gap-2 mb-2.5">${atts.map(a => {
@@ -2052,6 +2462,16 @@ function renderAssistantMessages() {
                 parts.push(genOthers.map(g => {
                     const cleanUrl = stripQueryParams(g.url || "");
                     const safeUrl = escapeHtml(cleanUrl).replace(/'/g, "\\'");
+                    if (g.type === "audio") {
+                        return `
+                        <div class="max-w-md p-3 rounded-2xl bg-[#17181b] border border-white/[0.08] space-y-2">
+                            <div class="flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
+                                <span class="font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Üretilen Ses / Müzik")}</span>
+                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
+                            </div>
+                            <audio controls src="${cleanUrl}" preload="metadata" class="w-full h-9"></audio>
+                        </div>`;
+                    }
                     if (g.type === "video") {
                         return `
                         <div class="max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08]">
@@ -2094,10 +2514,20 @@ function renderAssistantMessages() {
         const traceHtml = m._streamTarget
             ? `<div id="astLiveTraceBox" class="mb-2">${renderAgentTraceHtml(m.agent_trace, traceId, true, !m.content)}</div>`
             : (m.agent_trace ? `<div class="mb-2">${renderAgentTraceHtml(m.agent_trace, traceId, false, false)}</div>` : "");
+        const reasonHtml = m._streamTarget
+            ? `<div id="astLiveReasoningBox">${renderReasoningBoxHtml(m.reasoning_content || "", "ast_reason_live", true)}</div>`
+            : renderReasoningBoxHtml(m.reasoning_content || "", `ast_reason_${idx}`, false);
 
         const bodyHtml = m._streamTarget
-            ? `${traceHtml}<div id="astStreamTarget" class="whitespace-pre-wrap leading-[1.74]">${escapeHtml(m.content)}</div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
-            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : `${traceHtml}${formatAssistantContent(m.content)}`);
+            ? `${reasonHtml}${traceHtml}<div id="astStreamTarget" class="space-y-1.5 leading-[1.74]">${m.content ? formatAssistantContent(m.content, true) : ""}<span class="stream-cursor-bar"></span></div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
+            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : `${reasonHtml}${traceHtml}${formatAssistantContent(m.content, false)}`);
+
+        const projExpHtml = (!isUser && !m._streamTarget && typeof renderProjectExplorerCard === "function")
+            ? renderProjectExplorerCard(m.content, idx)
+            : "";
+        const iqHtml = (!isUser && !m._streamTarget && typeof renderInteractiveQuestionsHtml === "function")
+            ? renderInteractiveQuestionsHtml(m, idx)
+            : "";
         const canMutate = !m._streamTarget && !!STATE.activeAstChat.id;
 
         if (isUser) {
@@ -2121,10 +2551,13 @@ function renderAssistantMessages() {
             <div oncontextmenu="event.preventDefault(); openMsgContextMenu('ast', ${idx})" onmousedown="startMsgLongPress(event, 'ast', ${idx})" onmousemove="moveMsgLongPress(event)" onmouseup="cancelMsgLongPress()" ontouchstart="startMsgLongPress(event, 'ast', ${idx})" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 text-[#e3e5e8] text-[14.5px] lg:text-[15px] select-text space-y-2">
                 ${attHtml}
                 ${bodyHtml}
+                ${projExpHtml}
+                ${iqHtml}
                 ${genHtml}
                 ${relayHtml}
                 <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
                     <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
+                    ${canMutate && typeof speakAssistantMessage === "function" ? `<button type="button" onclick="speakAssistantMessage(${idx}, this)" class="icon-btn w-7 h-7" title="Sesli Oku (TTS)" aria-label="Sesli Oku"><svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>` : ""}
                     ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
                     ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
                 </div>
@@ -2236,7 +2669,7 @@ function getAstParamsPayload() {
         code_mode: document.getElementById("astCodeMode")?.checked ?? false,
         web_search: document.getElementById("astWebSearch")?.checked ?? false,
         auto_media: document.getElementById("astAutoMedia")?.checked ?? false,
-        agent_mode: document.getElementById("astAgentMode")?.checked ?? false,
+        reasoning_level: STATE.astReasoningLevel || 2,
         app_mode: appOn,
         image_detail: document.getElementById("astImageDetail")?.value || "auto",
         temperature: parseFloat(document.getElementById("astTemp")?.value || "0.70"),
@@ -2252,24 +2685,53 @@ function getAstParamsPayload() {
     };
 }
 
-async function runAstStreamFetch(url, bodyObj) {
-    const btn = document.getElementById("astSendBtn");
-    if (btn) { btn.disabled = true; btn.innerHTML = ICON.spinner; }
-    const box = document.getElementById("astMessagesBox");
-    let streamText = "";
+async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey) {
+    const streamKey = initialKey || getAstStreamKey(targetChat) || ("ast_" + Date.now());
+    const astStreamState = {
+        key: streamKey,
+        chatId: targetChat?.id || null,
+        chatObj: targetChat,
+        streamId: null,
+        abortCtrl: new AbortController(),
+        text: "",
+        reasoning: "",
+        userStopped: false,
+        msgObj: aiMsgObj
+    };
+    AST_ACTIVE_STREAMS.set(streamKey, astStreamState);
+    renderAssistantSidebar();
+    updateAstSendButton();
+
+    const isViewing = () => {
+        if (!STATE.activeAstChat) return false;
+        const ak = getAstStreamKey(STATE.activeAstChat);
+        return (ak === astStreamState.key) || (Boolean(astStreamState.chatId) && STATE.activeAstChat.id === astStreamState.chatId);
+    };
+
     let rafScheduled = false;
-    const flushAstStreamDom = () => {
+    let lastMdRenderTs = 0;
+    const flushAstStreamDom = (force = false) => {
         rafScheduled = false;
+        if (!isViewing()) return;
+        const now = Date.now();
+        if (!force && (now - lastMdRenderTs < 55)) {
+            if (!rafScheduled) {
+                rafScheduled = true;
+                setTimeout(() => requestAnimationFrame(() => flushAstStreamDom(false)), 60);
+            }
+            return;
+        }
+        lastMdRenderTs = now;
+        const box = document.getElementById("astMessagesBox");
         const targetEl = document.getElementById("astStreamTarget");
         if (targetEl) {
-            const visibleText = stripAstInternalTags(streamText, true);
-            targetEl.textContent = visibleText;
+            const visibleText = stripAstInternalTags(astStreamState.text, true);
             if (visibleText) {
+                targetEl.innerHTML = formatAssistantContent(visibleText, true) + `<span class="stream-cursor-bar"></span>`;
                 const liveBox = document.getElementById("astLiveTraceBox");
-                const msgs = STATE.activeAstChat?.messages || [];
-                const lastM = msgs[msgs.length - 1];
-                if (liveBox && (!lastM || !lastM.agent_trace)) liveBox.innerHTML = "";
-            } else if (streamText) {
+                if (liveBox && (!aiMsgObj || !aiMsgObj.agent_trace)) liveBox.innerHTML = "";
+            } else if (astStreamState.text) {
+                targetEl.innerHTML = `<span class="stream-cursor-bar"></span>`;
                 const stEl = document.getElementById("astStreamStatus");
                 if (stEl && stEl.classList.contains("hidden")) {
                     stEl.classList.remove("hidden");
@@ -2277,20 +2739,23 @@ async function runAstStreamFetch(url, bodyObj) {
                     stEl.innerHTML = `${ICON.spinner}<span>Araç çalıştırılıyor...</span>`;
                 }
             }
-            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
+            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 160)) {
                 box.scrollTop = box.scrollHeight;
             }
+        }
+        const reasonBox = document.getElementById("astLiveReasoningBox");
+        if (reasonBox && astStreamState.reasoning) {
+            reasonBox.innerHTML = renderReasoningBoxHtml(astStreamState.reasoning, "ast_reason_live", true);
         }
     };
     const scheduleAstUpdate = () => {
         if (!rafScheduled) {
             rafScheduled = true;
-            requestAnimationFrame(flushAstStreamDom);
+            requestAnimationFrame(() => flushAstStreamDom(false));
         }
     };
 
     let completedCleanly = false;
-    const astChatId = STATE.activeAstChat?.id || null;
     let wasBackgrounded = (document.visibilityState === "hidden");
     const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
     document.addEventListener("visibilitychange", _visWatch);
@@ -2298,6 +2763,7 @@ async function runAstStreamFetch(url, bodyObj) {
         const res = await fetch(url, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
+            signal: astStreamState.abortCtrl.signal,
             body: JSON.stringify(bodyObj)
         });
         if (!res.ok) {
@@ -2313,46 +2779,69 @@ async function runAstStreamFetch(url, bodyObj) {
                 if (!trimmed.startsWith("data:")) continue;
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
+                if (evt.stream_id) astStreamState.streamId = evt.stream_id;
+                if (evt.chat_id && evt.chat_id !== astStreamState.chatId) {
+                    const oldKey = astStreamState.key;
+                    AST_ACTIVE_STREAMS.delete(oldKey);
+                    astStreamState.chatId = evt.chat_id;
+                    astStreamState.key = evt.chat_id;
+                    if (targetChat) targetChat.id = evt.chat_id;
+                    AST_ACTIVE_STREAMS.set(evt.chat_id, astStreamState);
+                    renderAssistantSidebar();
+                    updateAstSendButton();
+                }
+                if (evt.quota) {
+                    STATE.quota = evt.quota;
+                    renderHeader();
+                }
                 if (evt.reset_stream) {
-                    streamText = "";
-                    const msgs = STATE.activeAstChat.messages;
-                    if (msgs.length) msgs[msgs.length - 1].content = "";
-                    flushAstStreamDom();
+                    astStreamState.text = "";
+                    astStreamState.reasoning = "";
+                    if (aiMsgObj) { aiMsgObj.content = ""; aiMsgObj.reasoning_content = ""; }
+                    flushAstStreamDom(true);
                 }
                 if (evt.local_fs_op && typeof AethelLocalFS !== "undefined") {
                     AethelLocalFS.applyRemoteOp(evt.local_fs_op);
                 }
                 if (evt.local_relay_file && evt.local_relay_file.relay_id) {
-                    const msgs = STATE.activeAstChat?.messages;
-                    if (msgs && msgs.length) {
-                        const lastM = msgs[msgs.length - 1];
-                        if (!Array.isArray(lastM.local_relay_files)) lastM.local_relay_files = [];
-                        if (!lastM.local_relay_files.some(x => x.relay_id === evt.local_relay_file.relay_id)) {
-                            lastM.local_relay_files.push(evt.local_relay_file);
+                    if (aiMsgObj) {
+                        if (!Array.isArray(aiMsgObj.local_relay_files)) aiMsgObj.local_relay_files = [];
+                        if (!aiMsgObj.local_relay_files.some(x => x.relay_id === evt.local_relay_file.relay_id)) {
+                            aiMsgObj.local_relay_files.push(evt.local_relay_file);
                         }
                     }
                     if (STATE._liveRelayIds) STATE._liveRelayIds.add(evt.local_relay_file.relay_id);
                     if (typeof AethelRamMedia !== "undefined") AethelRamMedia.fetchRelayToRam(evt.local_relay_file);
                 }
                 if (evt.agent_state) {
-                    const msgs = STATE.activeAstChat.messages;
-                    if (msgs.length) msgs[msgs.length - 1].agent_trace = evt.agent_state;
-                    const liveBox = document.getElementById("astLiveTraceBox");
-                    if (liveBox) {
-                        liveBox.innerHTML = renderAgentTraceHtml(evt.agent_state, "ast_trace_live", true, false);
-                        if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 180)) {
-                            box.scrollTop = box.scrollHeight;
+                    if (aiMsgObj) aiMsgObj.agent_trace = evt.agent_state;
+                    if (isViewing()) {
+                        const liveBox = document.getElementById("astLiveTraceBox");
+                        const box = document.getElementById("astMessagesBox");
+                        if (liveBox) {
+                            liveBox.innerHTML = renderAgentTraceHtml(evt.agent_state, "ast_trace_live", true, false);
+                            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 180)) {
+                                box.scrollTop = box.scrollHeight;
+                            }
                         }
                     }
                 }
-                if (evt.delta) {
-                    streamText += evt.delta;
-                    const msgs = STATE.activeAstChat.messages;
-                    if (msgs.length) msgs[msgs.length - 1].content = streamText;
+                if (evt.reasoning_delta) {
+                    astStreamState.reasoning += evt.reasoning_delta;
+                    if (aiMsgObj) aiMsgObj.reasoning_content = astStreamState.reasoning;
                     scheduleAstUpdate();
                 }
-                if (evt.status) {
+                if (evt.delta) {
+                    astStreamState.text += evt.delta;
+                    if (aiMsgObj) aiMsgObj.content = astStreamState.text;
+                    scheduleAstUpdate();
+                }
+                if (evt.interactive_questions && aiMsgObj) {
+                    aiMsgObj.interactive_questions = evt.interactive_questions;
+                }
+                if (evt.status && isViewing()) {
                     const stEl = document.getElementById("astStreamStatus");
+                    const box = document.getElementById("astMessagesBox");
                     if (stEl) {
                         stEl.classList.remove("hidden");
                         stEl.classList.add("flex");
@@ -2360,18 +2849,34 @@ async function runAstStreamFetch(url, bodyObj) {
                         if (box) box.scrollTop = box.scrollHeight;
                     }
                 }
-                if (evt.done && evt.chat) {
+                if ((evt.done || evt.stopped) && evt.chat) {
                     completedCleanly = true;
-                    const idx = STATE.assistant_chats.findIndex(c => c.id === evt.chat.id);
+                    AST_ACTIVE_STREAMS.delete(astStreamState.key);
+                    AST_ACTIVE_STREAMS.delete(streamKey);
+                    if (evt.chat.id) AST_ACTIVE_STREAMS.delete(evt.chat.id);
+
+                    const viewingNow = isViewing();
+                    let idx = STATE.assistant_chats.findIndex(c => c.id === evt.chat.id);
+                    if (idx === -1 && targetChat) idx = STATE.assistant_chats.indexOf(targetChat);
                     if (idx > -1) STATE.assistant_chats[idx] = evt.chat;
                     else STATE.assistant_chats.unshift(evt.chat);
-                    STATE.activeAstChat = evt.chat;
-                    if (!document.getElementById("astAppMode")?.checked) {
-                        syncWorkspaceFromActiveChat();
+
+                    if (evt.quota) STATE.quota = evt.quota;
+                    if (evt.credits !== undefined && evt.credits !== null) STATE.user.credits = evt.credits;
+                    renderHeader();
+
+                    if (viewingNow) {
+                        STATE.activeAstChat = evt.chat;
+                        if (!document.getElementById("astAppMode")?.checked) {
+                            syncWorkspaceFromActiveChat();
+                        }
+                        renderAssistantMessages();
+                        if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
+                    } else if (typeof showAppToast === "function") {
+                        showAppToast(`"${evt.chat.title || "Sohbet"}" yanıtı hazır`);
                     }
-                    if (evt.credits !== undefined) STATE.user.credits = evt.credits;
-                    renderHeader(); renderAssistantSidebar(); renderAssistantMessages();
-                    if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
+                    renderAssistantSidebar();
+                    updateAstSendButton();
                 }
             }
         };
@@ -2384,8 +2889,14 @@ async function runAstStreamFetch(url, bodyObj) {
             if (done) break;
         }
     } catch (err) {
+        if (astStreamState.userStopped) {
+            completedCleanly = true;
+            if (aiMsgObj) delete aiMsgObj._streamTarget;
+            if (isViewing()) renderAssistantMessages();
+            return;
+        }
         if (_isTransientStreamNetErr(err, wasBackgrounded)) {
-            const ok = await _recoverAfterBackgroundDisconnect("ast", astChatId);
+            const ok = await _recoverAfterBackgroundDisconnect("ast", astStreamState.chatId);
             if (ok) {
                 completedCleanly = true;
                 return;
@@ -2394,16 +2905,26 @@ async function runAstStreamFetch(url, bodyObj) {
         alert("Bağlantı hatası: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
-        if (!completedCleanly && STATE.activeAstChat) {
-            const msgs = STATE.activeAstChat.messages;
+        AST_ACTIVE_STREAMS.delete(astStreamState.key);
+        AST_ACTIVE_STREAMS.delete(streamKey);
+        if (astStreamState.chatId) AST_ACTIVE_STREAMS.delete(astStreamState.chatId);
+        if (!completedCleanly && targetChat) {
+            const msgs = targetChat.messages || [];
             if (msgs.length) delete msgs[msgs.length - 1]._streamTarget;
-            renderAssistantMessages();
+            if (isViewing()) renderAssistantMessages();
         }
-        if (btn) { btn.disabled = false; btn.innerHTML = ICON.send; }
+        renderAssistantSidebar();
+        updateAstSendButton();
     }
 }
 
 async function sendAssistantMessage() {
+    const curKey = getAstStreamKey(STATE.activeAstChat);
+    if (curKey && AST_ACTIVE_STREAMS.has(curKey)) {
+        stopAssistantStream(curKey);
+        return;
+    }
+
     const input = document.getElementById("astInput");
     const content = input.value.trim();
     const attsToSend = STATE.astAttachments.slice();
@@ -2414,37 +2935,63 @@ async function sendAssistantMessage() {
     STATE.astAttachments = [];
     STATE.astReferencedFileIds = [];
     toggleAstSessionFilesMenu(false);
+    toggleAstSlashMenu(false);
     renderAstAttachStrip();
     renderAstSessionFilesUI();
 
-    if (!STATE.activeAstChat) {
+    let targetChat = STATE.activeAstChat;
+    if (!targetChat) {
         const titleSrc = content || (attsToSend[0]?.name || "Dosya Analizi");
-        STATE.activeAstChat = { id: null, title: titleSrc.slice(0, 32), messages: [], session_files: [], workspace_files: { ...STATE.astWorkspace } };
+        const draftKey = "draft_" + Date.now();
+        targetChat = {
+            id: null,
+            _streamKey: draftKey,
+            title: titleSrc.slice(0, 32),
+            messages: [],
+            session_files: [],
+            workspace_files: { ...STATE.astWorkspace }
+        };
+        STATE.assistant_chats.unshift(targetChat);
+        STATE.activeAstChat = targetChat;
+    } else if (!targetChat._streamKey && !targetChat.id) {
+        targetChat._streamKey = "draft_" + Date.now();
     }
-    STATE.activeAstChat.messages.push({ role: "user", content: content || "(Ekli Dosya/Görsel)", attachments: attsToSend });
-    STATE.activeAstChat.messages.push({ role: "assistant", content: "", _streamTarget: true });
+
+    targetChat.messages.push({ role: "user", content: content || "(Ekli Dosya/Görsel)", attachments: attsToSend });
+    const aiMsgObj = { role: "assistant", content: "", reasoning_content: "", _streamTarget: true };
+    targetChat.messages.push(aiMsgObj);
+    renderAssistantSidebar();
     renderAssistantMessages();
 
     const payload = Object.assign(getAstParamsPayload(), {
-        chat_id: STATE.activeAstChat.id,
+        chat_id: targetChat.id,
         content,
         attachments: attsToSend,
         referenced_file_ids: refsToSend
     });
-    await runAstStreamFetch("/api/assistant/send/stream", payload);
+    const streamKey = getAstStreamKey(targetChat);
+    await runAstStreamFetch("/api/assistant/send/stream", payload, targetChat, aiMsgObj, streamKey);
 }
 
 async function regenerateAstChat() {
     if (!STATE.activeAstChat || !STATE.activeAstChat.id || !STATE.activeAstChat.messages.length) return;
-    const msgs = STATE.activeAstChat.messages;
+    const chatRef = STATE.activeAstChat;
+    const streamKey = getAstStreamKey(chatRef);
+    if (AST_ACTIVE_STREAMS.has(streamKey)) return;
+
+    const msgs = chatRef.messages;
+    let aiMsgObj;
     if (msgs[msgs.length - 1].role === "assistant") {
         msgs[msgs.length - 1].content = "";
+        msgs[msgs.length - 1].reasoning_content = "";
         msgs[msgs.length - 1]._streamTarget = true;
+        aiMsgObj = msgs[msgs.length - 1];
     } else {
-        msgs.push({ role: "assistant", content: "", _streamTarget: true });
+        aiMsgObj = { role: "assistant", content: "", reasoning_content: "", _streamTarget: true };
+        msgs.push(aiMsgObj);
     }
     renderAssistantMessages();
-    await runAstStreamFetch(`/api/assistant/chats/${STATE.activeAstChat.id}/regenerate/stream`, getAstParamsPayload());
+    await runAstStreamFetch(`/api/assistant/chats/${chatRef.id}/regenerate/stream`, getAstParamsPayload(), chatRef, aiMsgObj, streamKey);
 }
 
 async function regenerateAstFromIdx(idx) {
