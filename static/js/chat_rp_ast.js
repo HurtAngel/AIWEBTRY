@@ -14,7 +14,7 @@ function updateRpSendButton() {
     if (isStreaming) {
         btn.disabled = false;
         btn.className = "btn-stop-stream w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
-        btn.title = "Yanıtı Durdur";
+        btn.title = "Yanıtı Stop";
         btn.innerHTML = _stopStreamSvgIcon();
     } else {
         btn.disabled = false;
@@ -51,8 +51,8 @@ function renderRpSidebar() {
         const canManage = isAdmin || c.creator === STATE.user.username;
         const actionsHtml = canManage ? `
             <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
-                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Karakteri Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Karakteri Sil" aria-label="Sil">${ICON.trash}</button>
+                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Karakteri Edit" aria-label="Edit">${ICON.pencil}</button>
+                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Karakteri Delete" aria-label="Delete">${ICON.trash}</button>
             </div>
         ` : "";
         return `
@@ -74,7 +74,7 @@ function renderRpSidebar() {
         return `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeRpChat && STATE.activeRpChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
             ${pulseDot}<span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>
+            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Chati Delete" aria-label="Delete">${ICON.trash}</button>
         </div>`;
     }).join("") || `<p class="text-xs text-[#6c727a] px-1">Kayıtlı sohbet yok.</p>`;
 }
@@ -92,8 +92,8 @@ function openEditCharacter(charId) {
     STATE.editingCharId = c.id;
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
-    document.getElementById("charFormHeading").innerText = `Karakteri Düzenle: ${c.name}`;
-    document.getElementById("saveCharBtn").innerText = "Değişiklikleri Kaydet";
+    document.getElementById("charFormHeading").innerText = `Karakteri Edit: ${c.name}`;
+    document.getElementById("saveCharBtn").innerText = "Değişiklikleri Save";
     document.getElementById("cancelCharEditBtn").classList.remove("hidden");
     document.getElementById("cName").value = c.name || "";
     document.getElementById("cTitle").value = c.title || "";
@@ -117,7 +117,7 @@ function resetCharacterForm() {
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
     document.getElementById("charFormHeading").innerText = "Yeni Karakter Oluştur";
-    document.getElementById("saveCharBtn").innerText = "Karakteri Kaydet";
+    document.getElementById("saveCharBtn").innerText = "Karakteri Save";
     document.getElementById("cancelCharEditBtn").classList.add("hidden");
     document.getElementById("cName").value = "";
     document.getElementById("cTitle").value = "";
@@ -146,7 +146,7 @@ async function startNewRpChat(charId) {
         const data = await res.json();
         if (data.chat) { STATE.chats.unshift(data.chat); selectRpChat(data.chat.id); renderRpSidebar(); }
     } catch (e) {
-        alert("Sohbet başlatılamadı: " + e.message);
+        alert("Chat başlatılamadı: " + e.message);
     }
 }
 
@@ -156,7 +156,7 @@ function selectRpChat(chatId) {
     STATE.activeRpChat = chat;
     const char = STATE.characters.find(c => c.id === chat.character_id) || {};
     document.getElementById("activeCharName").innerText = chat.character_name;
-    document.getElementById("activeCharTitle").innerText = char.title || "Aktif Roleplay Oturumu";
+    document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Oturumu";
     document.getElementById("activeCharAvatar").src = chat.character_avatar || "/static/og-image.jpg";
     document.getElementById("memorySummaryText").innerText = chat.memory_summary || "Henüz uzun süreli hafıza özetlenmedi.";
     document.getElementById("rpScenePrompt").value = "";
@@ -174,10 +174,10 @@ function renderRpMessages() {
                 <div class="w-12 h-12 mx-auto rounded-2xl bg-[#1c1e22] border border-white/[0.08] flex items-center justify-center text-[#a8c7fa]">
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
                 </div>
-                <h4 class="font-semibold text-base text-[#eceef1]">Sohbet Başlatın</h4>
+                <h4 class="font-semibold text-base text-[#eceef1]">Chat Başlatın</h4>
                 <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Sol menüden bir karakter seçin veya Karakter Stüdyosundan yeni bir karakter oluşturun.</p>
                 <div class="flex justify-center gap-2.5 pt-1">
-                    <button onclick="toggleMobileDrawer()" class="lg:hidden px-4 py-2.5 rounded-full btn-surface text-xs font-medium">Karakterler</button>
+                    <button onclick="toggleMobileDrawer()" class="lg:hidden px-4 py-2.5 rounded-full btn-surface text-xs font-medium">Characters</button>
                     <button onclick="openCreateCharacterTab()" class="px-5 py-2.5 rounded-full btn-primary text-xs font-semibold">Karakter Oluştur</button>
                 </div>
             </div>
@@ -222,8 +222,8 @@ function renderRpMessages() {
                     <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content)}</div>
                     ${mediaHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
+                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
                     </div>
                 </div>
             </div>`;
@@ -242,8 +242,8 @@ function renderRpMessages() {
                     <span class="text-xs font-semibold text-[#eceef1]">${escapeHtml(STATE.activeRpChat.character_name)}</span>
                     <div class="flex items-center gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                         ${swipeNav}
-                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
+                        <button onclick="deleteRpMsg('${m.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>
                     </div>
                 </div>
                 <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${bodyFormatted}</div>
@@ -343,7 +343,7 @@ async function handleRpPaste(event) {
 async function generateRpSceneImage() {
     if (!STATE.activeRpChat) return alert("Lütfen önce bir karakter seçin!");
     const btn = document.getElementById("rpSceneBtn");
-    btn.disabled = true; btn.innerText = "Üretiliyor...";
+    btn.disabled = true; btn.innerText = "Generating...";
     try {
         const res = await fetch(`/api/rp/chats/${STATE.activeRpChat.id}/scene-image`, {
             method: "POST", headers: {"Content-Type": "application/json"},
@@ -360,7 +360,7 @@ async function generateRpSceneImage() {
         if (data.media) { STATE.media.unshift(data.media); renderMediaGalleries(); }
         updateChatInState(data.chat); STATE.user.credits = data.credits; renderHeader();
     } catch (err) {
-        alert("Bağlantı hatası: " + err.message);
+        alert("Connection error: " + err.message);
     } finally {
         btn.disabled = false; btn.innerText = "Sahneyi Çiz";
     }
@@ -523,7 +523,7 @@ async function sendRpMessage() {
                     renderHeader();
                     updateChatInState(evt.chat);
                     if (STATE.activeRpChat && STATE.activeRpChat.id !== rpChatId && typeof showAppToast === "function") {
-                        showAppToast(`${evt.chat.character_name || "Roleplay"} yanıtı hazır`);
+                        showAppToast(`${evt.chat.character_name || "Roleplay"} reply ready`);
                     }
                 }
             }
@@ -720,7 +720,7 @@ function openMsgEditModal(ctx) {
     const ta = document.getElementById("msgEditTextarea");
     const titleEl = document.getElementById("msgEditTitle");
     const regenBtn = document.getElementById("msgEditRegenBtn");
-    titleEl.innerText = ctx.role === "user" ? "İstemi Düzenle" : "Yanıtı Düzenle";
+    titleEl.innerText = ctx.role === "user" ? "İstemi Edit" : "Yanıtı Edit";
     ta.value = ctx.content || "";
     if (ctx.role === "user") regenBtn.classList.remove("hidden");
     else regenBtn.classList.add("hidden");
@@ -1010,7 +1010,7 @@ function renderWorkspaceUI() {
         return `
         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono shrink-0 cursor-pointer transition ${active ? 'bg-[#202226] text-[#eceef1] border border-white/15' : 'text-[#9aa0a6] hover:text-white border border-transparent hover:bg-white/[0.04]'}">
             <span onclick="selectWorkspaceFile('${escapeHtml(fpath)}')">${escapeHtml(fpath)}</span>
-            <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Sil">${ICON.close}</button>
+            <button onclick="deleteWorkspaceFile('${escapeHtml(fpath)}')" class="icon-btn icon-btn-danger w-5 h-5" title="Dosyayı Delete">${ICON.close}</button>
         </div>`;
     }).join("");
 
@@ -1119,7 +1119,7 @@ async function saveWorkspaceToServer(showNotice = false) {
                 if (showNotice) alert("Kaydedilemedi: " + e.message);
             }
         } else if (showNotice) {
-            alert("Sohbete ilk mesajı gönderdiğinizde dosyalar otomatik kaydedilecektir.");
+            alert("Chate ilk mesajı gönderdiğinizde dosyalar otomatik kaydedilecektir.");
         }
     } else if (showNotice) {
         alert("Dosyalar hazır. Mesaj gönderdiğinizde sohbetle birlikte veritabanına kaydedilir.");
@@ -1196,7 +1196,7 @@ async function runWorkspaceInVm() {
         outEl.innerText = combined || "(Çıktı yok)";
     } catch (e) {
         outEl.className = "m-0 whitespace-pre-wrap text-rose-400";
-        outEl.innerText = "Bağlantı hatası: " + e.message;
+        outEl.innerText = "Connection error: " + e.message;
     } finally {
         btn.disabled = false;
     }
@@ -1322,12 +1322,12 @@ function openHtmlPreviewModal(idx) {
                     <span id="aethelHtmlPreviewTitle" class="text-xs sm:text-sm font-medium text-[#e3e3e3] truncate">HTML Önizleme</span>
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1">
-                            ${ICON.download}<span>İndir</span>
+                            ${ICON.download}<span>Download</span>
                         </button>
                         <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1">
-                            ${ICON.save}<span>Çalışma Alanı</span>
+                            ${ICON.save}<span>Workspace</span>
                         </button>
-                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-3 py-1.5 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Kapat</button>
+                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-3 py-1.5 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Close</button>
                     </div>
                 </div>
                 <iframe id="aethelHtmlPreviewFrame" class="w-full flex-1 min-h-0 bg-white border-0" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
@@ -1718,8 +1718,8 @@ function formatInlineMarkdown(text) {
                     `<span class="truncate">${cleanAlt}</span>` +
                     `<div class="flex items-center gap-1 shrink-0">` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Modele Aktar & Etiketle">Etiketle</button>` +
-                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="AethelRamMedia.saveRemoteUrlCardToDeviceFolder(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Cihazdaki Özel Klasöre Kaydet">Kaydet</button>` +
-                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Düzenle (Img2Img)" aria-label="Görseli Düzenle">${ICON.wand}</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="AethelRamMedia.saveRemoteUrlCardToDeviceFolder(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Cihazdaki Özel Klasöre Save">Save</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Görseli Edit">${ICON.wand}</button>` +
                         `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Orijinalini Aç">${ICON.eye}</a>` +
                     `</div>` +
                 `</div>` +
@@ -1816,15 +1816,15 @@ function formatAssistantContent(rawText, isStreaming = false) {
             ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">VM Uygula</button>`
             : (isPatch
                 ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Uygula</button>
-                   <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>`
+                   <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>`
                 : (isHtml
                     ? `<button onclick="openHtmlPreviewModal(${blockIdx})" class="px-2.5 py-1 rounded-lg bg-[#27462d] hover:bg-[#325b3a] text-[#d3f9d8] text-xs font-medium flex items-center gap-1" title="Site İçinde Aç">${ICON.eye}<span>Aç</span></button>
-                       <button onclick="downloadCodeBlock(${blockIdx})" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium flex items-center gap-1" title="HTML İndir">${ICON.download}<span>İndir</span></button>
-                       <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
-                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>`
-                    : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Kopyala">${ICON.copy}</button>
-                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Çalışma Alanına Kaydet">${ICON.save}</button>
-                       <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="İndir">${ICON.download}</button>`));
+                       <button onclick="downloadCodeBlock(${blockIdx})" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium flex items-center gap-1" title="HTML Download">${ICON.download}<span>Download</span></button>
+                       <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>
+                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Workspacena Save">${ICON.save}</button>`
+                    : `<button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>
+                       <button onclick="saveCodeBlockToWorkspace(${blockIdx}, false)" class="icon-btn w-7 h-7" title="Workspacena Save">${ICON.save}</button>
+                       <button onclick="downloadCodeBlock(${blockIdx})" class="icon-btn w-7 h-7" title="Download">${ICON.download}</button>`));
 
         out += `
         <div class="code-card">
@@ -1911,7 +1911,7 @@ function updateAstSendButton() {
     if (isStreaming) {
         btn.disabled = false;
         btn.className = "btn-stop-stream w-9 h-9 rounded-full flex items-center justify-center shrink-0 mb-0.5 cursor-pointer";
-        btn.title = "Yanıtı Durdur";
+        btn.title = "Yanıtı Stop";
         btn.innerHTML = _stopStreamSvgIcon();
     } else {
         btn.disabled = false;
@@ -1949,13 +1949,13 @@ function stopAssistantStream(key) {
 
 const AST_SLASH_COMMANDS = [
     { cmd: "/kod", title: "Çok Dosyalı Proje Üret", desc: "Klasör ve indirilebilir ZIP kod mimarisi oluştur", tpl: "Şu proje için temiz, modüler ve klasör yapılı tam kaynak kodları oluştur (```dil:klasör/dosya.ext``` biçiminde):\n" },
-    { cmd: "/ara", title: "Derin Web Araştırması", desc: "Güncel internet araması + kaynaklı özet", tpl: "Web araması yaparak şu konuyu kaynaklarıyla derinlemesine araştır:\n" },
+    { cmd: "/ara", title: "Deep Web Araştırması", desc: "Güncel internet araması + kaynaklı özet", tpl: "Web araması yaparak şu konuyu kaynaklarıyla derinlemesine araştır:\n" },
     { cmd: "/kimlik", title: "Çapraz Platform Hesap / Kişi Bul", desc: "GitHub, Bluesky, Reddit, Linktr.ee & bağlantı taraması", tpl: "Şu kişi / kullanıcı adı hakkında açık kaynaklardan tüm olası platform ve bağlı hesaplarını araştır:\n" },
     { cmd: "/sor", title: "Etkileşimli Planla & Sor", desc: "Başlamadan önce seçim kartlarıyla netleştir", tpl: "Bu işe başlamadan önce bana [ASK_USER] etkileşimli soru kartıyla tercihlerimi sor, ardından planı uygula:\n" },
     { cmd: "/ses", title: "Metni Seslendir (TTS)", desc: "Yapay zeka ses dosyası oluştur", tpl: "Şu metni uygun ses tonuyla seslendir ve oynatıcı olarak paylaş:\n" },
     { cmd: "/muzik", title: "Müzik / Ses Efekti Bestelet", desc: "Yapay zeka müzik veya SFX üret", tpl: "Şu tarife göre yüksek kaliteli bir müzik/ses efekti üret:\n" },
-    { cmd: "/gorsel", title: "Görsel Oluştur", desc: "Asistan içinden anında görsel üret", tpl: "Şu açıklamaya göre yüksek detaylı bir görsel üret:\n" },
-    { cmd: "/pdf", title: "İndirilebilir PDF Rapor", desc: "Düzenli PDF belgesi olarak dışa aktar", tpl: "Bu konuyu kapsamlı, başlıklandırılmış ve indirilebilir bir PDF belgesi olarak hazırla:\n" }
+    { cmd: "/gorsel", title: "Generate Image", desc: "Asistan içinden anında görsel üret", tpl: "Şu açıklamaya göre yüksek detaylı bir görsel üret:\n" },
+    { cmd: "/pdf", title: "Downloadilebilir PDF Rapor", desc: "Düzenli PDF belgesi olarak dışa aktar", tpl: "Bu konuyu kapsamlı, başlıklandırılmış ve indirilebilir bir PDF belgesi olarak hazırla:\n" }
 ];
 
 function toggleAstSlashMenu(forceState = null) {
@@ -2034,9 +2034,9 @@ function renderAssistantSidebar() {
         return `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && getAstStreamKey(STATE.activeAstChat) === key ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
             ${pulseDot}<span onclick="selectAstChat('${escapeHtml(ch.id || ch._streamKey || "")}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            ${ch.id ? `<button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Sohbeti Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+            ${ch.id ? `<button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Chati Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
         </div>`;
-    }).join("") || `<p class="text-xs text-[#6c727a] px-1">Sohbet geçmişi boş.</p>`;
+    }).join("") || `<p class="text-xs text-[#6c727a] px-1">Chat geçmişi boş.</p>`;
 }
 function selectAstChat(chatId) {
     STATE.activeAstChat = STATE.assistant_chats.find(c => c.id === chatId || c._streamKey === chatId) || null;
@@ -2122,7 +2122,7 @@ async function renameAstSessionFilePrompt(fileId, ev) {
         renderAstSessionFilesUI();
         renderAssistantMessages();
     } catch (e) {
-        alert("Bağlantı hatası: " + e.message);
+        alert("Connection error: " + e.message);
     }
 }
 
@@ -2344,7 +2344,7 @@ function renderReasoningBoxHtml(reasonText, domId, isLive = false) {
         <div class="px-3 py-1.5 flex items-center justify-between gap-2 bg-[#181b22]">
             <div class="flex items-center gap-2 min-w-0">
                 ${isLive ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0"></span>` : `<svg class="w-3.5 h-3.5 text-[#a8c7fa] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>`}
-                <span class="text-[11.5px] font-semibold text-[#eceef1] truncate">${isLive ? "Akıl Yürütülüyor..." : "Düşünce Süreci (Akıl Yürütme)"}</span>
+                <span class="text-[11.5px] font-semibold text-[#eceef1] truncate">${isLive ? "Akıl Yürütülüyor..." : "Düşünce Durationci (Akıl Yürütme)"}</span>
                 <span class="text-[10px] font-mono text-[#6c727a] shrink-0">${chars} krkt</span>
             </div>
             <button type="button" onclick="toggleAstReasoningAccordion('${escapeHtml(domId)}')" class="px-2 py-0.5 rounded-lg bg-[#20232a] hover:bg-[#2a2e38] text-[10.5px] text-[#a8c7fa] font-medium cursor-pointer shrink-0">
@@ -2386,7 +2386,7 @@ function renderAssistantMessages() {
                         <div class="text-[11px] text-[#9aa0a6] leading-snug">Modüler dosya ağacıyla incele, tek tek veya ZIP indir.</div>
                     </button>
                     <button type="button" onclick="useAstStarterPrompt('Şu konu ve kullanıcı adı hakkında açık web kaynaklarından tüm platform bağlantılarını ara: ', {web:true, reasoning:4})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
-                        <div class="text-xs font-semibold text-white">Derin Web &amp; Kimlik Araştırması</div>
+                        <div class="text-xs font-semibold text-white">Deep Web &amp; Kimlik Araştırması</div>
                         <div class="text-[11px] text-[#9aa0a6] leading-snug">Çapraz platform bağlantıları ve güncel web özetleri.</div>
                     </button>
                     <button type="button" onclick="useAstStarterPrompt('Şu sahne için sinematik bir arka plan müziği veya seslendirme üret: ', {reasoning:2})" class="p-3.5 rounded-2xl card-surface space-y-1 cursor-pointer text-left">
@@ -2414,7 +2414,7 @@ function renderAssistantMessages() {
                 return `
                 <div class="relative inline-block group/att">
                     <img src="${src}" onclick="openLightbox('${safeSrc}', 'image', '')" class="max-h-44 rounded-2xl border border-white/[0.08] cursor-pointer object-cover">
-                    ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Düzenle (Img2Img)">${ICON.wand}<span>Düzenle</span></button>` : ""}
+                    ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Edit (Img2Img)">${ICON.wand}<span>Edit</span></button>` : ""}
                 </div>`;
             }
             return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "dosya")}</span></span>`;
@@ -2452,8 +2452,8 @@ function renderAssistantMessages() {
                             <span class="truncate">${escapeHtml(dispTitle)}</span>
                             <div class="flex items-center gap-1 shrink-0">
                                 ${tagBtnHtml}
-                                <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Düzenle (Img2Img)" aria-label="Görseli Düzenle">${ICON.wand}</button>
-                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
+                                <button type="button" onclick="openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeUrl}'})" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Görseli Edit">${ICON.wand}</button>
+                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
                             </div>
                         </div>
                     </div>`;
@@ -2468,7 +2468,7 @@ function renderAssistantMessages() {
                         <div class="max-w-md p-3 rounded-2xl bg-[#17181b] border border-white/[0.08] space-y-2">
                             <div class="flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
                                 <span class="font-medium text-[#eceef1] truncate">${escapeHtml(g.title || "Üretilen Ses / Müzik")}</span>
-                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
+                                <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
                             </div>
                             <audio controls src="${cleanUrl}" preload="metadata" class="w-full h-9"></audio>
                         </div>`;
@@ -2481,7 +2481,7 @@ function renderAssistantMessages() {
                                 <span class="truncate">${escapeHtml(g.title || "Üretilen Video")}</span>
                                 <div class="flex items-center gap-1 shrink-0">
                                     <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Tam Ekran">${ICON.eye}</button>
-                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="İndir">${ICON.download}</a>
+                                    <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
                                 </div>
                             </div>
                         </div>`;
@@ -2497,7 +2497,7 @@ function renderAssistantMessages() {
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
                             <a href="${cleanUrl}" target="_blank" rel="noopener" class="icon-btn w-8 h-8" title="PDF Aç">${ICON.eye}</a>
-                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="PDF İndir">${ICON.download}</a>
+                            <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="PDF Download">${ICON.download}</a>
                         </div>
                     </div>`;
                 }).join(""));
@@ -2538,9 +2538,9 @@ function renderAssistantMessages() {
                     ${attHtml}
                     ${bodyHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-1 opacity-60 group-hover:opacity-100 transition-opacity">
-                        ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
-                        <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
-                        ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+                        ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
+                        <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
+                        ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
                     </div>
                 </div>
             </div>`;
@@ -2557,10 +2557,10 @@ function renderAssistantMessages() {
                 ${genHtml}
                 ${relayHtml}
                 <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                    <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Kopyala" aria-label="Kopyala">${ICON.copy}</button>
+                    <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
                     ${canMutate && typeof speakAssistantMessage === "function" ? `<button type="button" onclick="speakAssistantMessage(${idx}, this)" class="icon-btn w-7 h-7" title="Sesli Oku (TTS)" aria-label="Sesli Oku"><svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>` : ""}
-                    ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Düzenle" aria-label="Düzenle">${ICON.pencil}</button>` : ""}
-                    ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ""}
+                    ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
+                    ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
                 </div>
             </div>
         </div>`;
@@ -2577,7 +2577,7 @@ function toggleAgentCurtain(traceId) {
     const isOpen = !window._AST_CURTAIN_OPEN[traceId];
     window._AST_CURTAIN_OPEN[traceId] = isOpen;
     if (el) el.classList.toggle("hidden", !isOpen);
-    if (lbl) lbl.innerText = isOpen ? "Perdeyi Kapat" : "Detayları Aç";
+    if (lbl) lbl.innerText = isOpen ? "Perdeyi Close" : "Detayları Aç";
 }
 
 function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAnim = false) {
@@ -2653,7 +2653,7 @@ function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAn
                 <span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-mono text-[#9aa0a6] shrink-0">Adım ${escapeHtml(stepCount)}</span>
             </div>
             <button type="button" onclick="toggleAgentCurtain('${escapeHtml(traceId)}')" class="px-2.5 py-1 rounded-lg bg-[#20232a] hover:bg-[#2a2e38] border border-white/[0.08] text-[11px] font-medium text-[#a8c7fa] shrink-0 transition cursor-pointer">
-                <span id="${escapeHtml(traceId)}_toggle_lbl">${isOpen ? "Perdeyi Kapat" : "Detayları Aç"}</span>
+                <span id="${escapeHtml(traceId)}_toggle_lbl">${isOpen ? "Perdeyi Close" : "Detayları Aç"}</span>
             </button>
         </div>
         <div id="${escapeHtml(traceId)}_panel" class="${isOpen ? "" : "hidden"} px-3 pb-3 pt-2 border-t border-white/[0.07] space-y-2.5 bg-[#121318]">
@@ -2879,7 +2879,7 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                         renderAssistantMessages();
                         if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
                     } else if (typeof showAppToast === "function") {
-                        showAppToast(`"${evt.chat.title || "Sohbet"}" yanıtı hazır`);
+                        showAppToast(`"${evt.chat.title || "Chat"}" reply ready`);
                     }
                     syncAstPinInstructionBadge();
                     renderAssistantSidebar();
@@ -2909,7 +2909,7 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                 return;
             }
         }
-        alert("Bağlantı hatası: " + err.message);
+        alert("Connection error: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
         AST_ACTIVE_STREAMS.delete(astStreamState.key);
@@ -3055,7 +3055,7 @@ function syncAstPinInstructionBadge() {
     if (btn) {
         btn.classList.toggle("border-[#a8c7fa]/50", pinned);
         btn.classList.toggle("bg-[#a8c7fa]/10", pinned);
-        btn.title = pinned ? "Sohbete Sabit Talimat (Aktif)" : "Sohbete Özel Talimat Sabitle";
+        btn.title = pinned ? "Chate Sabit Talimat (Active)" : "Chate Özel Talimat Sabitle";
     }
 }
 
@@ -3063,8 +3063,8 @@ function openAstPinInstructionModal() {
     const modal = document.getElementById("astPinInstructionModal");
     if (!modal) return;
     if (!STATE.activeAstChat || !STATE.activeAstChat.id) {
-        if (typeof showAppToast === "function") showAppToast("Önce bir sohbet başlatın veya seçin.");
-        else alert("Önce bir sohbet başlatın veya seçin.");
+        if (typeof showAppToast === "function") showAppToast("Start or select a chat first.");
+        else alert("Start or select a chat first.");
         return;
     }
     const ta = document.getElementById("astPinnedInstructionInput");
@@ -3094,7 +3094,7 @@ async function saveAstPinnedInstruction(customText = null) {
             body: JSON.stringify({ instruction: text })
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Talimat kaydedilemedi.");
+        if (!res.ok || data.error) return alert(data.error || "Could not save instruction.");
         if (data.chat) {
             STATE.activeAstChat = data.chat;
             const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
@@ -3105,7 +3105,7 @@ async function saveAstPinnedInstruction(customText = null) {
         syncAstPinInstructionBadge();
         closeAstPinInstructionModal();
         if (typeof showAppToast === "function") {
-            showAppToast(text.trim() ? "Sohbet talimatı sabitlendi." : "Sohbet talimatı kaldırıldı.");
+            showAppToast(text.trim() ? "Chat instruction pinned." : "Chat instruction unpinned.");
         }
     } catch (e) {
         alert("Talimat kaydedilirken hata: " + e.message);

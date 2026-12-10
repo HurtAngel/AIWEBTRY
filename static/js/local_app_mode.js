@@ -703,7 +703,7 @@
                 btnEl.textContent = "Klasörde";
                 return;
             }
-            const prevTxt = btnEl.textContent || "Kaydet";
+            const prevTxt = btnEl.textContent || "Save";
             btnEl.disabled = true;
             btnEl.textContent = "...";
             try {
@@ -800,8 +800,8 @@
                         </div>
                         <div class="flex flex-wrap items-center justify-end gap-1.5">
                             ${activeObjUrl ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Aç</a>` : ""}
-                            <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">İndir</a>
-                            <button type="button" onclick="AethelRamMedia.removeSavedRelay('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-rose-300 text-[11px] font-medium">Klasörden Sil</button>
+                            <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Download</a>
+                            <button type="button" onclick="AethelRamMedia.removeSavedRelay('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-rose-300 text-[11px] font-medium">Klasörden Delete</button>
                         </div>
                     </div>
                 </div>`;
@@ -838,9 +838,9 @@
                             <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-medium shrink-0">RAM'de · Kaydedilmezse çık-girde yok olur</span>
                         </div>
                         <div class="flex flex-wrap items-center justify-end gap-1.5">
-                            <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-3 py-1 rounded-lg bg-[#a8c7fa] hover:bg-[#bdd6fb] text-[#0b0c0e] text-[11px] font-semibold">Özel Klasöre Kaydet</button>
+                            <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-3 py-1 rounded-lg bg-[#a8c7fa] hover:bg-[#bdd6fb] text-[#0b0c0e] text-[11px] font-semibold">Özel Klasöre Save</button>
                             ${kind === "pdf" || kind === "file" ? `<a href="${_escHtml(activeObjUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Aç</a>` : ""}
-                            <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">İndir</a>
+                            <a href="${_escHtml(downloadHref)}" ${dlAttr} class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Download</a>
                         </div>
                     </div>
                 </div>`;
@@ -859,7 +859,7 @@
                 <div class="text-[11px] text-amber-300/90">Geçici RAM dosyası — kaydedilmediği için çık-girde temizlendi</div>
                 <div class="flex flex-wrap items-center justify-end gap-1.5">
                     <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[#eceef1] text-[11px] font-medium">Tekrar Çek (RAM'e)</button>
-                    <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/40 text-[#a8c7fa] text-[11px] font-semibold">Özel Klasöre Kaydet</button>
+                    <button type="button" onclick="AethelRamMedia.saveRelayToDeviceFolder('${safeRid}')" class="px-2.5 py-1 rounded-lg bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/40 text-[#a8c7fa] text-[11px] font-semibold">Özel Klasöre Save</button>
                 </div>
             </div>`;
         },
@@ -1036,7 +1036,7 @@
     function toggleWorkspaceSearchScope() {
         _wsSearchActiveOnly = !_wsSearchActiveOnly;
         const btn = document.getElementById("astWsSearchScopeBtn");
-        if (btn) btn.textContent = _wsSearchActiveOnly ? "Aktif Dosya" : "Tüm Dosyalar";
+        if (btn) btn.textContent = _wsSearchActiveOnly ? "Active Dosya" : "Tüm Dosyalar";
         runWorkspaceKeywordSearch();
     }
 

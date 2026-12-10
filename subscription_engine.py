@@ -18,7 +18,7 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "weekly_limit_usd": 0.20,
         "monthly_budget_usd": 0.50,
         "max_reasoning_level": 2,
-        "badge": "Ücretsiz",
+        "badge": "Free",
         "active": True,
         "sort_order": 1,
         "features": {
@@ -34,10 +34,10 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": False
         },
         "highlights": [
-            "Günlük & Haftalık Ücretsiz Kota",
-            "Temel Asistan & Roleplay",
-            "Seviye 1-2 Akıl Yürütme",
-            "Seslendirme & Web Arama"
+            "Daily & Weekly Free Quota",
+            "Core Assistant & Roleplay",
+            "Level 1-2 Reasoning",
+            "Voice TTS & Web Search"
         ]
     },
     {
@@ -50,7 +50,7 @@ DEFAULT_SUBSCRIPTION_PLANS = [
         "weekly_limit_usd": 1.50,
         "monthly_budget_usd": 4.00,
         "max_reasoning_level": 4,
-        "badge": "Popüler",
+        "badge": "Popular",
         "active": True,
         "sort_order": 2,
         "features": {
@@ -66,10 +66,10 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": False
         },
         "highlights": [
-            "7x Daha Yüksek Günlük & Haftalık Kota",
-            "Seviye 1-4 Derin Akıl Yürütme",
-            "Müzik & Ses Efektleri + ZIP Proje",
-            "Gelişmiş Web & Kimlik Araştırması"
+            "7x Higher Daily & Weekly Quota",
+            "Level 1-4 Deep Reasoning",
+            "Music & SFX + ZIP Project Export",
+            "Advanced Web & Identity Research"
         ]
     },
     {
@@ -98,10 +98,10 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": True
         },
         "highlights": [
-            "20x Yüksek Günlük & Haftalık Kota",
-            "Seviye 1-6 Tam Akıl Yürütme (İnferno)",
-            "Ses Klonlama, Ses Değiştirme & Video",
-            "Paralel Çoklu Sohbet Önceliği"
+            "20x High Daily & Weekly Quota",
+            "Level 1-6 Full Reasoning (Inferno)",
+            "Voice Cloning, Voice Changer & Video",
+            "Priority Multi-Chat Concurrency"
         ]
     },
     {
@@ -130,10 +130,10 @@ DEFAULT_SUBSCRIPTION_PLANS = [
             "priority_concurrency": True
         },
         "highlights": [
-            "50x+ En Yüksek Günlük & Haftalık Kota",
-            "Tüm Aktif Modeller & Stüdyolar",
-            "Seviye 6 Tam Kapasite Araştırma",
-            "Öncelikli Banka & Destek"
+            "50x+ Maximum Daily & Weekly Quota",
+            "All Active Models & Studios",
+            "Level 6 Full-Capacity Research",
+            "Priority Billing & Support"
         ]
     }
 ]
@@ -327,7 +327,7 @@ def get_user_quota_summary(user, db, include_internal=False):
         out = {
             "is_admin": True,
             "plan_id": "admin",
-            "plan_name": "Yönetici",
+            "plan_name": "Admin",
             "status": "active",
             "used_percent": 0.0,
             "remaining_percent": 100.0,
@@ -425,25 +425,25 @@ def clamp_reasoning_level(user, db, requested_level):
 def preflight_check_quota(user, db, model_obj=None, feature_key=None, reasoning_level=None):
     """Verify model access, plan feature access, and positive daily & weekly remaining % quota."""
     if not user:
-        return False, "Kullanıcı bulunamadı."
+        return False, "User not found."
     if user.get("role") == "admin":
         return True, None
 
     if model_obj:
         allowed = user.get("allowed_models", ["*"])
         if "*" not in allowed and model_obj.get("id") not in allowed and model_obj.get("api_model_id") not in allowed:
-            return False, db.get("settings", {}).get("unauthorized_model_warning", "Bu modele erişim izniniz bulunmuyor.")
+            return False, db.get("settings", {}).get("unauthorized_model_warning", "You do not have access to this model.")
 
     quota = get_user_quota_summary(user, db, include_internal=False)
     if quota.get("weekly_exhausted") or quota.get("weekly_remaining_percent", 0.0) <= 0.0:
-        return False, "Haftalık kullanım kotanız (%100) doldu. Haftalık süre sıfırlanana kadar günlük kota yenilenmez; devam etmek için paketinizi yükseltebilirsiniz."
+        return False, "Your weekly usage quota (100%) is exhausted. Daily quota will not renew until the weekly reset; you can upgrade your plan from Subscriptions."
     if quota.get("daily_remaining_percent", 0.0) <= 0.0 or quota.get("remaining_percent", 0.0) <= 0.0:
-        return False, "Günlük kullanım kotanız (%100) doldu. Yarın yenilenecek veya Abonelik menüsünden paketinizi yükseltebilirsiniz."
+        return False, "Your daily usage quota (100%) is exhausted. It will reset tomorrow, or you can upgrade your plan from Subscriptions."
 
     if feature_key:
         feats = quota.get("features") or {}
         if feature_key in feats and not feats[feature_key]:
-            return False, f"Bu özellik ({feature_key}) mevcut '{quota.get('plan_name')}' paketinizde yer almıyor."
+            return False, f"This feature ({feature_key}) is not included in your current '{quota.get('plan_name')}' plan."
 
     if reasoning_level is not None:
         try:
@@ -452,7 +452,7 @@ def preflight_check_quota(user, db, model_obj=None, feature_key=None, reasoning_
             lvl = 1
         max_lvl = int(quota.get("max_reasoning_level", 2))
         if lvl > max_lvl:
-            return False, f"Seviye {lvl} Akıl Yürütme için daha üst bir abonelik gereklidir (Mevcut sınır: Seviye {max_lvl})."
+            return False, f"Level {lvl} Reasoning requires a higher subscription tier (Current limit: Level {max_lvl})."
 
     return True, None
 

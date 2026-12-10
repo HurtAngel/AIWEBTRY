@@ -594,29 +594,29 @@ def _compute_tier_badge(model_obj):
     mtype = model_obj.get("type", "chat")
     caps = model_obj.get("capabilities") if isinstance(model_obj.get("capabilities"), dict) else {}
     if caps.get("supportsReasoning") or caps.get("supportsReasoningEffort"):
-        return "Akıl Yürütme"
+        return "Reasoning"
     if caps.get("voice_cloning"):
-        return "Ses Klonlama"
+        return "Voice Cloning"
     if caps.get("voice_changer"):
-        return "Ses Dönüştürme"
+        return "Voice Changer"
     if caps.get("is_sfx"):
-        return "Ses Efekti"
+        return "Sound Effects"
     if mtype == "tts":
-        return "Seslendirme"
+        return "Voice TTS"
     if mtype == "asr":
-        return "Deşifre (STT)"
+        return "Speech-to-Text"
     if mtype == "music":
-        return "Müzik Üretimi"
+        return "Music Gen"
     in_usd = float(model_obj.get("input_usd_per_1m") or 0)
     if mtype == "chat":
         if in_usd >= 2.0:
             return "Ultra"
         if in_usd >= 0.45:
-            return "Güçlü"
+            return "Pro"
         if in_usd > 0:
-            return "Hızlı"
-        return "Standart"
-    return "Stüdyo"
+            return "Fast"
+        return "Standard"
+    return "Studio"
 
 
 def sanitize_model_for_client(model_obj, is_admin=False):

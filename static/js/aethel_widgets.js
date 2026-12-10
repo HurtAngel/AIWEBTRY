@@ -14,7 +14,7 @@ function syncOptionPickerButton(sel) {
     const btnLbl = document.getElementById(sel.id + "__pickerLabel");
     if (!btnLbl) return;
     const opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
-    btnLbl.innerText = opt ? opt.text : "Seçiniz";
+    btnLbl.innerText = opt ? opt.text : "Select";
 }
 
 function upgradeNativeSelect(sel) {
@@ -85,7 +85,7 @@ function openOptionPicker(selectId) {
     if (!labelTitle && sel.previousElementSibling && sel.previousElementSibling.tagName === "LABEL") {
         labelTitle = sel.previousElementSibling.innerText.trim();
     }
-    if (!labelTitle) labelTitle = "Seçim Yapın";
+    if (!labelTitle) labelTitle = "Select Option";
 
     OPTION_PICKER_CTX = { selectId };
     document.getElementById("optionPickerTitle").innerText = labelTitle;
@@ -109,7 +109,7 @@ function renderOptionPickerList() {
 
     const opts = Array.from(sel.options || []).filter(o => !q || (o.text || "").toLowerCase().includes(q));
     if (!opts.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-6">Eşleşen seçenek yok.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-6">No matching options.</div>`;
         return;
     }
 
@@ -148,12 +148,12 @@ function closeOptionPicker() {
    2. 6-LEVEL ANIMATED 2D REASONING PICKER ENGINE
    ========================================================================= */
 const REASONING_LEVELS = [
-    { level: 1, name: "Verimli (Eco)", short: "Verimli", effort: "Kapalı / Anlık", color: "#34d399", bg: "rgba(52,211,153,0.14)", desc: "Süzülen yapraklar gibi hafif ve hızlı. Günlük sorular ve anlık yanıtlar için sıfır gecikme." },
-    { level: 2, name: "Dengeli (Esinti)", short: "Dengeli", effort: "Minimal", color: "#38bdf8", bg: "rgba(56,189,248,0.14)", desc: "Temiz akış ve yüksek netlik. Gereksiz uzatmadan doğru ve dengeli çıkarım yapar." },
-    { level: 3, name: "Odaklı (Kıvılcım)", short: "Odaklı", effort: "Düşük / Keskin", color: "#fbbf24", bg: "rgba(251,191,36,0.14)", desc: "Kıvılcım hızında mantık kontrolü. Kod ve olgu doğrulamada adım adım ilerler." },
-    { level: 4, name: "Derin (Yörünge)", short: "Derin", effort: "Orta", color: "#a78bfa", bg: "rgba(167,139,250,0.16)", desc: "Çok katmanlı yörünge analizi. Karmaşık problemlerde alternatifleri değerlendirir." },
-    { level: 5, name: "Maksimum (Güneş)", short: "Maksimum", effort: "Yüksek", color: "#fb923c", bg: "rgba(251,146,60,0.18)", desc: "Yüksek enerjiyle çapraz doğrulama ve gerektiğinde çok adımlı otonom planlama." },
-    { level: 6, name: "İnferno (Alev)", short: "İnferno", effort: "Maksimum Ateş", color: "#ef4444", bg: "rgba(239,68,68,0.22)", desc: "Harıl harıl yanan tam akıl yürütme. En zorlu mimari, kod ve araştırma görevleri için tam derinlik." }
+    { level: 1, name: "Efficient (Eco)", short: "Efficient", effort: "Off / Instant", color: "#34d399", bg: "rgba(52,211,153,0.14)", desc: "Light and fast like drifting leaves. Zero-latency replies for everyday questions." },
+    { level: 2, name: "Balanced (Breeze)", short: "Balanced", effort: "Minimal", color: "#38bdf8", bg: "rgba(56,189,248,0.14)", desc: "Clean flow and crisp clarity. Accurate reasoning without unnecessary verbosity." },
+    { level: 3, name: "Focused (Spark)", short: "Focused", effort: "Low / Sharp", color: "#fbbf24", bg: "rgba(251,191,36,0.14)", desc: "Spark-fast logic checks. Step-by-step verification for code and facts." },
+    { level: 4, name: "Deep (Orbit)", short: "Deep", effort: "Medium", color: "#a78bfa", bg: "rgba(167,139,250,0.16)", desc: "Multi-layered orbital analysis. Evaluates alternatives on complex problems." },
+    { level: 5, name: "Maximum (Solar)", short: "Maximum", effort: "High", color: "#fb923c", bg: "rgba(251,146,60,0.18)", desc: "High-energy cross-verification and multi-step planning when needed." },
+    { level: 6, name: "Inferno (Blaze)", short: "Inferno", effort: "Max Blaze", color: "#ef4444", bg: "rgba(239,68,68,0.22)", desc: "Full-intensity reasoning for the hardest architecture, code, and research tasks." }
 ];
 
 let _REASONING_RAF = null;
@@ -230,7 +230,7 @@ function updateReasoningModalUi(lvl, maxAllowed) {
     if (lockWarn) lockWarn.classList.toggle("hidden", !locked);
     if (applyBtn) {
         if (locked) {
-            applyBtn.innerText = "Aboneliği Yükselt";
+            applyBtn.innerText = "Upgrade Plan";
             applyBtn.onclick = () => { closeReasoningPicker(); openSubscriptionModal(); };
         } else {
             applyBtn.innerText = `Seviye ${lvl} Uygula`;
@@ -505,7 +505,7 @@ function renderInteractiveQuestionsHtml(msgObj, msgIdx) {
                     `).join("") + `</div>`;
                 }
                 if (q.type === "text" || q.allow_custom) {
-                    controlsHtml += `<input type="text" data-iq-text="${_wEsc(q.id)}" placeholder="${_wEsc(q.placeholder || (opts.length ? 'Veya özel yanıt yazın...' : 'Yanıtınızı yazın...'))}" class="mt-2 w-full rounded-xl px-3 py-2 text-xs bg-[#121316] border border-white/10 text-white placeholder-[#6c727a] outline-none focus:border-[#a8c7fa]">`;
+                    controlsHtml += `<input type="text" data-iq-text="${_wEsc(q.id)}" placeholder="${_wEsc(q.placeholder || (opts.length ? 'Or type custom answer...' : 'Type your answer...'))}" class="mt-2 w-full rounded-xl px-3 py-2 text-xs bg-[#121316] border border-white/10 text-white placeholder-[#6c727a] outline-none focus:border-[#a8c7fa]">`;
                 }
             }
 
@@ -517,17 +517,17 @@ function renderInteractiveQuestionsHtml(msgObj, msgIdx) {
         }).join("");
 
         const actionsHtml = isAnswered
-            ? `<div class="text-[11px] text-emerald-400 font-medium flex items-center gap-1.5 pt-1">${card.answer_mode === "note" ? "Sohbete not edildi" : "Yanıtlandı ve modele iletildi"}</div>`
+            ? `<div class="text-[11px] text-emerald-400 font-medium flex items-center gap-1.5 pt-1">${card.answer_mode === "note" ? "Saved to chat notes" : "Answered & sent to model"}</div>`
             : `<div class="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.07]">
-                <button type="button" onclick="submitInteractiveQuestion('${cardDomId}', '${_wEsc(card.id)}', 'continue')" class="px-3.5 py-2 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Cevapları Gönder &amp; Devam Et</button>
-                <button type="button" onclick="submitInteractiveQuestion('${cardDomId}', '${_wEsc(card.id)}', 'note')" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium cursor-pointer">Sohbete Not Et</button>
+                <button type="button" onclick="submitInteractiveQuestion('${cardDomId}', '${_wEsc(card.id)}', 'continue')" class="px-3.5 py-2 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Submit &amp; Continue</button>
+                <button type="button" onclick="submitInteractiveQuestion('${cardDomId}', '${_wEsc(card.id)}', 'note')" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium cursor-pointer">Save as Note</button>
             </div>`;
 
         return `
         <div id="${cardDomId}" class="my-3 rounded-2xl bg-[#16181d] border border-[#a8c7fa]/25 p-4 space-y-3 shadow-lg">
             <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold uppercase tracking-wider text-[#a8c7fa]">${_wEsc(card.title || "Etkileşimli Soru")}</span>
-                <span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[10px] text-[#9aa0a6]">${isAnswered ? "Tamamlandı" : "Seçim / Yanıt Bekleniyor"}</span>
+                <span class="text-xs font-bold uppercase tracking-wider text-[#a8c7fa]">${_wEsc(card.title || "Interactive Question")}</span>
+                <span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[10px] text-[#9aa0a6]">${isAnswered ? "Completed" : "Awaiting Selection"}</span>
             </div>
             <div class="space-y-3">${questionsHtml}</div>
             ${actionsHtml}
@@ -566,7 +566,7 @@ async function submitInteractiveQuestion(cardDomId, qcardId, mode = "continue") 
     });
 
     if (!lines.length) {
-        alert("Lütfen en az bir seçim yapın veya yanıt yazın.");
+        alert("Please select at least one option or enter an answer.");
         return;
     }
 
@@ -588,12 +588,12 @@ async function submitInteractiveQuestion(cardDomId, qcardId, mode = "continue") 
         if (mode === "continue") {
             const inp = document.getElementById("astInput");
             if (inp) {
-                inp.value = `Seçimlerim / Yanıtlarım:\n${summaryText}`;
+                inp.value = `My Selections / Answers:\n${summaryText}`;
                 if (typeof sendAssistantMessage === "function") sendAssistantMessage();
             }
         }
     } catch (e) {
-        alert("Yanıt kaydedilemedi: " + e.message);
+        alert("Could not save answer: " + e.message);
     }
 }
 
@@ -662,11 +662,11 @@ function renderProjectExplorerCard(rawText, msgIdx) {
         <div class="px-3.5 py-2.5 bg-[#191b20] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
                 <svg class="w-4 h-4 text-[#a8c7fa] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-                <span class="text-xs font-semibold text-white truncate">Proje Dosyaları (${filesArr.length} dosya)</span>
+                <span class="text-xs font-semibold text-white truncate">Project Files (${filesArr.length} dosya)</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" onclick="downloadSingleExplorerFile('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Dosyayı İndir</button>
-                <button type="button" onclick="downloadProjectZip('${projKey}', this)" class="px-2.5 py-1 rounded-lg btn-primary text-[11px] font-semibold cursor-pointer">ZIP İndir</button>
+                <button type="button" onclick="downloadSingleExplorerFile('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Download File</button>
+                <button type="button" onclick="downloadProjectZip('${projKey}', this)" class="px-2.5 py-1 rounded-lg btn-primary text-[11px] font-semibold cursor-pointer">ZIP Download</button>
                 <button type="button" onclick="openProjectExplorerModal('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Tam Ekran</button>
             </div>
         </div>
@@ -731,7 +731,7 @@ async function downloadProjectZip(projKey, btnEl) {
     const filesMap = {};
     store.files.forEach(f => { filesMap[f.path] = f.code; });
     const prev = btnEl ? btnEl.innerText : "";
-    if (btnEl) { btnEl.disabled = true; btnEl.innerText = "Hazırlanıyor..."; }
+    if (btnEl) { btnEl.disabled = true; btnEl.innerText = "Preparing..."; }
     try {
         const res = await fetch("/api/assistant/export-zip", {
             method: "POST",
@@ -740,7 +740,7 @@ async function downloadProjectZip(projKey, btnEl) {
         });
         if (!res.ok) {
             const errD = await res.json().catch(() => ({}));
-            return alert(errD.error || "ZIP oluşturulamadı.");
+            return alert(errD.error || "Could not create ZIP.");
         }
         const blob = await res.blob();
         const a = document.createElement("a");
@@ -750,7 +750,7 @@ async function downloadProjectZip(projKey, btnEl) {
         a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
     } catch (e) {
-        alert("İndirme hatası: " + e.message);
+        alert("Download error: " + e.message);
     } finally {
         if (btnEl) { btnEl.disabled = false; btnEl.innerText = prev; }
     }
@@ -829,8 +829,8 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
 
     document.getElementById("subCurrentPlanName").innerText = q.plan_name || "Aethel Free";
     document.getElementById("subRemainingPctLabel").innerText = isAdmin
-        ? "Yönetici (Sınırsız)"
-        : `Günlük Kalan: %${dPct.toFixed(1)} · Haftalık Kalan: %${wPct.toFixed(1)}` + (q.weekly_exhausted ? " (Haftalık limit doldu — hafta bitene kadar günlük yenilenmez)" : "");
+        ? "Admin (Unlimited)"
+        : `Daily Remaining: %${dPct.toFixed(1)} · Weekly Remaining: %${wPct.toFixed(1)}` + (q.weekly_exhausted ? " (Weekly limit reached — daily quota will not renew until weekly reset)" : "");
     const bar = document.getElementById("subQuotaBarFill");
     if (bar) {
         bar.style.width = `${usedPct}%`;
@@ -838,8 +838,8 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
     }
     const renewEl = document.getElementById("subRenewLabel");
     if (renewEl) {
-        const dRes = q.daily_reset_at ? `Günlük Yenileme: ${String(q.daily_reset_at).slice(0, 10)}` : "";
-        const wRes = q.weekly_reset_at ? `Haftalık Yenileme: ${String(q.weekly_reset_at).slice(0, 10)}` : "";
+        const dRes = q.daily_reset_at ? `Daily Reset: ${String(q.daily_reset_at).slice(0, 10)}` : "";
+        const wRes = q.weekly_reset_at ? `Weekly Reset: ${String(q.weekly_reset_at).slice(0, 10)}` : "";
         renewEl.innerText = [dRes, wRes].filter(Boolean).join(" · ");
     }
 
@@ -848,13 +848,13 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
     const planList = Array.isArray(plans) ? plans : [];
     listEl.innerHTML = planList.map(p => {
         const isCurrent = p.id === q.plan_id;
-        const priceTxt = Number(p.price || 0) === 0 ? "Ücretsiz" : `${Number(p.price).toLocaleString()} ${_wEsc(p.currency || "TRY")} / ay`;
+        const priceTxt = Number(p.price || 0) === 0 ? "Free" : `${Number(p.price).toLocaleString()} ${_wEsc(p.currency || "TRY")} / ay`;
         const hlHtml = (p.highlights || []).map(h => `<li class="flex items-start gap-1.5 text-[11.5px] text-[#c4c7c5]"><span class="text-emerald-400 shrink-0 mt-0.5"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg></span><span>${_wEsc(h)}</span></li>`).join("");
         const actionBtn = isCurrent
-            ? `<button type="button" disabled class="w-full py-2.5 rounded-xl bg-white/[0.08] text-[#9aa0a6] text-xs font-semibold">Aktif Planınız</button>`
+            ? `<button type="button" disabled class="w-full py-2.5 rounded-xl bg-white/[0.08] text-[#9aa0a6] text-xs font-semibold">Current Plan</button>`
             : (Number(p.price || 0) === 0
-                ? `<button type="button" disabled class="w-full py-2.5 rounded-xl btn-surface text-xs opacity-60">Temel Paket</button>`
-                : `<button type="button" onclick="startBankCheckout('${_wEsc(p.id)}', this)" class="w-full py-2.5 rounded-xl btn-primary text-xs font-semibold cursor-pointer">${bankConfigured ? "Banka ile Yükselt" : "Ödeme Oturumu Başlat"}</button>`);
+                ? `<button type="button" disabled class="w-full py-2.5 rounded-xl btn-surface text-xs opacity-60">Base Plan</button>`
+                : `<button type="button" onclick="startBankCheckout('${_wEsc(p.id)}', this)" class="w-full py-2.5 rounded-xl btn-primary text-xs font-semibold cursor-pointer">${bankConfigured ? "Upgrade via Bank" : "Start Checkout"}</button>`);
 
         return `
         <div class="p-4 rounded-2xl border flex flex-col justify-between gap-4 ${isCurrent ? 'bg-[#a8c7fa]/10 border-[#a8c7fa]/50' : 'bg-[#15171c] border-white/[0.08]'}">
@@ -873,7 +873,7 @@ function renderSubscriptionModalContent(quota, plans, bankConfigured) {
 
 async function startBankCheckout(planId, btnEl) {
     const prev = btnEl ? btnEl.innerText : "";
-    if (btnEl) { btnEl.disabled = true; btnEl.innerText = "Hazırlanıyor..."; }
+    if (btnEl) { btnEl.disabled = true; btnEl.innerText = "Preparing..."; }
     try {
         const res = await fetch("/api/billing/checkout-intent", {
             method: "POST",
@@ -882,14 +882,14 @@ async function startBankCheckout(planId, btnEl) {
         });
         const data = await res.json();
         if (!res.ok || !data.success || !data.intent) {
-            return alert(data.error || "Ödeme oturumu başlatılamadı.");
+            return alert(data.error || "Could not start checkout session.");
         }
         const intent = data.intent;
         const banner = document.getElementById("subCheckoutStatusBanner");
         if (intent.checkout_url) {
             window.open(intent.checkout_url, "_blank", "noopener,noreferrer");
             if (banner) {
-                banner.innerHTML = `<div class="text-xs text-[#a8c7fa]">Banka ödeme ekranı açıldı (Oturum: <code>${_wEsc(intent.session_id)}</code>). Ödeme onaylandığında paketiniz otomatik yenilenecektir.</div>`;
+                banner.innerHTML = `<div class="text-xs text-[#a8c7fa]">Bank checkout opened (Oturum: <code>${_wEsc(intent.session_id)}</code>). Your plan will activate automatically once payment is confirmed.</div>`;
                 banner.classList.remove("hidden");
             }
             if (_BILLING_POLL_TIMER) clearInterval(_BILLING_POLL_TIMER);
@@ -907,11 +907,11 @@ async function startBankCheckout(planId, btnEl) {
                 } catch (_) {}
             }, 3000);
         } else if (banner) {
-            banner.innerHTML = `<div class="text-xs text-amber-300">Ödeme niyeti oluşturuldu (<code>${_wEsc(intent.session_id)}</code>). Harici Banka sitesi URL'i Yönetici Panelinden bağlandığında kullanıcılar doğrudan banka ödeme ekranına yönlendirilecektir.</div>`;
+            banner.innerHTML = `<div class="text-xs text-amber-300">Checkout intent created (<code>${_wEsc(intent.session_id)}</code>). Harici Banka sitesi URL'i Admin Panelnden bağlandığında kullanıcılar doğrudan banka ödeme ekranına yönlendirilecektir.</div>`;
             banner.classList.remove("hidden");
         }
     } catch (e) {
-        alert("Bağlantı hatası: " + e.message);
+        alert("Connection error: " + e.message);
     } finally {
         if (btnEl) { btnEl.disabled = false; btnEl.innerText = prev; }
     }
@@ -962,11 +962,11 @@ function populateAudioModelSelects() {
         syncOptionPickerButton(el);
     };
 
-    fill("audTtsModelSelect", ttsList, "Varsayılan TTS (Voice Lite)");
-    fill("audCloneModelSelect", cloneList.length ? cloneList : ttsList, "Varsayılan Clone HD");
-    fill("audMusicModelSelect", musList, "Varsayılan Müzik (Beat Studio)");
-    fill("audVcModelSelect", vcList, "Varsayılan Voice Changer");
-    fill("audAsrModelSelect", asrList, "Varsayılan STT (Whisper)");
+    fill("audTtsModelSelect", ttsList, "Default TTS (Voice Lite)");
+    fill("audCloneModelSelect", cloneList.length ? cloneList : ttsList, "Default Clone HD");
+    fill("audMusicModelSelect", musList, "Default Music (Beat Studio)");
+    fill("audVcModelSelect", vcList, "Default Voice Changer");
+    fill("audAsrModelSelect", asrList, "Default STT (Whisper)");
     renderClonedVoicesList();
 }
 
@@ -1026,7 +1026,7 @@ function renderClonedVoicesList() {
     if (!box) return;
     const list = (typeof STATE !== "undefined" && Array.isArray(STATE.cloned_voices)) ? STATE.cloned_voices : [];
     if (!list.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a]">Henüz klonlanmış ses yok.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a]">No cloned voices yet.</div>`;
         return;
     }
     box.innerHTML = list.map(cv => `
@@ -1035,7 +1035,7 @@ function renderClonedVoicesList() {
                 <div class="font-semibold text-white truncate">${_wEsc(cv.name || cv.id)}</div>
                 <div class="text-[10.5px] text-[#9aa0a6] font-mono truncate">${_wEsc(cv.id)}</div>
             </div>
-            <button type="button" onclick="deleteClonedVoice('${_wEsc(cv.id)}')" class="icon-btn icon-btn-danger w-7 h-7 shrink-0" title="Sil">✕</button>
+            <button type="button" onclick="deleteClonedVoice('${_wEsc(cv.id)}')" class="icon-btn icon-btn-danger w-7 h-7 shrink-0" title="Delete">✕</button>
         </div>
     `).join("");
 }
@@ -1045,7 +1045,7 @@ function renderAudioGallery() {
     if (!box || typeof STATE === "undefined") return;
     const audios = (STATE.media || []).filter(m => m.type === "audio");
     if (!audios.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a]">Henüz üretilmiş ses/müzik yok.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a]">No generated audio or music yet.</div>`;
         return;
     }
     box.innerHTML = audios.slice(0, 24).map(m => {
@@ -1059,7 +1059,7 @@ function renderAudioGallery() {
             <audio controls src="${_wEsc(src)}" class="w-full h-9"></audio>
             <div class="flex items-center justify-between text-[10.5px] text-[#9aa0a6]">
                 <span class="truncate">${_wEsc(m.model || "")}</span>
-                <a href="${_wEsc(src)}" download class="text-[#a8c7fa] hover:underline shrink-0">İndir</a>
+                <a href="${_wEsc(src)}" download class="text-[#a8c7fa] hover:underline shrink-0">Download</a>
             </div>
         </div>`;
     }).join("");
@@ -1067,10 +1067,10 @@ function renderAudioGallery() {
 
 async function runAudioTts() {
     const text = (document.getElementById("audTtsText")?.value || "").trim();
-    if (!text) return alert("Seslendirilecek metni yazın.");
+    if (!text) return alert("Enter text to speak.");
     const btn = document.getElementById("audTtsRunBtn");
     const prev = btn ? btn.innerText : "";
-    if (btn) { btn.disabled = true; btn.innerText = "Üretiliyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Generating..."; }
     try {
         const res = await fetch("/api/audio/speech", {
             method: "POST",
@@ -1084,7 +1084,7 @@ async function runAudioTts() {
             })
         });
         const data = await res.json();
-        if (!res.ok || !data.success) return alert(data.error || "Ses üretilemedi.");
+        if (!res.ok || !data.success) return alert(data.error || "Could not generate speech.");
         if (data.media && typeof STATE !== "undefined") STATE.media.unshift(data.media);
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
@@ -1098,10 +1098,10 @@ async function runAudioTts() {
 async function runVoiceClone() {
     const fileInp = document.getElementById("audCloneFile");
     const nameInp = document.getElementById("audCloneName");
-    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Lütfen bir referans ses dosyası seçin.");
+    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Please select a reference audio file.");
     const btn = document.getElementById("audCloneRunBtn");
     const prev = btn ? btn.innerText : "";
-    if (btn) { btn.disabled = true; btn.innerText = "Klonlanıyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Cloning..."; }
     try {
         const fd = new FormData();
         fd.append("file", fileInp.files[0]);
@@ -1109,13 +1109,13 @@ async function runVoiceClone() {
         fd.append("model_id", document.getElementById("audCloneModelSelect")?.value || "");
         const res = await fetch("/api/audio/voices/clone", { method: "POST", body: fd });
         const data = await res.json();
-        if (!res.ok || !data.success) return alert(data.error || "Ses klonlanamadı.");
+        if (!res.ok || !data.success) return alert(data.error || "Could not clone voice.");
         if (typeof STATE !== "undefined") STATE.cloned_voices = data.cloned_voices || [];
         fileInp.value = "";
         if (nameInp) nameInp.value = "";
         renderClonedVoicesList();
         renderAudioStudioControls();
-        alert("Ses başarıyla klonlandı! Artık TTS seçicisinde kullanabilirsiniz.");
+        alert("Voice cloned! You can now use it in TTS.");
     } catch (e) {
         alert("Hata: " + e.message);
     } finally {
@@ -1124,7 +1124,7 @@ async function runVoiceClone() {
 }
 
 async function deleteClonedVoice(vid) {
-    if (!confirm("Bu klonlanmış sesi listeden kaldırmak istiyor musunuz?")) return;
+    if (!confirm("Remove this cloned voice from your list?")) return;
     try {
         const res = await fetch(`/api/audio/voices/cloned/${encodeURIComponent(vid)}`, { method: "DELETE" });
         const data = await res.json();
@@ -1138,7 +1138,7 @@ async function deleteClonedVoice(vid) {
 
 async function runAudioMusic() {
     const prompt = (document.getElementById("audMusicPrompt")?.value || "").trim();
-    if (!prompt) return alert("Müzik veya efekt açıklamasını yazın.");
+    if (!prompt) return alert("Describe the music or sound effect.");
     const btn = document.getElementById("audMusicRunBtn");
     const prev = btn ? btn.innerText : "";
     if (btn) { btn.disabled = true; btn.innerText = "Besteleniyor..."; }
@@ -1155,7 +1155,7 @@ async function runAudioMusic() {
             })
         });
         const data = await res.json();
-        if (!res.ok || !data.success) return alert(data.error || "Müzik üretilemedi.");
+        if (!res.ok || !data.success) return alert(data.error || "Could not generate music.");
         if (data.media && typeof STATE !== "undefined") STATE.media.unshift(data.media);
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
@@ -1168,10 +1168,10 @@ async function runAudioMusic() {
 
 async function runVoiceChanger() {
     const fileInp = document.getElementById("audVcFile");
-    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Ses dosyası seçin.");
+    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Select an audio file.");
     const btn = document.getElementById("audVcRunBtn");
     const prev = btn ? btn.innerText : "";
-    if (btn) { btn.disabled = true; btn.innerText = "Dönüştürülüyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Converting..."; }
     try {
         const fd = new FormData();
         fd.append("file", fileInp.files[0]);
@@ -1180,7 +1180,7 @@ async function runVoiceChanger() {
         fd.append("remove_background_noise", document.getElementById("audVcNoise")?.checked ? "true" : "false");
         const res = await fetch("/api/audio/voice-change", { method: "POST", body: fd });
         const data = await res.json();
-        if (!res.ok || !data.success) return alert(data.error || "Ses dönüştürülemedi.");
+        if (!res.ok || !data.success) return alert(data.error || "Could not convert audio.");
         if (data.media && typeof STATE !== "undefined") STATE.media.unshift(data.media);
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
@@ -1193,11 +1193,11 @@ async function runVoiceChanger() {
 
 async function runAudioTranscribe() {
     const fileInp = document.getElementById("audAsrFile");
-    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Deşifre edilecek ses dosyası seçin.");
+    if (!fileInp || !fileInp.files || !fileInp.files[0]) return alert("Select an audio file to transcribe.");
     const btn = document.getElementById("audAsrRunBtn");
     const outBox = document.getElementById("audAsrResultBox");
     const prev = btn ? btn.innerText : "";
-    if (btn) { btn.disabled = true; btn.innerText = "Deşifre Ediliyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Transcribing..."; }
     try {
         const fd = new FormData();
         fd.append("file", fileInp.files[0]);
@@ -1205,7 +1205,7 @@ async function runAudioTranscribe() {
         fd.append("timestamps", document.getElementById("audAsrTimestamps")?.checked ? "true" : "false");
         const res = await fetch("/api/audio/transcribe", { method: "POST", body: fd });
         const data = await res.json();
-        if (!res.ok || !data.success) return alert(data.error || "Ses çözümlenemedi.");
+        if (!res.ok || !data.success) return alert(data.error || "Could not transcribe audio.");
         if (outBox) {
             outBox.value = data.text || "";
             outBox.classList.remove("hidden");
@@ -1232,7 +1232,7 @@ async function toggleAstMicInput() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         // Fallback Web Speech API if MediaRecorder missing
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return alert("Tarayıcınız mikrofon kaydını desteklemiyor.");
+        if (!SR) return alert("Your browser does not support microphone dictation.");
         const rec = new SR();
         rec.lang = "tr-TR";
         btn.classList.add("text-rose-400", "animate-pulse");
@@ -1257,7 +1257,7 @@ async function toggleAstMicInput() {
             const blob = new Blob(_AST_MIC_CHUNKS, { type: "audio/webm" });
             if (blob.size < 200) return;
             const origTitle = btn.title;
-            btn.title = "Sese dökülüyor...";
+            btn.title = "Listening...";
             try {
                 const fd = new FormData();
                 fd.append("file", blob, "mic.webm");
@@ -1272,7 +1272,7 @@ async function toggleAstMicInput() {
                 }
                 if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
             } catch (e) {
-                alert("Ses deşifre hatası: " + e.message);
+                alert("Speech recognition error: " + e.message);
             } finally {
                 btn.title = origTitle;
             }
@@ -1280,7 +1280,7 @@ async function toggleAstMicInput() {
         _AST_MIC_RECORDER.start();
         btn.classList.add("text-rose-400", "animate-pulse");
     } catch (e) {
-        alert("Mikrofon izni alınamadı: " + e.message);
+        alert("Microphone permission denied: " + e.message);
     }
 }
 
@@ -1288,7 +1288,7 @@ async function speakAssistantMessage(msgIdx, btnEl) {
     const chat = typeof STATE !== "undefined" ? STATE.activeAstChat : null;
     if (!chat || !chat.messages || !chat.messages[msgIdx]) return;
     const raw = (typeof stripAstInternalTags === "function" ? stripAstInternalTags(chat.messages[msgIdx].content || "", false) : (chat.messages[msgIdx].content || ""));
-    const clean = raw.replace(/```[\s\S]*?```/g, " (kod bloğu) ").trim();
+    const clean = raw.replace(/```[\s\S]*?```/g, " (code block) ").trim();
     if (!clean) return;
 
     const orig = btnEl ? btnEl.innerHTML : "";
@@ -1307,7 +1307,7 @@ async function speakAssistantMessage(msgIdx, btnEl) {
         const aud = new Audio(data.audio.media_url);
         aud.play().catch(() => {});
     } catch (e) {
-        alert("Ses hatası: " + e.message);
+        alert("Audio error: " + e.message);
     } finally {
         if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = orig; }
     }
@@ -1315,10 +1315,10 @@ async function speakAssistantMessage(msgIdx, btnEl) {
 
 function exportActiveAstChat() {
     const chat = typeof STATE !== "undefined" ? STATE.activeAstChat : null;
-    if (!chat || !chat.messages || !chat.messages.length) return alert("Dışa aktarılacak sohbet mesajı yok.");
-    const lines = [`# ${chat.title || "Aethel Sohbet"}\n`];
+    if (!chat || !chat.messages || !chat.messages.length) return alert("No messages to export.");
+    const lines = [`# ${chat.title || "Aethel Chat"}\n`];
     chat.messages.forEach(m => {
-        lines.push(`## ${m.role === "user" ? "Kullanıcı" : "Aethel Asistan"}\n${m.content || ""}\n`);
+        lines.push(`## ${m.role === "user" ? "User" : "Aethel Assistant"}\n${m.content || ""}\n`);
     });
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
     const a = document.createElement("a");

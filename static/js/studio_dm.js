@@ -26,7 +26,7 @@ function renderDmGroups(list) {
 }
 function renderDmContacts(list) {
     const box = document.getElementById("dmContactsList");
-    if (!list.length) { box.innerHTML = `<p class="text-xs text-[#6c727a] p-2">Kullanıcı bulunamadı.</p>`; return; }
+    if (!list.length) { box.innerHTML = `<p class="text-xs text-[#6c727a] p-2">User bulunamadı.</p>`; return; }
     box.innerHTML = list.map(u => {
         if (STATE.user && u.username === STATE.user.username) return "";
         return `
@@ -36,7 +36,7 @@ function renderDmContacts(list) {
                     <span class="font-medium text-[13px] text-[#eceef1] truncate">${escapeHtml(u.persona_name)}</span>
                     <span class="text-[11px] text-[#9aa0a6]">@${escapeHtml(u.username)}</span>
                 </div>
-                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(u.last_message || 'Sohbet başlat')}</p>
+                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(u.last_message || 'Chat başlat')}</p>
             </div>
         </div>`;
     }).join("");
@@ -65,7 +65,7 @@ function selectDmGroup(groupId) {
     const grp = STATE.dm_groups.find(g => g.id === groupId);
     document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Grup";
     const sub = document.getElementById("activeDmSubtitle");
-    if (sub) sub.innerText = grp ? `Üyeler: ${(grp.members || []).join(", ")}` : "Grup Sohbeti";
+    if (sub) sub.innerText = grp ? `Üyeler: ${(grp.members || []).join(", ")}` : "Grup Chati";
     const delBtn = document.getElementById("deleteDmGroupBtn");
     if (delBtn) {
         if (grp && STATE.user && (grp.creator === STATE.user.username || STATE.user.role === "admin")) delBtn.classList.remove("hidden");
@@ -137,7 +137,7 @@ async function loadDmMessages() {
                     ? `<video src="${cleanMedia}" class="mt-2 w-full max-w-xs rounded-2xl border border-white/[0.08]" controls></video>`
                     : `<div class="relative mt-2 inline-block">
                         <img src="${cleanMedia}" onclick="openLightbox('${safeMedia}', 'image', '')" class="rounded-2xl max-h-60 w-full object-cover cursor-pointer border border-white/[0.08]">
-                        <button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'dm', sourceUrl:'${safeMedia}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Düzenle (Img2Img)">${ICON.wand}<span>Düzenle</span></button>
+                        <button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'dm', sourceUrl:'${safeMedia}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Görseli Edit (Img2Img)">${ICON.wand}<span>Edit</span></button>
                        </div>`) : "";
 
         return `<div class="flex ${isMine ? 'justify-end' : (isAi ? 'justify-center' : 'justify-start')} group">
@@ -146,7 +146,7 @@ async function loadDmMessages() {
                     <span class="font-medium ${isAi ? 'text-[#a8c7fa]' : 'text-[#c4c7c5]'}">${isAi ? 'Aethel' : '@' + escapeHtml(m.sender)}</span>
                     <div class="flex items-center gap-1">
                         <span>${m.timestamp}</span>
-                        ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Sil" aria-label="Sil">${ICON.trash}</button>` : ''}
+                        ${canDel ? `<button onclick="deleteDmMessage('${m.id}')" class="icon-btn icon-btn-danger w-6 h-6" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
                     </div>
                 </div>
                 <div class="text-[14.5px] leading-[1.6] text-[#eceef1]">${linkifySafeHtml(escapeHtml(m.content))}</div>
@@ -259,7 +259,7 @@ async function generateMedia(type) {
     const btn = document.getElementById(type === "image" ? "btnGenImg" : "btnGenVid");
     const originalText = btn.innerText;
     btn.disabled = true;
-    btn.innerText = "Üretiliyor...";
+    btn.innerText = "Generating...";
 
     try {
         const sourceMedia = type === "image" ? STATE.imgSourceMedia : STATE.vidSourceMedia;
@@ -345,11 +345,11 @@ function renderMediaGalleries() {
                     <p class="text-xs text-[#c4c7cc] truncate" title="${escapeHtml(m.prompt)}">${escapeHtml(m.prompt)}</p>
                     <div class="flex items-center justify-between gap-1">
                         <div class="flex items-center gap-1">
-                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Görseli Düzenle (img2img)" aria-label="img2img">${ICON.image}</button>
+                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'image', '')" class="icon-btn w-8 h-8" title="Görseli Edit (img2img)" aria-label="img2img">${ICON.image}</button>
                             <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoya Dönüştür (img2vid)" aria-label="img2vid">${ICON.video}</button>
                             <button onclick="openLightbox('${cleanUrl}', 'image', '${m.id}')" class="icon-btn w-8 h-8" title="Yakınlaştır / Önizle" aria-label="Önizle">${ICON.eye}</button>
                         </div>
-                        <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="İndir" aria-label="İndir">${ICON.download}</a>
+                        <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                     </div>
                 </div>
             </div>`;
@@ -370,10 +370,10 @@ function renderMediaGalleries() {
                     <p class="text-xs text-[#c4c7cc] truncate" title="${escapeHtml(m.prompt)}">${escapeHtml(m.prompt)}</p>
                     <div class="flex items-center justify-between gap-1">
                         <div class="flex items-center gap-1">
-                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoyu Düzenle (vid2vid)" aria-label="vid2vid">${ICON.video}</button>
+                            <button onclick="sendGalleryMediaToStudio('${cleanUrl}', 'video', '')" class="icon-btn w-8 h-8" title="Videoyu Edit (vid2vid)" aria-label="vid2vid">${ICON.video}</button>
                             <button onclick="openLightbox('${cleanUrl}', 'video', '${m.id}')" class="icon-btn w-8 h-8" title="Tam Ekran / Yakınlaştır" aria-label="Tam Ekran">${ICON.eye}</button>
                         </div>
-                        <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="İndir" aria-label="İndir">${ICON.download}</a>
+                        <a href="/api/media/download/${m.id}" download class="icon-btn w-8 h-8 text-[#eceef1]" title="Download" aria-label="Download">${ICON.download}</a>
                     </div>
                 </div>
             </div>`;
@@ -581,7 +581,7 @@ function encodeCharRefFile(input) {
 async function generateCharReferenceImage() {
     const promptVal = document.getElementById("cRefPrompt").value.trim() || document.getElementById("cPersonality").value.trim();
     if (!promptVal) return alert("Lütfen referans görünümünü açıklayın!");
-    const btn = document.getElementById("btnGenCharRef"); btn.disabled = true; btn.innerText = "Üretiliyor...";
+    const btn = document.getElementById("btnGenCharRef"); btn.disabled = true; btn.innerText = "Generating...";
     try {
         const res = await fetch("/api/media/generate", {
             method: "POST", headers: {"Content-Type": "application/json"},
@@ -617,7 +617,7 @@ function renderStudio() {
                 <span class="font-semibold text-[#eceef1] block truncate">${escapeHtml(t.name)}</span>
                 <span class="text-[11px] text-[#9aa0a6] uppercase tracking-wide">${escapeHtml(t.type)}</span>
             </div>
-            <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Modeli Sil" aria-label="Sil">${ICON.trash}</button>
+            <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Modeli Delete" aria-label="Delete">${ICON.trash}</button>
         </div>
     `).join("") || `<p class="text-xs text-[#6c727a]">Henüz eğitilmiş model yok.</p>`;
 }

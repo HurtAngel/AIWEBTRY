@@ -443,12 +443,9 @@ function renderHeader() {
     const mobBox = document.getElementById("userCreditsMobileBox");
     const quotaFill = document.getElementById("userQuotaBarFill");
     if (isAdmin) {
-        const balText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
-            ? `$${Number(STATE.venice_balance).toFixed(2)}`
-            : "Sınırsız";
-        document.getElementById("userCredits").innerText = balText;
-        document.getElementById("userCreditsMobile").innerText = balText;
-        if (deskLbl) deskLbl.innerText = "Yönetici · Venice";
+        document.getElementById("userCredits").innerText = "Unlimited";
+        document.getElementById("userCreditsMobile").innerText = "Admin";
+        if (deskLbl) deskLbl.innerText = "Admin · Aethel";
         if (quotaFill) {
             quotaFill.style.width = "100%";
             quotaFill.className = "h-full rounded-full bg-[#a8c7fa] transition-all duration-300";
@@ -458,7 +455,7 @@ function renderHeader() {
     } else {
         const q = STATE.quota || {};
         const remPct = Math.max(0, Math.min(100, Number(q.remaining_percent ?? 100)));
-        const remStr = remPct >= 99.99 ? "%100" : (remPct <= 0 ? "%0" : `%${(Math.floor(remPct * 10) / 10).toFixed(1)}`);
+        const remStr = remPct >= 99.99 ? "100%" : (remPct <= 0 ? "0%" : `${(Math.floor(remPct * 10) / 10).toFixed(1)}%`);
         const dPct = Math.max(0, Math.min(100, Number(q.daily_remaining_percent ?? remPct)));
         const wPct = Math.max(0, Math.min(100, Number(q.weekly_remaining_percent ?? remPct)));
         const planTitle = q.plan_name || "Aethel Free";
@@ -479,7 +476,7 @@ function renderHeader() {
             quotaFill.style.width = `${remPct}%`;
             quotaFill.className = `h-full rounded-full transition-all duration-300 ${barColor}`;
         }
-        const tip = `${planTitle} · Günlük Kalan: %${dPct.toFixed(1)} · Haftalık Kalan: %${wPct.toFixed(1)}`;
+        const tip = `${planTitle} · Daily: ${dPct.toFixed(1)}% · Weekly: ${wPct.toFixed(1)}%`;
         if (deskBox) {
             deskBox.title = tip;
             deskBox.className = "w-full px-3 py-2 rounded-xl bg-[#202226] hover:bg-[#2a2d33] border border-white/[0.08] hover:border-white/20 text-[#eceef1] text-xs font-medium flex flex-col gap-1.5 cursor-pointer transition";
@@ -517,10 +514,6 @@ function renderModels() {
         if (!el) return;
         const prev = el.value;
         el.innerHTML = list.map(m => {
-            if (isAdmin) {
-                const est = m.est_credits_per_1k || m.cost || 1;
-                return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (~${est} cr/1K)</option>`;
-            }
             const tier = m.tier_badge ? ` · ${m.tier_badge}` : "";
             return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${escapeHtml(tier)}</option>`;
         }).join("");
@@ -531,10 +524,6 @@ function renderModels() {
         if (!el) return;
         const prev = el.value;
         el.innerHTML = list.map(m => {
-            if (isAdmin) {
-                const c = useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
-                return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${c} cr)</option>`;
-            }
             const tier = m.tier_badge ? ` · ${m.tier_badge}` : "";
             return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${escapeHtml(tier)}</option>`;
         }).join("");
@@ -552,13 +541,13 @@ function renderModels() {
     const memTrn = STATE.trained_models.filter(t => t.type === "memory_pack");
 
     const imgTrnEl = document.getElementById("imgTrainedSelect");
-    if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (imgTrnEl) imgTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + imgTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
     const vidTrnEl = document.getElementById("vidTrainedSelect");
-    if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- LoRA Yok --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (vidTrnEl) vidTrnEl.innerHTML = `<option value="">-- No LoRA --</option>` + vidTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
     const cTrnEl = document.getElementById("cTrainedModel");
-    if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- Hafıza Paketi Yok --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (cTrnEl) cTrnEl.innerHTML = `<option value="">-- No Memory Pack --</option>` + memTrn.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
     syncModelPickerButtons();
     if (typeof populateAudioModelSelects === "function") populateAudioModelSelects();
     if (typeof upgradeAllNativeSelects === "function") upgradeAllNativeSelects(document);
@@ -567,34 +556,24 @@ function renderModels() {
 /* Custom Model Picker UI (Replaces Native Browser <select> Popups) */
 let MODEL_PICKER_CTX = null;
 const MODEL_PICKER_META = {
-    rpModelSelect: { type: "chat", title: "Roleplay Modeli", sub: "Roleplay oturumları için yapay zeka modelini seçin.", useEditCost: false },
-    astModelSelect: { type: "chat", title: "Asistan Modeli", sub: "Asistan, Kod, Akıl Yürütme ve Belgeler için modeli seçin.", useEditCost: false },
-    imgModelSelect: { type: "image", title: "Görsel Üretim Modeli", sub: "Görsel Stüdyo için model seçin.", useEditCost: false },
-    i2iModelSelect: { type: "image", title: "Görsel Düzenleme (Img2Img) Modeli", sub: "Sohbet içi görsel düzenleme için model seçin.", useEditCost: true },
-    vidModelSelect: { type: "video", title: "Video Üretim Modeli", sub: "Video Stüdyo için model seçin.", useEditCost: false }
+    rpModelSelect: { type: "chat", title: "Roleplay Model", sub: "Choose an active model for roleplay.", useEditCost: false },
+    astModelSelect: { type: "chat", title: "Assistant Model", sub: "Choose an active model for coding & research.", useEditCost: false },
+    imgModelSelect: { type: "image", title: "Image Model", sub: "Choose a model for image generation.", useEditCost: false },
+    i2iModelSelect: { type: "image", title: "Image Edit Model", sub: "Choose a model for in-chat image editing.", useEditCost: true },
+    vidModelSelect: { type: "video", title: "Video Model", sub: "Choose a model for video generation.", useEditCost: false }
 };
 
 function syncModelPickerButtons() {
-    const isAdmin = STATE.user && STATE.user.role === "admin";
     Object.keys(MODEL_PICKER_META).forEach(selId => {
         const sel = document.getElementById(selId);
         const lbl = document.getElementById(selId + "Label");
         if (!sel || !lbl) return;
         const m = (STATE.models || []).find(x => x.id === sel.value);
         if (!m) {
-            lbl.innerText = "Model Seç";
+            lbl.innerText = "Select Model";
             return;
         }
-        const meta = MODEL_PICKER_META[selId];
-        if (!isAdmin) {
-            lbl.innerText = m.name;
-        } else if (m.type === "chat") {
-            const est = m.est_credits_per_1k || m.cost || 1;
-            lbl.innerText = `${m.name} · ~${est} kr`;
-        } else {
-            const c = meta.useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
-            lbl.innerText = `${m.name} · ${c} kr`;
-        }
+        lbl.innerText = m.name;
     });
 }
 
@@ -628,7 +607,6 @@ function renderModelPickerList() {
     if (!MODEL_PICKER_CTX) return;
     const box = document.getElementById("modelPickerList");
     if (!box) return;
-    const isAdmin = STATE.user && STATE.user.role === "admin";
     const sel = document.getElementById(MODEL_PICKER_CTX.selectId);
     const activeId = sel ? sel.value : "";
     const q = (document.getElementById("modelPickerSearch")?.value || "").trim().toLowerCase();
@@ -637,12 +615,11 @@ function renderModelPickerList() {
         if (!q) return true;
         const matchName = (m.name || "").toLowerCase().includes(q);
         const matchDesc = (m.short_desc || "").toLowerCase().includes(q);
-        const matchId = isAdmin && (m.api_model_id || "").toLowerCase().includes(q);
-        return matchName || matchDesc || matchId;
+        return matchName || matchDesc;
     }).sort((a, b) => (Number(a.sort_order ?? 100) - Number(b.sort_order ?? 100)) || String(a.name || "").localeCompare(String(b.name || "")));
 
     if (!list.length) {
-        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">Eşleşen aktif model yok. Admin panelinden model ekleyebilirsiniz.</div>`;
+        box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">No matching active models. Add models in Admin.</div>`;
         return;
     }
 
@@ -654,22 +631,8 @@ function renderModelPickerList() {
         const tagsHtml = (tags.length || m.license_notice)
             ? `<div class="flex flex-wrap gap-1 mt-1.5">${noticeTag}${tags.map(t => `<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10px] font-medium text-[#c4c7c5]">${escapeHtml(t)}</span>`).join("")}</div>`
             : "";
-        let priceMain = "";
-        let priceSub = "";
-        if (!isAdmin) {
-            priceMain = m.tier_badge || (m.is_proprietary_external ? "Harici" : "Aethel");
-            priceSub = (m.capabilities && m.capabilities.supportsReasoning) ? "Akıl Yürütme" : "Dahil";
-        } else if (m.type === "chat") {
-            const est = m.est_credits_per_1k || m.cost || 1;
-            const inK = m.credits_per_1k_input || est;
-            const outK = m.credits_per_1k_output || est;
-            priceMain = `~${est} cr/1K`;
-            priceSub = `In ${inK} · Out ${outK}`;
-        } else {
-            const c = MODEL_PICKER_CTX.useEditCost ? (m.edit_cost || m.cost || 1) : (m.cost || 1);
-            priceMain = `${c} cr`;
-            priceSub = MODEL_PICKER_CTX.useEditCost ? "per edit" : "per unit";
-        }
+        const tierBadge = m.tier_badge || "Aethel";
+        const capSub = (m.capabilities && m.capabilities.supportsReasoning) ? "Reasoning" : "Included";
         const safeId = escapeHtml(m.id).replace(/'/g, "\\'");
         return `
         <button type="button" onclick="selectModelFromPicker('${safeId}')" class="w-full text-left p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 cursor-pointer ${isSelected ? 'bg-[#a8c7fa]/10 border-[#a8c7fa]/45' : 'bg-[#131417] hover:bg-[#1c1e23] border-white/[0.07] hover:border-white/[0.15]'}">
@@ -682,8 +645,8 @@ function renderModelPickerList() {
                 ${tagsHtml}
             </div>
             <div class="text-right shrink-0">
-                <div class="text-xs font-semibold font-mono tabular-nums ${isSelected ? 'text-[#a8c7fa]' : 'text-[#eceef1]'}">${escapeHtml(priceMain)}</div>
-                <div class="text-[10px] text-[#9aa0a6] tabular-nums mt-0.5">${escapeHtml(priceSub)}</div>
+                <div class="text-xs font-semibold ${isSelected ? 'text-[#a8c7fa]' : 'text-[#eceef1]'}">${escapeHtml(tierBadge)}</div>
+                <div class="text-[10px] text-[#9aa0a6] mt-0.5">${escapeHtml(capSub)}</div>
             </div>
         </button>`;
     };
@@ -698,7 +661,7 @@ function renderModelPickerList() {
         html += `
         <div class="pt-2 mt-2 border-t border-white/[0.08]">
             <button type="button" onclick="toggleLegacyModelsSection()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#181a1f] hover:bg-[#22252c] border border-white/[0.08] text-xs font-semibold text-[#c4c7c5] cursor-pointer transition">
-                <span>Eski Modeller (${legacyModels.length})</span>
+                <span>Legacy Models (${legacyModels.length})</span>
                 <svg id="legacyModelsChev" class="w-4 h-4 text-[#9aa0a6] transition-transform duration-200" style="transform: ${expandLegacy ? 'rotate(180deg)' : 'rotate(0deg)'};" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div id="legacyModelsDropdownList" class="${expandLegacy ? '' : 'hidden'} space-y-2 mt-2">
@@ -742,7 +705,7 @@ function switchAuthMode(mode) {
     if (regBtn) regBtn.className = `py-2 rounded-xl text-xs transition ${isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
     if (notice) notice.classList.toggle("hidden", !isReg);
     if (footer) footer.classList.toggle("hidden", isReg);
-    if (submitBtn) submitBtn.innerText = isReg ? "Hesap Oluştur" : "Giriş Yap";
+    if (submitBtn) submitBtn.innerText = isReg ? "Create Account" : "Sign In";
 }
 
 function readLocalPreferences() {
@@ -917,7 +880,7 @@ async function submitPasswordReset() {
     }
 }
 
-function openRecoveryKeyModal(keyValue, titleText = "Kurtarma Anahtarınızı Kaydedin") {
+function openRecoveryKeyModal(keyValue, titleText = "Recovery Keynızı Kaydedin") {
     const modal = document.getElementById("recoveryKeyModal");
     if (!modal) return;
     document.getElementById("recoveryKeyModalTitle").innerText = titleText;
@@ -953,11 +916,11 @@ async function generateMissingRecoveryKey() {
             STATE.user.needs_recovery_key = false;
             STATE.user.has_recovery_key = true;
         }
-        openRecoveryKeyModal(data.recovery_key, "Tek Kullanımlık Kurtarma Anahtarınızı Kaydedin");
+        openRecoveryKeyModal(data.recovery_key, "Tek Kullanımlık Recovery Keynızı Kaydedin");
     } catch (e) {
         alert("Hata: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Kurtarma Anahtarı Oluştur"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Recovery Key Oluştur"; }
     }
 }
 
@@ -967,7 +930,7 @@ function copyRecoveryKey(btnEl) {
     copyTextToClipboard(val, null);
     if (btnEl) {
         const prev = btnEl.innerText;
-        btnEl.innerText = "Kopyalandı";
+        btnEl.innerText = "Copyndı";
         setTimeout(() => { btnEl.innerText = prev; }, 1600);
     }
 }
@@ -988,80 +951,13 @@ function getActiveModelCostText() {
     else if (STATE.activeTab === "video") selId = "vidModelSelect";
     const mid = document.getElementById(selId)?.value;
     const m = (STATE.models || []).find(x => x.id === mid);
-    if (!m) return "Model seçin";
-    if (!STATE.user || STATE.user.role !== "admin") return m.name;
-    if (m.type === "chat") {
-        const inK = m.credits_per_1k_input || m.est_credits_per_1k || m.cost || 1;
-        const outK = m.credits_per_1k_output || m.est_credits_per_1k || m.cost || 1;
-        return `${m.name}: ~${m.est_credits_per_1k || m.cost} kr/1K (Giriş ${inK} · Çıkış ${outK})`;
-    }
-    return `${m.name}: ${m.cost || 1} kr / birim`;
+    return m ? m.name : "";
 }
 
 async function openCreditPopover() {
     if (!STATE.user) return;
-    if (STATE.user.role !== "admin" && typeof openSubscriptionModal === "function") {
+    if (typeof openSubscriptionModal === "function") {
         return openSubscriptionModal();
-    }
-    const modal = document.getElementById("creditPopoverModal");
-    const balEl = document.getElementById("creditPopBalance");
-    const costEl = document.getElementById("creditPopActiveCost");
-    const txEl = document.getElementById("creditPopTxList");
-    const subEl = document.getElementById("creditPopSub");
-    if (!modal) return;
-
-    costEl.innerText = getActiveModelCostText();
-    if (STATE.user.role === "admin") {
-        balEl.innerText = "Sınırsız (Yönetici)";
-        subEl.innerText = (STATE.venice_balance !== null && STATE.venice_balance !== undefined)
-            ? `Venice Bakiyesi: $${Number(STATE.venice_balance).toFixed(2)}`
-            : "Yönetici sınırsız kullanım";
-    } else {
-        balEl.innerText = `${Number(STATE.user.credits || 0).toLocaleString()} kr`;
-        subEl.innerText = "Gerçek zamanlı token ve medya kullanımı";
-    }
-    txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Son kullanımlar yükleniyor...</div>`;
-    modal.classList.remove("hidden");
-    modal.classList.add("flex");
-
-    try {
-        const res = await fetch("/api/user/credit-summary?t=" + Date.now(), { cache: "no-store" });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (data.is_admin) {
-                STATE.venice_balance = data.venice_balance;
-                balEl.innerText = "Sınırsız (Yönetici)";
-                if (data.venice_balance !== null && data.venice_balance !== undefined) {
-                    subEl.innerText = `Venice Bakiyesi: $${Number(data.venice_balance).toFixed(2)}`;
-                }
-            } else {
-                STATE.user.credits = data.credits;
-                balEl.innerText = `${Number(data.credits || 0).toLocaleString()} kr`;
-                renderHeader();
-            }
-            const txs = data.recent_transactions || [];
-            if (!txs.length) {
-                txEl.innerHTML = `<div class="text-xs text-[#6c727a] p-2">Henüz işlem yok.</div>`;
-            } else {
-                txEl.innerHTML = txs.map(t => {
-                    const inTok = t.input_tokens || t.prompt_tokens || 0;
-                    const outTok = t.output_tokens || t.completion_tokens || 0;
-                    const detail = t.media_count
-                        ? `${t.media_count} medya`
-                        : `${inTok} giriş / ${outTok} çıkış tok`;
-                    return `
-                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#131417] border border-white/[0.06] text-xs">
-                        <div class="min-w-0">
-                            <div class="font-medium text-[#eceef1] truncate">${escapeHtml(t.model || t.action || 'Kullanım')}</div>
-                            <div class="text-[10.5px] text-[#9aa0a6]">${escapeHtml(detail)} · ${escapeHtml(t.timestamp || '')}</div>
-                        </div>
-                        <span class="font-mono font-semibold text-[#a8c7fa] shrink-0">-${Number(t.credits_charged || 0).toLocaleString()} kr</span>
-                    </div>`;
-                }).join("");
-            }
-        }
-    } catch (e) {
-        txEl.innerHTML = `<div class="text-xs text-[#f28b82] p-2">İşlemler yüklenemedi.</div>`;
     }
 }
 
@@ -1103,7 +999,7 @@ async function submitImg2ImgModal() {
     const strength = parseFloat(document.getElementById("i2iStrength")?.value || "0.65");
     const model_id = document.getElementById("i2iModelSelect")?.value || "";
     const btn = document.getElementById("i2iSubmitBtn");
-    if (btn) { btn.disabled = true; btn.innerText = "Düzenleniyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Editniyor..."; }
 
     try {
         if (I2I_CTX.scope === "ast") {
@@ -1155,9 +1051,9 @@ async function submitImg2ImgModal() {
             closeImg2ImgModal();
         }
     } catch (e) {
-        alert("Bağlantı hatası: " + e.message);
+        alert("Connection error: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Düzenlemeyi Uygula"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Editmeyi Uygula"; }
     }
 }
 
@@ -1207,7 +1103,7 @@ async function submitAuth(mode) {
     if (regRecoveryKey) STATE._recoveryKeyPrompted = true;
     await loadInit();
     if (regRecoveryKey) {
-        openRecoveryKeyModal(regRecoveryKey, "Kayıt Tamamlandı — Kurtarma Anahtarını Kaydedin");
+        openRecoveryKeyModal(regRecoveryKey, "Kayıt Completed — Recovery Keynı Kaydedin");
     }
 }
 async function logout() {
@@ -1367,7 +1263,7 @@ function updateSaveDataBadge(enabled) {
     if (!badge) return;
     if (enabled) {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300";
-        badge.innerText = "Veri kaydetme açık. Sohbetleriniz ve oturum dosyalarınız oturumlar arasında korunur.";
+        badge.innerText = "Veri kaydetme açık. Chatleriniz ve oturum dosyalarınız oturumlar arasında korunur.";
     } else {
         badge.className = "text-[11px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200";
         badge.innerText = "Uyarı: Veri kaydetme KAPALI. Uygulamayı kapattığınızda tüm etkinlik verileriniz kalıcı olarak silinir.";
@@ -1415,10 +1311,10 @@ function updateAstMemoryCounterUI() {
     }
     if (warn) {
         if (len >= 1000) {
-            warn.innerText = "Kişisel hafıza tamamen doldu (1000/1000)! Yeni bilgiler eklenebilmesi için gereksiz satırları kısaltın.";
+            warn.innerText = "Personal memory is full (1000/1000)! Trim older notes to make room.";
             warn.classList.remove("hidden");
         } else if (len >= 900) {
-            warn.innerText = `Kişisel hafıza dolmak üzere (${len}/1000 karakter).`;
+            warn.innerText = `Personal memory nearly full (${len}/1000 karakter).`;
             warn.classList.remove("hidden");
         } else {
             warn.classList.add("hidden");
@@ -1436,7 +1332,7 @@ function clearAstPersonalMemory() {
 
 async function saveUserSettings() {
     const btn = document.getElementById("setSaveBtn");
-    if (btn) { btn.disabled = true; btn.innerText = "Kaydediliyor..."; }
+    if (btn) { btn.disabled = true; btn.innerText = "Saving..."; }
     try {
         const memContentEl = document.getElementById("setAstMemoryContent");
         const payload = {
@@ -1464,7 +1360,7 @@ async function saveUserSettings() {
             body: JSON.stringify(payload)
         });
         const data = await res.json();
-        if (!res.ok || data.error) return alert(data.error || "Ayarlar kaydedilemedi.");
+        if (!res.ok || data.error) return alert(data.error || "Could not save settings.");
         if (data.user) STATE.user = data.user;
         if (document.getElementById("imgRatio") && payload.default_aspect_ratio) {
             document.getElementById("imgRatio").value = payload.default_aspect_ratio;
@@ -1479,14 +1375,14 @@ async function saveUserSettings() {
         renderHeader();
         loadDmContacts();
     } catch (e) {
-        alert("Ayarlar kaydedilirken hata: " + e.message);
+        alert("Error saving settings: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Ayarları Kaydet"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Save Settings"; }
     }
 }
 
 async function clearUserActivityNow() {
-    if (!confirm("Tüm Roleplay sohbetlerinizi, Asistan geçmişinizi ve üretilen medyalarınızı kalıcı olarak silmek istiyor musunuz?")) return;
+    if (!confirm("Permanently delete all your Roleplay chats, Assistant history, and generated media?")) return;
     const res = await fetch("/api/user/clear-activity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1532,21 +1428,12 @@ async function refreshCreditsAndState(force = false) {
         if (!res.ok) return;
         const data = await res.json();
         if (!data || !data.success) return;
-        if (data.is_admin) {
-            STATE.venice_balance = data.venice_balance;
-        } else if (data.credits !== undefined) {
-            STATE.user.credits = data.credits;
+        if (data.quota) {
+            STATE.quota = data.quota;
         }
         renderHeader();
-        const modal = document.getElementById("creditPopoverModal");
-        if (modal && !modal.classList.contains("hidden")) {
-            const balEl = document.getElementById("creditPopBalance");
-            if (balEl && !data.is_admin && data.credits !== undefined) {
-                balEl.innerText = `${Number(data.credits || 0).toLocaleString()} cr`;
-            }
-        }
     } catch (_) {
-        // Silent retry on next visibility/focus tick
+        // Deleteent retry on next visibility/focus tick
     } finally {
         _creditRefreshInFlight = false;
     }

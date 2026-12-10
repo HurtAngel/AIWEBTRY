@@ -177,12 +177,12 @@
     <!-- HEADER -->
     <header class="panel-surface min-h-[64px] px-4 lg:px-6 py-2 flex items-center justify-between gap-3 sticky top-0 z-30 border-x-0 border-t-0">
         <div class="flex items-center gap-3 min-w-0">
-            <button type="button" onclick="backToMainApp()" class="icon-btn w-9 h-9 shrink-0" title="Uygulamaya Dön" aria-label="Uygulamaya Dön">
+            <button type="button" onclick="backToMainApp()" class="icon-btn w-9 h-9 shrink-0" title="Back to App" aria-label="Back to App">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="5" y1="12" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
             </button>
             <div class="min-w-0">
-                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">Aethel // Yönetici Paneli</h1>
-                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">Fiyatlandırma ve Yapay Zeka Eşitleme, Kullanım Kayıtları, Kullanıcılar, Anahtarlar ve Yedekler</p>
+                <h1 class="font-semibold text-sm lg:text-[15px] text-[#eceef1] truncate">Aethel // Admin Panel</h1>
+                <p class="text-[11px] text-[#9aa0a6] hidden sm:block truncate">Fiyatlandırma ve Yapay Zeka Eşitleme, Kullanım Kayıtları, Userlar, Anahtarlar ve Yedekler</p>
             </div>
         </div>
 
@@ -198,7 +198,7 @@
                 <span class="text-[#9aa0a6]">RAM</span>
                 <span><span id="ramBadge">0</span> / 512 MB</span>
             </div>
-            <button onclick="loadAdmin()" class="icon-btn w-8 h-8" title="Yenile" aria-label="Yenile">
+            <button onclick="loadAdmin()" class="icon-btn w-8 h-8" title="Refresh" aria-label="Refresh">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
             </button>
         </div>
@@ -212,7 +212,7 @@
             <button onclick="switchAdminSection('agent')" id="admTab_agent" class="admin-tab">Yönlendirme &amp; Sansürsüzlük</button>
             <button onclick="switchAdminSection('ai')" id="admTab_ai" class="admin-tab">Yönetici AI (Haiku 5.5)</button>
             <button onclick="switchAdminSection('logs')" id="admTab_logs" class="admin-tab">Kullanım Kayıtları</button>
-            <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Kullanıcılar ve Erişim Anahtarları</button>
+            <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Userlar ve Erişim Anahtarları</button>
             <button onclick="switchAdminSection('system')" id="admTab_system" class="admin-tab">Sistem, RAM ve Yedekler</button>
         </div>
     </div>
@@ -236,7 +236,7 @@
                         <button onclick="auditVenicePricing(false)" id="btnAuditPricing" class="px-4 py-2.5 rounded-2xl btn-surface text-xs font-semibold">Karşılaştır &amp; Denetle</button>
                         <button id="btnVeniceSync" onclick="syncVenicePricingNow()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs flex items-center gap-2">
                             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-                            <span>Fiyatları Venice’ten Şimdi Eşitle</span>
+                            <span>Sync Pricing Now</span>
                         </button>
                     </div>
                 </div>
@@ -279,50 +279,50 @@
             <section class="panel-surface rounded-3xl p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Yapay Zeka Model Havuzu ve Canlı Maliyetler</h2>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">AI Model Pool & Live Pricing</h2>
                         <p class="text-[11px] text-[#9aa0a6] mt-0.5">Yeni eklenen modeller varsayılan olarak pasiftir. Açık ağırlıklı yerel modeller lisans notuyla Aethel adıyla sunulabilir; harici ticari modeller orijinal adıyla kalır.</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5">
-                        <button type="button" onclick="applyWhitelabelModels()" class="px-3 py-1.5 rounded-xl bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/30 text-[#a8c7fa] text-xs font-semibold cursor-pointer">Aethel White-Label Uygula</button>
-                        <button type="button" onclick="bulkToggleModels(false)" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-medium cursor-pointer">Tümünü Pasif Yap</button>
-                        <button type="button" onclick="bulkToggleModels(true)" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Tümünü Aktif Yap</button>
-                        <button type="button" onclick="clearAllModels()" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-xs font-semibold cursor-pointer">Tüm Modelleri Sil</button>
-                        <button type="button" onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Formu Temizle</button>
+                        <button type="button" onclick="applyWhitelabelModels()" class="px-3 py-1.5 rounded-xl bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/30 text-[#a8c7fa] text-xs font-semibold cursor-pointer">Apply Aethel White-Label</button>
+                        <button type="button" onclick="bulkToggleModels(false)" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-medium cursor-pointer">Disable All</button>
+                        <button type="button" onclick="bulkToggleModels(true)" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Enable All</button>
+                        <button type="button" onclick="clearAllModels()" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-xs font-semibold cursor-pointer">Tüm Modelleri Delete</button>
+                        <button type="button" onclick="resetModelForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Clear Form</button>
                     </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                    <input id="mName" type="text" placeholder="Görünen Ad (ör: AethMind v1)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="mName" type="text" placeholder="Display Name (ör: AethMind v1)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="mApiId" type="text" placeholder="Venice API Model ID" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="mType" class="rounded-xl px-3 py-2 text-xs">
-                        <option value="chat">Sohbet / Asistan / RP</option>
+                        <option value="chat">Chat / Asistan / RP</option>
                         <option value="image">Görsel Modeli</option>
                         <option value="video">Video Modeli</option>
-                        <option value="tts">Seslendirme (TTS)</option>
+                        <option value="tts">Text-to-Speech (TTS)</option>
                         <option value="asr">Konuşma Tanıma (STT/ASR)</option>
-                        <option value="music">Müzik &amp; Ses Efekti</option>
+                        <option value="music">Music &amp; SFX</option>
                     </select>
                     <input id="mEndpoint" type="text" placeholder="Özel Uç Nokta (Opsiyonel)" class="rounded-xl px-3 py-2 text-xs">
-                    <input id="mShortDesc" type="text" maxlength="200" placeholder="Kısa Görev Açıklaması (ör: Derin analiz ve zorlu işler)" class="sm:col-span-2 rounded-xl px-3 py-2 text-xs">
+                    <input id="mShortDesc" type="text" maxlength="200" placeholder="Short description..." class="sm:col-span-2 rounded-xl px-3 py-2 text-xs">
                     <input id="mSortOrder" type="number" value="10" placeholder="Sıra (1, 2, 3...)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer" title="İşaretlenirse kullanıcı seçim ekranında en alttaki 'Eski Modeller' açılır sekmesinde yer alır">
                         <input id="mIsLegacy" type="checkbox" class="accent-[#a8c7fa]">
-                        <span>Eski Model (Açılır Sekmede)</span>
+                        <span>Legacy Model (Dropdown)</span>
                     </label>
                     <input id="mInUsd" type="number" step="0.0001" placeholder="Giriş USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mOutUsd" type="number" step="0.0001" placeholder="Çıkış USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mUnitUsd" type="number" step="0.0001" placeholder="Birim USD (Görsel/Video/Ses)" class="rounded-xl px-3 py-2 text-xs font-mono">
-                    <input id="mEditUsd" type="number" step="0.0001" placeholder="Img2Img Düzenleme USD" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mEditUsd" type="number" step="0.0001" placeholder="Img2Img Editme USD" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mCost" type="number" placeholder="Yedek Kredi Maliyeti" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
                         <input id="mManualOverride" type="checkbox" class="accent-[#a8c7fa]">
-                        <span>Manuel Sabit Kilidi</span>
+                        <span>Manual Lock</span>
                     </label>
                     <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
                         <input id="mActive" type="checkbox" checked class="accent-[#a8c7fa]">
-                        <span>Aktif</span>
+                        <span>Active</span>
                     </label>
-                    <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Model Ekle / Güncelle</button>
+                    <button onclick="saveModel()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3">Save Model</button>
                 </div>
 
                 <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
@@ -330,10 +330,10 @@
                         <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
                             <tr>
                                 <th class="py-2.5 px-3 font-medium">Model ID</th>
-                                <th class="py-2.5 px-3 font-medium">Görünen Ad</th>
+                                <th class="py-2.5 px-3 font-medium">Display Name</th>
                                 <th class="py-2.5 px-3 font-medium">Tür</th>
                                 <th class="py-2.5 px-3 font-medium">Ham USD Maliyeti</th>
-                                <th class="py-2.5 px-3 font-medium">Kullanıcı Kredi Bedeli</th>
+                                <th class="py-2.5 px-3 font-medium">User Kredi Bedeli</th>
                                 <th class="py-2.5 px-3 font-medium">Sabit</th>
                                 <th class="py-2.5 px-3 font-medium">Durum</th>
                                 <th class="py-2.5 px-3 font-medium text-right">İşlemler</th>
@@ -353,7 +353,7 @@
                         <h2 class="font-semibold text-[15px] text-[#eceef1]">Ajan Modu, Medya ve Sansürsüz Yedek Zinciri</h2>
                         <p class="text-xs text-[#9aa0a6] mt-0.5">Dinamik ajan adım sınırlarını, filtre/reddetme yargıç modelini, sıralı sansürsüz yedek zincirini ve asistan medya modellerini yapılandırın.</p>
                     </div>
-                    <button onclick="savePricingConfig()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs shrink-0">Ajan ve Sansürsüzlük Ayarlarını Kaydet</button>
+                    <button onclick="savePricingConfig()" class="px-4 py-2.5 rounded-2xl btn-primary font-semibold text-xs shrink-0">Ajan ve Sansürsüzlük Ayarlarını Save</button>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.07]">
@@ -392,7 +392,7 @@
                 <div class="rounded-2xl bg-[#131417] border border-white/[0.07] p-3.5 space-y-2">
                     <div class="flex items-center justify-between text-[11px] text-[#9aa0a6]">
                         <span class="font-semibold text-[#eceef1]">Sıralı Sansürsüz Yedek Zinciri (Filtre Tespitinde #1, #2, ... Denenir)</span>
-                        <span>Sıralamak için &lt; &gt;, kaldırmak için &times; kullanın ve Kaydet'e tıklayın</span>
+                        <span>Sıralamak için &lt; &gt;, kaldırmak için &times; kullanın ve Save'e tıklayın</span>
                     </div>
                     <div id="cfgUncensoredChainList" class="flex flex-wrap gap-2"></div>
                 </div>
@@ -414,7 +414,7 @@
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-2.5">
-                    <input id="admAiInput" type="text" placeholder="Örn: Agent adım sınırını 12 yap, gemma-4-uncensored modelini 1. sıraya koy..." onkeydown="if(event.key==='Enter') sendAdminAssistantCommand()" class="flex-1 rounded-2xl px-4 py-3 text-xs">
+                    <input id="admAiInput" type="text" placeholder="e.g. Set agent max steps to 12..." onkeydown="if(event.key==='Enter') sendAdminAssistantCommand()" class="flex-1 rounded-2xl px-4 py-3 text-xs">
                     <button type="button" id="admAiSendBtn" onclick="sendAdminAssistantCommand()" class="px-5 py-3 rounded-2xl btn-primary font-semibold text-xs shrink-0">Haiku 5.5 ile Çalıştır</button>
                 </div>
 
@@ -428,11 +428,11 @@
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                         <h2 class="font-semibold text-[15px] text-[#eceef1]">Token ve Medya Kullanım Kayıtları</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Kullanıcı bazında gerçek token sayıları, medya birimleri, düşülen krediler ve ham USD sağlayıcı maliyeti denetim günlüğü.</p>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">User bazında gerçek token sayıları, medya birimleri, düşülen krediler ve ham USD sağlayıcı maliyeti denetim günlüğü.</p>
                     </div>
                     <div class="flex items-center gap-2">
-                        <input id="usageLogFilter" type="text" placeholder="Kullanıcı adına göre filtrele..." oninput="renderUsageLogs()" class="rounded-xl px-3 py-2 text-xs w-48">
-                        <button onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium">Yenile</button>
+                        <input id="usageLogFilter" type="text" placeholder="User adına göre filtrele..." oninput="renderUsageLogs()" class="rounded-xl px-3 py-2 text-xs w-48">
+                        <button onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium">Refresh</button>
                     </div>
                 </div>
 
@@ -441,7 +441,7 @@
                         <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
                             <tr>
                                 <th class="py-2.5 px-3 font-medium">Tarih</th>
-                                <th class="py-2.5 px-3 font-medium">Kullanıcı</th>
+                                <th class="py-2.5 px-3 font-medium">User</th>
                                 <th class="py-2.5 px-3 font-medium">Model</th>
                                 <th class="py-2.5 px-3 font-medium">Kullanım</th>
                                 <th class="py-2.5 px-3 font-medium">Kredi</th>
@@ -458,11 +458,11 @@
         <div id="admSec_users" class="hidden space-y-5">
             <section class="panel-surface rounded-3xl p-5 space-y-4">
                 <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Kullanıcılar, Roller, Krediler ve Güvenlik</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Tüm parolalar ve kurtarma anahtarları tek yönlü bcrypt özetlidir. Düzenlerken mevcut parolayı korumak için boş bırakın.</p>
+                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Userlar, Roller, Krediler ve Güvenlik</h2>
+                    <p class="text-xs text-[#9aa0a6] mt-0.5">Tüm parolalar ve kurtarma anahtarları tek yönlü bcrypt özetlidir. Editrken mevcut parolayı korumak için boş bırakın.</p>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
-                    <input id="uName" type="text" placeholder="Kullanıcı Adı" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uName" type="text" placeholder="Username" class="rounded-xl px-3 py-2 text-xs">
                     <input id="uPass" type="password" placeholder="Yeni Parola (ops.)" class="rounded-xl px-3 py-2 text-xs">
                     <select id="uRole" class="rounded-xl px-3 py-2 text-xs">
                         <option value="user">Standart</option>
@@ -474,7 +474,7 @@
                     <input id="uTrainLimit" type="number" placeholder="Eğitim Limiti" class="rounded-xl px-3 py-2 text-xs">
                     <input id="uModels" type="text" placeholder="İzinli Modeller (*)" class="rounded-xl px-3 py-2 text-xs">
                 </div>
-                <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Kullanıcı Oluştur / Güncelle</button>
+                <button onclick="saveUser()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">User Oluştur / Güncelle</button>
 
                 <div id="usersList" class="space-y-2"></div>
             </section>
@@ -514,7 +514,7 @@
                 <div class="panel-surface rounded-3xl p-5 space-y-4">
                     <div>
                         <h2 class="font-semibold text-[15px] text-[#eceef1]">Sistem ve Metin JSON Yedeği</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-1">Kullanıcıları (yalnızca şifreli parolalar), karakterleri, sohbetleri, modelleri ve ayarları dışa aktarın veya geri yükleyin.</p>
+                        <p class="text-xs text-[#9aa0a6] mt-1">Userları (yalnızca şifreli parolalar), karakterleri, sohbetleri, modelleri ve ayarları dışa aktarın veya geri yükleyin.</p>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
                         <a href="/api/admin/db/export" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl btn-primary font-semibold text-xs">
@@ -560,11 +560,11 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 class="font-semibold text-[15px] text-[#eceef1]">Canlı RAM ve Medya Yöneticisi</h2>
-                            <p class="text-xs text-[#9aa0a6] mt-0.5">Sohbet kayıtlarını veya üretilen medyaları tek tek inceleyin ve silin.</p>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Chat kayıtlarını veya üretilen medyaları tek tek inceleyin ve silin.</p>
                         </div>
                         <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5">
                             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                            <span>Tüm Medyayı Sil</span>
+                            <span>Tüm Medyayı Delete</span>
                         </button>
                     </div>
                     <div id="ramItemsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
@@ -577,7 +577,7 @@
                         <h2 class="font-semibold text-[15px] text-[#eceef1]">Dinamik Sistem Ayarları</h2>
                         <p class="text-xs text-[#9aa0a6] mt-0.5">API anahtarlarını (venice_api_key, firecrawl_api_key), hafıza sınırlarını, arayüz etiketlerini ve sistem istemlerini anlık düzenleyin.</p>
                     </div>
-                    <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Tüm Ayarları Kaydet</button>
+                    <button onclick="saveAllSettings()" class="px-5 py-2.5 rounded-2xl btn-primary font-semibold text-xs">Tüm Save Settings</button>
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-2 bg-[#141518] border border-white/[0.06] p-3 rounded-2xl">
@@ -595,10 +595,10 @@
             <section class="panel-surface rounded-3xl p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Abonelik Paketleri ve Görünmez Token Bütçeleri</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Kullanıcılar yalnızca paket adını ve kalan kullanım (%) barını görür; gerçek API/USD limiti arkada gizli bütçe olarak denetlenir.</p>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Subscription Plans & Hidden Token Budgets</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Userlar yalnızca paket adını ve kalan kullanım (%) barını görür; gerçek API/USD limiti arkada gizli bütçe olarak denetlenir.</p>
                     </div>
-                    <button type="button" onclick="resetPlanForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">Yeni Plan / Temizle</button>
+                    <button type="button" onclick="resetPlanForm()" class="px-3 py-1.5 rounded-xl btn-surface text-xs cursor-pointer">New Plan / Clear</button>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
@@ -612,22 +612,22 @@
                     <input id="planWeeklyCredits" type="number" step="1" min="1" oninput="syncPlanLimitFields('weekly', 'credits')" placeholder="Haftalık Limit (Kredi)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="planBudgetUsd" type="number" step="0.05" min="0.05" placeholder="Aylık Üst Bütçe (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="planMaxReasoning" class="rounded-xl px-3 py-2 text-xs" data-title="Maks. Akıl Yürütme Seviyesi">
-                        <option value="1">Seviye 1 · Verimli (Eco)</option>
+                        <option value="1">Seviye 1 · Efficient (Eco)</option>
                         <option value="2">Seviye 2 · Dengeli (Esinti)</option>
-                        <option value="3">Seviye 3 · Odaklı (Kıvılcım)</option>
-                        <option value="4">Seviye 4 · Derin (Yörünge)</option>
-                        <option value="5">Seviye 5 · Maksimum (Güneş)</option>
-                        <option value="6" selected>Seviye 6 · İnferno (Alev)</option>
+                        <option value="3">Seviye 3 · Focused (Kıvılcım)</option>
+                        <option value="4">Seviye 4 · Deep (Yörünge)</option>
+                        <option value="5">Seviye 5 · Maximum (Güneş)</option>
+                        <option value="6" selected>Seviye 6 · Inferno (Alev)</option>
                     </select>
                     <input id="planBadge" type="text" placeholder="Rozet (ör: Popüler)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="planSortOrder" type="number" value="1" placeholder="Sıralama (1..10)" class="rounded-xl px-3 py-2 text-xs font-mono">
-                    <textarea id="planHighlights" rows="2" placeholder="Özellikler (her satıra bir madde)..." class="sm:col-span-2 lg:col-span-3 rounded-xl px-3 py-2 text-xs resize-none"></textarea>
+                    <textarea id="planHighlights" rows="2" placeholder="Highlights (one per line)..." class="sm:col-span-2 lg:col-span-3 rounded-xl px-3 py-2 text-xs resize-none"></textarea>
                     <div class="flex flex-col justify-between gap-2">
                         <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
                             <input id="planActive" type="checkbox" checked class="accent-[#a8c7fa]">
-                            <span>Satışta / Aktif</span>
+                            <span>Satışta / Active</span>
                         </label>
-                        <button type="button" onclick="saveAdminPlan()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3 cursor-pointer">Planı Kaydet</button>
+                        <button type="button" onclick="saveAdminPlan()" class="btn-primary rounded-xl font-semibold text-xs py-2 px-3 cursor-pointer">Planı Save</button>
                     </div>
                 </div>
 
@@ -637,12 +637,12 @@
             <section class="panel-surface rounded-3xl p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Harici Banka &amp; Ödeme Altyapısı Entegrasyonu</h2>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">External Bank &amp; Payment Integration</h2>
                         <p class="text-xs text-[#9aa0a6] mt-0.5">Kendi harici banka web sitenizi buraya bağlayın. HMAC-SHA256 imzalı webhook doğrulaması ve oturum sorgulama uç noktaları hazırdır.</p>
                     </div>
                     <div class="flex items-center gap-2">
-                        <button type="button" onclick="saveBankConfig(true)" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-semibold cursor-pointer">Anahtarları Yenile</button>
-                        <button type="button" onclick="saveBankConfig(false)" class="px-4 py-2 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Banka Ayarlarını Kaydet</button>
+                        <button type="button" onclick="saveBankConfig(true)" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-semibold cursor-pointer">Anahtarları Refresh</button>
+                        <button type="button" onclick="saveBankConfig(false)" class="px-4 py-2 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Banka Ayarlarını Save</button>
                     </div>
                 </div>
 
@@ -668,7 +668,7 @@
                 <div class="rounded-2xl bg-[#131417] border border-white/[0.08] p-4 space-y-2">
                     <div class="flex items-center justify-between gap-2">
                         <span class="text-xs font-semibold text-[#a8c7fa]">Harici Banka Sitesi İçin Vibe-Coding API Sözleşmesi</span>
-                        <button type="button" onclick="copyKeyBtn(this, document.getElementById('bankSpecCode').innerText)" class="px-3 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Sözleşmeyi Kopyala</button>
+                        <button type="button" onclick="copyKeyBtn(this, document.getElementById('bankSpecCode').innerText)" class="px-3 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Sözleşmeyi Copy</button>
                     </div>
                     <pre id="bankSpecCode" class="text-[11px] font-mono text-[#c4c7c5] whitespace-pre-wrap leading-relaxed select-all bg-[#0f1012] p-3 rounded-xl border border-white/[0.06]"></pre>
                 </div>
@@ -681,11 +681,11 @@
     <div id="adminOptionPickerModal" onclick="if(event.target===this) closeAdminOptionPicker()" class="fixed inset-0 z-[95] bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="panel-surface border-t sm:border w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-[0_24px_80px_rgba(0,0,0,0.75)] max-h-[82vh] flex flex-col">
             <div class="flex items-center justify-between pb-2 border-b border-white/[0.08] shrink-0">
-                <h3 id="adminOptionPickerTitle" class="font-semibold text-[15px] text-[#eceef1]">Seçim Yapın</h3>
-                <button type="button" onclick="closeAdminOptionPicker()" class="icon-btn w-8 h-8" title="Kapat">&times;</button>
+                <h3 id="adminOptionPickerTitle" class="font-semibold text-[15px] text-[#eceef1]">Select Option</h3>
+                <button type="button" onclick="closeAdminOptionPicker()" class="icon-btn w-8 h-8" title="Close">&times;</button>
             </div>
             <div id="adminOptionPickerSearchWrap" class="hidden shrink-0">
-                <input id="adminOptionPickerSearch" type="text" placeholder="Ara..." oninput="renderAdminOptionPickerList()" class="w-full rounded-2xl px-3.5 py-2 text-xs">
+                <input id="adminOptionPickerSearch" type="text" placeholder="Search..." oninput="renderAdminOptionPickerList()" class="w-full rounded-2xl px-3.5 py-2 text-xs">
             </div>
             <div id="adminOptionPickerList" class="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0"></div>
         </div>
@@ -741,7 +741,7 @@
             const lbl = document.getElementById(sel.id + "__admLbl");
             if (!lbl) return;
             const opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
-            lbl.innerText = opt ? opt.text : "Seçiniz";
+            lbl.innerText = opt ? opt.text : "Select";
         }
 
         function upgradeAdminSelect(sel) {
@@ -793,7 +793,7 @@
             if (!title && sel.previousElementSibling && sel.previousElementSibling.tagName === "LABEL") {
                 title = sel.previousElementSibling.innerText.trim();
             }
-            document.getElementById("adminOptionPickerTitle").innerText = title || "Seçim Yapın";
+            document.getElementById("adminOptionPickerTitle").innerText = title || "Select Option";
             const sInp = document.getElementById("adminOptionPickerSearch");
             const sWrap = document.getElementById("adminOptionPickerSearchWrap");
             if (sInp) sInp.value = "";
@@ -812,7 +812,7 @@
             const cur = sel.value;
             const opts = Array.from(sel.options || []).filter(o => !q || (o.text || "").toLowerCase().includes(q));
             if (!opts.length) {
-                box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-6">Eşleşen seçenek yok.</div>`;
+                box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-6">No matching options.</div>`;
                 return;
             }
             box.innerHTML = opts.map(o => {
@@ -870,7 +870,7 @@
                     ? `<div class="flex flex-wrap gap-1.5 pt-2">${data.executed.map(e => `<span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-mono text-[11px]">${escapeHtml(e)}</span>`).join("")}</div>`
                     : "";
                 if (out) {
-                    out.innerHTML = `<div class="text-xs text-[#eceef1] leading-relaxed">${escapeHtml(data.reply || "Tamamlandı.")}</div>${execHtml}`;
+                    out.innerHTML = `<div class="text-xs text-[#eceef1] leading-relaxed">${escapeHtml(data.reply || "Completed.")}</div>${execHtml}`;
                 }
                 await loadAdmin();
             } catch (e) {
@@ -1029,11 +1029,11 @@
             const allImgs = allModels.filter(m => m.type === "image");
             const allVids = allModels.filter(m => m.type === "video");
             const allChats = allModels.filter(m => m.type === "chat");
-            const fillAstSel = (elId, list, selectedVal, defaultLabel = "Otomatik (İlk Aktif)") => {
+            const fillAstSel = (elId, list, selectedVal, defaultLabel = "Otomatik (İlk Active)") => {
                 const el = document.getElementById(elId);
                 if (!el) return;
                 el.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>` +
-                    list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${m.active === false ? " (Pasif)" : ""}</option>`).join("");
+                    list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${m.active === false ? " (Inactive)" : ""}</option>`).join("");
                 if (selectedVal) el.value = selectedVal;
                 syncAdminSelectBtn(el);
             };
@@ -1041,7 +1041,7 @@
             fillAstSel("cfgAstEditModel", allImgs, cfg.assistant_edit_model_id || "");
             fillAstSel("cfgAstVideoModel", allVids, cfg.assistant_video_model_id || "");
             fillAstSel("cfgRefusalJudgeModel", allChats, cfg.refusal_judge_model_id || "", "Otomatik Sezgisel (Ek LLM Çağrısı Yok)");
-            fillAstSel("cfgAddUncensoredSel", allChats, "", "Eklenecek Sohbet Modelini Seçin...");
+            fillAstSel("cfgAddUncensoredSel", allChats, "", "Eklenecek Chat Modelini Seçin...");
 
             UNCENSORED_CHAIN = Array.isArray(cfg.uncensored_fallback_models) ? cfg.uncensored_fallback_models.slice() : [];
             renderUncensoredChainList();
@@ -1127,7 +1127,7 @@
                 if (!res.ok || !data.success) {
                     return alert(data.error || "Venice fiyat eşitlemesi başarısız.");
                 }
-                alert(`Venice AI Eşitlemesi Tamamlandı!\nÇekilen: ${data.fetched_total} model\nGüncellenen: ${data.updated}\nManuel Kilitli (Atlanan): ${data.skipped_locked}\nYeni Eklenen: ${data.added}`);
+                alert(`Venice AI Eşitlemesi Completed!\nÇekilen: ${data.fetched_total} model\nGüncellenen: ${data.updated}\nManuel Kilitli (Atlanan): ${data.skipped_locked}\nYeni Eklenen: ${data.added}`);
                 await loadAdmin();
             } catch (e) {
                 alert("Eşitleme bağlantı hatası: " + e.message);
@@ -1179,7 +1179,7 @@
             const tbody = document.getElementById("modelsTableBody");
             const models = (ADMIN_DATA && ADMIN_DATA.db && ADMIN_DATA.db.models) || [];
             if (!models.length) {
-                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-[#6c727a]">Henüz model yapılandırılmadı. Bir model ekleyin veya "Fiyatları Venice’ten Şimdi Eşitle" butonuna tıklayın.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-[#6c727a]">Henüz model yapılandırılmadı. Bir model ekleyin veya "Sync Pricing Now" butonuna tıklayın.</td></tr>`;
                 return;
             }
             tbody.innerHTML = models.map(m => {
@@ -1201,7 +1201,7 @@
                     const outC = m.credits_per_1k_output || m.cost || 1;
                     creditStr = `<span class="font-semibold text-[#eceef1] tabular-nums">${Number(m.cost || 1).toLocaleString()} kr</span><span class="block text-[10px] text-[#9aa0a6] tabular-nums">1K Giriş ${inC} / Çıkış ${outC}</span>`;
                 } else {
-                    const edC = m.edit_cost && m.edit_cost !== m.cost ? ` · Düzenleme ${m.edit_cost}` : "";
+                    const edC = m.edit_cost && m.edit_cost !== m.cost ? ` · Editme ${m.edit_cost}` : "";
                     creditStr = `<span class="font-semibold text-[#eceef1] tabular-nums">${Number(m.cost || 1).toLocaleString()} kr</span><span class="block text-[10px] text-[#9aa0a6]">birim başına${edC}</span>`;
                 }
 
@@ -1230,13 +1230,13 @@
                     </td>
                     <td class="py-2.5 px-3">
                         <button onclick="toggleModelField('${escapeHtml(m.id)}', 'active', ${!activeOn})" class="toggle-pill ${activeOn ? 'on' : 'off'}">
-                            <span>${activeOn ? 'Aktif' : 'Pasif'}</span>
+                            <span>${activeOn ? 'Active' : 'Inactive'}</span>
                         </button>
                     </td>
                     <td class="py-2.5 px-3 text-right">
                         <div class="inline-flex items-center gap-1">
-                            <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Modeli Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                            <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Modeli Sil" aria-label="Sil">${ICON.trash}</button>
+                            <button onclick="fillModelForm('${escapeHtml(m.id)}')" class="icon-btn w-7 h-7" title="Modeli Edit" aria-label="Edit">${ICON.pencil}</button>
+                            <button onclick="deleteModel('${escapeHtml(m.id)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Modeli Delete" aria-label="Delete">${ICON.trash}</button>
                         </div>
                     </td>
                 </tr>`;
@@ -1368,8 +1368,8 @@
                             <div class="text-[10.5px] text-[#9aa0a6]">${(p.highlights || []).slice(0, 3).map(h => "• " + escapeHtml(h)).join("<br>")}</div>
                         </div>
                         <div class="flex items-center gap-1.5 pt-2 border-t border-white/[0.07]">
-                            <button type="button" onclick="fillAdminPlanForm('${escapeHtml(p.id)}')" class="flex-1 py-1.5 rounded-xl btn-surface text-[11px] font-medium cursor-pointer">Düzenle</button>
-                            ${p.id !== 'free' ? `<button type="button" onclick="deleteAdminPlan('${escapeHtml(p.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 text-[11px] cursor-pointer">Sil</button>` : ""}
+                            <button type="button" onclick="fillAdminPlanForm('${escapeHtml(p.id)}')" class="flex-1 py-1.5 rounded-xl btn-surface text-[11px] font-medium cursor-pointer">Edit</button>
+                            ${p.id !== 'free' ? `<button type="button" onclick="deleteAdminPlan('${escapeHtml(p.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 text-[11px] cursor-pointer">Delete</button>` : ""}
                         </div>
                     </div>`;
                 }).join("");
@@ -1385,7 +1385,7 @@
                 const origin = window.location.origin;
                 specEl.innerText = [
                     `# Harici Banka Web Sitesi -> Aethel Entegrasyon Sözleşmesi`,
-                    `1) Aethel Kullanıcı Ödeme Niyeti (Aethel tarafından başlatılır):`,
+                    `1) Aethel User Ödeme Niyeti (Aethel tarafından başlatılır):`,
                     `   Redirect URL: <BANK_SITE_URL><CHECKOUT_PATH>?session_id=...&plan_id=...&amount=...&currency=...&user=...&return_url=...`,
                     ``,
                     `2) Banka Sunucusu Oturumu Doğrular:`,
@@ -1468,7 +1468,7 @@
             if (!confirm(`"${pid}" planı silinsin mi?`)) return;
             const res = await fetch(`/api/admin/plans/${encodeURIComponent(pid)}`, { method: "DELETE" });
             const data = await res.json();
-            if (!res.ok || !data.success) return alert(data.error || "Silinemedi.");
+            if (!res.ok || !data.success) return alert(data.error || "Deleteinemedi.");
             await loadAdmin();
         }
 
@@ -1545,7 +1545,7 @@
                 const planSelectId = `uPlanSel_${u.username.replace(/[^a-zA-Z0-9_]/g, "_")}`;
                 const planOpts = plans.map(p => `<option value="${escapeHtml(p.id)}" ${q.plan_id === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("");
                 const quotaMeta = u.role === 'admin'
-                    ? 'Sınırsız Yönetici'
+                    ? 'Unlimited Yönetici'
                     : `%${remPct.toFixed(1)} kalan · ($${Number(q.cycle_spent_usd || 0).toFixed(3)} / $${Number(q.total_budget_usd || 0).toFixed(2)})`;
                 return `
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl card-surface text-xs">
@@ -1560,8 +1560,8 @@
                         ${u.role !== 'admin' ? `
                         <select id="${planSelectId}" data-title="${escapeHtml(u.username)} Abonelik Paketi" onchange="assignUserPlan('${escapeHtml(u.username)}', this.value)" class="rounded-xl px-2.5 py-1.5 text-[11px]">${planOpts}</select>
                         <button type="button" onclick="resetUserCycleUsage('${escapeHtml(u.username)}')" class="px-2.5 py-1.5 rounded-xl btn-surface text-[11px] cursor-pointer" title="Dönem Kullanımını %100'e Sıfırla">Kotayı Sıfırla</button>` : ""}
-                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Kullanıcıyı Düzenle" aria-label="Düzenle">${ICON.pencil}</button>
-                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Kullanıcıyı Sil" aria-label="Sil">${ICON.trash}</button>` : ''}
+                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Useryı Edit" aria-label="Edit">${ICON.pencil}</button>
+                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Useryı Delete" aria-label="Delete">${ICON.trash}</button>` : ''}
                     </div>
                 </div>`;
             }).join("");
@@ -1618,13 +1618,13 @@
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2">
                                 <span class="font-mono text-[11px] text-[#eceef1] truncate">${escapeHtml(k.key)}</span>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium ${k.used ? 'bg-white/[0.05] text-[#6c727a]' : 'bg-[#a8c7fa]/15 text-[#a8c7fa]'}">${k.used ? 'Kullanıldı' : 'Aktif'}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium ${k.used ? 'bg-white/[0.05] text-[#6c727a]' : 'bg-[#a8c7fa]/15 text-[#a8c7fa]'}">${k.used ? 'Kullanıldı' : 'Active'}</span>
                             </div>
                             <div class="text-[11px] text-[#6c727a] mt-0.5">${escapeHtml(k.created_at || '')}${k.used_at ? ' · Kullanıldı: ' + escapeHtml(k.used_at) : ''}</div>
                         </div>
                         <div class="flex items-center gap-0.5 shrink-0">
-                            <button onclick="copyKeyBtn(this, '${escapeHtml(k.key)}')" class="icon-btn w-8 h-8" title="Anahtarı Kopyala" aria-label="Kopyala">${ICON.copy}</button>
-                            <button onclick="deleteAccessKey('${escapeHtml(k.key)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Anahtarı Sil" aria-label="Sil">${ICON.trash}</button>
+                            <button onclick="copyKeyBtn(this, '${escapeHtml(k.key)}')" class="icon-btn w-8 h-8" title="Anahtarı Copy" aria-label="Copy">${ICON.copy}</button>
+                            <button onclick="deleteAccessKey('${escapeHtml(k.key)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Anahtarı Delete" aria-label="Delete">${ICON.trash}</button>
                         </div>
                     </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">Henüz tek kullanımlık anahtar oluşturulmadı.</p>`;
             }
@@ -1640,7 +1640,7 @@
                             </div>
                             <div class="text-[11px] text-[#6c727a] truncate mt-0.5">${escapeHtml(d.ua || 'Bilinmeyen Tarayıcı')} · ${escapeHtml(d.last_seen || d.created_at || '')}</div>
                         </div>
-                        <button onclick="deleteAuthorizedDevice('${escapeHtml(d.device_id)}')" class="icon-btn icon-btn-danger w-8 h-8 shrink-0" title="Cihazı Kaldır" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="deleteAuthorizedDevice('${escapeHtml(d.device_id)}')" class="icon-btn icon-btn-danger w-8 h-8 shrink-0" title="Cihazı Kaldır" aria-label="Delete">${ICON.trash}</button>
                     </div>`).join("") : `<p class="text-xs text-[#6c727a] px-1">Henüz yetkili cihaz yok.</p>`;
             }
         }
@@ -1696,7 +1696,7 @@
                         <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] font-mono text-[10px] shrink-0">${escapeHtml(item.size_kb)} KB</span>
                         <span class="truncate text-[#eceef1]">${escapeHtml(item.label)}</span>
                     </div>
-                    <button onclick="deleteRamItem('${escapeHtml(item.category)}', '${escapeHtml(item.id)}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Sil" aria-label="Sil">${ICON.trash}</button>
+                    <button onclick="deleteRamItem('${escapeHtml(item.category)}', '${escapeHtml(item.id)}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Delete" aria-label="Delete">${ICON.trash}</button>
                 </div>`;
             }).join("");
         }
@@ -1716,7 +1716,7 @@
                 <div class="p-3.5 rounded-2xl card-surface space-y-2">
                     <div class="flex items-center justify-between">
                         <label class="text-xs font-mono font-medium text-[#eceef1]">${escapeHtml(k)}</label>
-                        <button onclick="deleteSetting('${escapeHtml(k)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Ayarı Sil" aria-label="Sil">${ICON.trash}</button>
+                        <button onclick="deleteSetting('${escapeHtml(k)}')" class="icon-btn icon-btn-danger w-7 h-7" title="Ayarı Delete" aria-label="Delete">${ICON.trash}</button>
                     </div>
                     <textarea data-setting-key="${escapeHtml(k)}" rows="2" class="w-full rounded-xl p-2.5 text-xs">${escapeHtml(v)}</textarea>
                 </div>
@@ -1807,7 +1807,7 @@
                 if (inp) inp.value = "";
                 const data = await res.json();
                 if (!res.ok || data.error) return alert(data.error || "Aktarım başarısız.");
-                alert(`Eski Neon DB aktarımı tamamlandı!\n- Kopyalanan dosya: ${data.copied_count || 0}\n- Zaten mevcut (atlanan): ${data.skipped_existing || 0}\n- Kaynak toplam: ${data.total_source || 0}`);
+                alert(`Eski Neon DB aktarımı tamamlandı!\n- Copynan dosya: ${data.copied_count || 0}\n- Zaten mevcut (atlanan): ${data.skipped_existing || 0}\n- Kaynak toplam: ${data.total_source || 0}`);
                 await loadAdmin();
             } catch (err) {
                 alert("Aktarım hatası: " + (err && err.message ? err.message : err));
