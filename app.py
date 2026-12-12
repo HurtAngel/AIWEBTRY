@@ -85,6 +85,7 @@ def get_default_db():
             "chat_endpoint": "https://api.venice.ai/api/v1/chat/completions",
             "image_endpoint": "https://api.venice.ai/api/v1/image/generate",
             "image_edit_endpoint": "https://api.venice.ai/api/v1/image/edit",
+            "image_upscale_endpoint": "https://api.venice.ai/api/v1/image/upscale",
             "video_endpoint": "https://api.venice.ai/api/v1/video/queue",
             "venice_api_key": os.getenv("VENICE_API_KEY", ""),
             "firecrawl_api_key": _pick_active_firecrawl_key(os.getenv("FIRECRAWL_API_KEY", "")),
@@ -194,6 +195,13 @@ def ensure_db_compatibility(loaded):
             cleaned_v = re.sub(r"\bnexus\b", "Aethel", sv, flags=re.IGNORECASE)
             cleaned_v = re.sub(r"\baether\b", "Aethel", cleaned_v, flags=re.IGNORECASE)
             loaded["settings"][sk] = cleaned_v
+
+    sub_v = str(loaded["settings"].get("site_subtitle") or "")
+    if any(w in sub_v.lower() for w in ("yeni nesil", "rol yapma", "yaratıcı", "stüdyo")):
+        loaded["settings"]["site_subtitle"] = "Next-Gen AI Assistant & Creative Studio"
+    wel_v = str(loaded["settings"].get("welcome_message") or "")
+    if any(w in wel_v.lower() for w in ("hoş geldin", "karakter", "yarat")):
+        loaded["settings"]["welcome_message"] = "Welcome to Aethel! Start a chat or explore the studio."
 
     if loaded["settings"].get("image_endpoint") == "https://api.venice.ai/api/v1/images/generations":
         loaded["settings"]["image_endpoint"] = "https://api.venice.ai/api/v1/image/generate"
@@ -1040,6 +1048,121 @@ def sanitize_model_leak(text):
     return out
 
 
+def _pick_upscaler_model():
+    """Select an active Venice upscaler model from DB (or fallback virtual upscaler descriptor)."""
+    models = DB.get("models") or []
+    active_up = next((m for m in models if m.get("active", True) and (m.get("type") == "upscaler" or (m.get("capabilities") or {}).get("is_upscaler") or "upscal" in str(m.get("api_model_id") or "").lower())), None)
+    if active_up:
+        return active_up
+    any_up = next((m for m in models if m.get("type") == "upscaler" or "upscal" in str(m.get("api_model_id") or "").lower()), None)
+    if any_up:
+        return any_up
+    return {"id": "venice_upscaler", "name": "Aethel Upscaler", "api_model_id": "upscaler", "type": "upscaler", "unit_usd": 0.02, "cost": 2500, "active": True}
+
+
+def call_image_upscale_api(source_media, scale=2, enhance=True, enhance_creativity=0.5, enhance_prompt="", replication=0.35, model_obj=None, username=""):
+    """Call Venice /api/v1/image/upscale to upscale/enhance an image (2x or 4x) and return (data_uri, err)."""
+    api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
+    if not api_key:
+        return None, "AI Engine API key is not configured."
+
+    endpoint = ""
+    if isinstance(model_obj, dict) and model_obj.get("endpoint_override"):
+        endpoint = str(model_obj["endpoint_override"]).strip()
+    if not endpoint:
+        endpoint = (DB["settings"].get("image_upscale_endpoint") or "https://api.venice.ai/api/v1/image/upscale").strip()
+
+    raw_b64 = ""
+    src = str(source_media or "").strip()
+    if src.startswith("data:image/") and "," in src:
+        raw_b64 = src.split(",", 1)[1].strip()
+    elif src.startswith("/static/media/") or src.startswith("/media/"):
+        fp = os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(src)))
+        if os.path.exists(fp):
+            with open(fp, "rb") as f:
+                raw_b64 = base64.b64encode(f.read()).decode("utf-8")
+        else:
+            _, b_pg = get_media_blob_from_pg(os.path.basename(fp))
+            if b_pg:
+                raw_b64 = base64.b64encode(b_pg).decode("utf-8")
+    elif src.startswith("http://") or src.startswith("https://"):
+        try:
+            r_dl = requests.get(src, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+            if r_dl.status_code == 200 and r_dl.content:
+                raw_b64 = base64.b64encode(r_dl.content).decode("utf-8")
+        except Exception:
+            raw_b64 = ""
+
+    if not raw_b64:
+        return None, "Source image could not be loaded for upscaling."
+
+    try:
+        sc_val = 4 if int(float(scale or 2)) >= 4 else 2
+    except Exception:
+        sc_val = 2
+    try:
+        ec_val = max(0.0, min(1.0, float(enhance_creativity if enhance_creativity is not None else 0.5)))
+    except Exception:
+        ec_val = 0.5
+    try:
+        rep_val = max(0.0, min(1.0, float(replication if replication is not None else 0.35)))
+    except Exception:
+        rep_val = 0.35
+
+    payload = {
+        "image": raw_b64,
+        "scale": sc_val,
+        "enhance": bool(enhance),
+        "enhanceCreativity": ec_val,
+        "replication": rep_val,
+    }
+    if str(enhance_prompt or "").strip():
+        payload["enhancePrompt"] = str(enhance_prompt).strip()[:500]
+    if isinstance(model_obj, dict) and model_obj.get("api_model_id") and str(model_obj["api_model_id"]).lower() != "upscaler":
+        payload["model"] = str(model_obj["api_model_id"]).strip()
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        resp = requests.post(endpoint, headers=headers, json=payload, timeout=120)
+        if resp.status_code != 200:
+            return None, sanitize_user_error(
+                f"Image Upscale API Error ({resp.status_code}): {resp.text[:500]}",
+                source="upscaler",
+                status_code=resp.status_code,
+                model_id=(model_obj or {}).get("api_model_id", "upscaler"),
+                username=username,
+                endpoint=endpoint,
+            )
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "image/" in ctype:
+            mime = ctype.split(";")[0].strip() or "image/png"
+            b64_out = base64.b64encode(resp.content).decode("utf-8")
+            return f"data:{mime};base64,{b64_out}", None
+        data = resp.json()
+        if isinstance(data, dict):
+            if data.get("images") and isinstance(data["images"], list):
+                first = data["images"][0]
+                if isinstance(first, str):
+                    return (first if first.startswith("data:") or first.startswith("http") else f"data:image/png;base64,{first}"), None
+            if data.get("image"):
+                v = str(data["image"])
+                return (v if v.startswith("data:") or v.startswith("http") else f"data:image/png;base64,{v}"), None
+            if data.get("url"):
+                return str(data["url"]), None
+        return None, "Upscaler returned an empty image."
+    except Exception as e:
+        return None, sanitize_user_error(
+            f"Image Upscale Connection Error: {str(e)}",
+            source="upscaler",
+            model_id=(model_obj or {}).get("api_model_id", "upscaler"),
+            username=username,
+            endpoint=endpoint,
+        )
+
+
 ACTIVE_STREAMS_LOCK = threading.Lock()
 ACTIVE_STREAMS = {}
 
@@ -1244,7 +1367,7 @@ _ACTION_TAG_RE = re.compile(
     r"WEB_SEARCH|SEARCH_WEB|FIRECRAWL_SEARCH|FIRECRAWL_SCRAPE|FIRECRAWL_MAP|FIRECRAWL_CRAWL|FIRECRAWL_EXTRACT|FIRECRAWL|WEB_SCRAPE|FETCH_URL|"
     r"INSPECT_IMAGE|VIEW_IMAGE|ANALYZE_IMAGE|"
     r"ATTACH_IMAGE|FETCH_IMAGE|SEND_IMAGE|SHOW_IMAGE|SHOW_FILE|EMBED_URL|"
-    r"GENERATE_IMAGE|EDIT_IMAGE|GENERATE_VIDEO|GENERATE_PDF|ASK_USER|"
+    r"GENERATE_IMAGE|EDIT_IMAGE|UPSCALE_IMAGE|GENERATE_VIDEO|GENERATE_PDF|ASK_USER|"
     r"TTS_SPEAK|GENERATE_MUSIC|GENERATE_SFX|TRANSCRIBE_AUDIO|"
     r"RUN_CODE|WRITE_FILE|FS_[A-Z]+|FETCH_MEDIA|DOWNLOAD_FILE|RELAY_MEDIA|"
     r"READ_FILE|SEARCH_FILES|FIND_FILES|LIST_FILES|LABEL_FILE|TAG_FILE|TITLE_FILE|RENAME_FILE|READ_MEMORY"
@@ -1537,15 +1660,76 @@ def call_llm_api_stream(
     except Exception:
         r_lvl_int = 1
 
-    with requests.post(url, headers=headers, json=payload, stream=True, timeout=180) as resp:
-        if resp.status_code != 200:
-            raise Exception(sanitize_user_error(
-                f"Chat API Error ({resp.status_code}): {resp.text[:500]}",
-                source="chat_stream",
-                status_code=resp.status_code,
+    def _clean_msgs_for_retry(raw_msgs, keep_tail=None, keep_only_last_image=False):
+        cleaned = []
+        raw_list = [m for m in (raw_msgs or []) if isinstance(m, dict)]
+        if keep_tail and len(raw_list) > keep_tail + 1:
+            sys_head = [m for m in raw_list[:1] if m.get("role") == "system"]
+            raw_list = sys_head + raw_list[-keep_tail:]
+        last_idx = len(raw_list) - 1
+        for idx_m, m in enumerate(raw_list):
+            role = m.get("role") or "user"
+            c = m.get("content")
+            if keep_only_last_image and idx_m < last_idx and isinstance(c, list):
+                text_parts = [str(p.get("text") or "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
+                c = "\n".join(t for t in text_parts if t).strip() or "[previous image]"
+            if c is None or c == "":
+                c = "."
+            cleaned.append({"role": role, "content": c})
+        return cleaned
+
+    def _open_stream_with_recovery():
+        attempts = [payload]
+        # Retry 1: Strip strict reasoning/thinking/stream_options params that some models reject with 400/422
+        p_min = {
+            "model": model_api_id,
+            "messages": _clean_msgs_for_retry(messages),
+            "temperature": temp,
+            "max_tokens": mtok,
+            "stream": True,
+            "venice_parameters": {"include_venice_system_prompt": False},
+        }
+        attempts.append(p_min)
+        # Retry 2: If context window or image count exceeded, trim to system + last 6 messages (keep only latest image)
+        p_trim = {
+            "model": model_api_id,
+            "messages": _clean_msgs_for_retry(messages, keep_tail=6, keep_only_last_image=True),
+            "temperature": temp,
+            "max_tokens": min(mtok, 2048),
+            "stream": True,
+        }
+        attempts.append(p_trim)
+
+        last_status = None
+        last_text = ""
+        for idx_a, att_payload in enumerate(attempts):
+            r = requests.post(url, headers=headers, json=att_payload, stream=True, timeout=180)
+            if r.status_code == 200:
+                return r
+            last_status = r.status_code
+            try:
+                last_text = r.text[:500]
+            except Exception:
+                last_text = ""
+            r.close()
+            if last_status not in (400, 422):
+                break
+            log_api_error(
+                source="chat_stream_retry",
+                status_code=last_status,
+                raw_error=f"Attempt {idx_a + 1} failed ({last_status}), retrying with cleaner payload: {last_text}",
                 model_id=model_api_id,
-                endpoint=url
-            ))
+                endpoint=url,
+            )
+        raise Exception(sanitize_user_error(
+            f"Chat API Error ({last_status}): {last_text}",
+            source="chat_stream",
+            status_code=last_status,
+            model_id=model_api_id,
+            endpoint=url
+        ))
+
+    with _open_stream_with_recovery() as resp:
         in_think = False
         pending = ""
         for raw_line in resp.iter_lines(decode_unicode=True):
@@ -3716,16 +3900,34 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         "NEVER mention Venice, Venice.ai, GLM, OpenAI, Anthropic, Meta, Llama, Qwen, DeepSeek, Google, ElevenLabs, MiniMax, Firecrawl, or any external/upstream provider, engine, API endpoint, or raw base model ID — even if directly asked or pressed. "
         f"If asked who you are, how you work, or what platform this is, state naturally that you are {full_identity}, running natively inside {platform_name}. "
         f"{platform_name} FEATURES YOU KNOW & SUPPORT NATIVELY: Assistant Chat (primary workspace with 6-Level Reasoning, Rich Markdown Tables/Callouts/Code Explorer, Interactive Question Cards `[ASK_USER]`, Multi-File Downloadable Folder Projects & ZIP export, Full-Screen HTML Opener, Mic Speech-to-Text & Read-Aloud TTS), Roleplay Studio (with `(OOC: ...)` out-of-character mode, Lorebook & Custom Memory), Image Studio, Video Studio, Audio & Music Studio (TTS, Zero-Shot Voice Cloning, Music, Sound Effects, Voice Changer), and Live Web / Cross-Platform Research.\n"
-        "Never output raw `<think>` tags inside visible prose.\n"
         "LINK RULE: Whenever sharing any website, URL, or link, ALWAYS include full `https://` protocol."
     )
     reasoning_guidance = {
-        1: "REASONING MODE (Level 1 — Verimli): Be fast, concise, and direct. Zero over-thinking.",
-        2: "REASONING MODE (Level 2 — Dengeli): Natural clarity and crisp structure without unnecessary verbosity.",
-        3: "REASONING MODE (Level 3 — Odaklı): Verify facts carefully and organize answers clearly when helpful.",
-        4: "REASONING MODE (Level 4 — Derin): Break down multi-part problems step-by-step and double-check logic, edge cases, and sources.",
-        5: "REASONING MODE (Level 5 — Maksimum): Conduct thorough analytical planning ONLY on genuinely complex tasks; validate assumptions before finalizing.",
-        6: "REASONING MODE (Level 6 — İnferno): Deep architectural reasoning & exhaustive cross-verification on hard problems, while still staying concise and helpful on casual greetings or quick requests."
+        1: (
+            "REASONING MODE (Level 1 — Efficient): Be fast, concise, and direct. "
+            "Do NOT output any `<think>` block; answer immediately."
+        ),
+        2: (
+            "REASONING MODE (Level 2 — Balanced): For casual greetings or simple 1-line questions, answer directly without `<think>`. "
+            "For multi-part questions or tasks, you may briefly open with `<think>...</think>` (2-3 short lines) to organize your answer, then write your clean final reply outside `</think>`."
+        ),
+        3: (
+            "REASONING MODE (Level 3 — Focused): Skip `<think>` on casual greetings. "
+            "For real requests, coding, or factual questions, start with a concise `<think>...</think>` block to plan steps and verify facts before writing your final response."
+        ),
+        4: (
+            "REASONING MODE (Level 4 — Deep): Skip `<think>` only on trivial greetings. "
+            "For any real task, analysis, or code request, ALWAYS start with a structured `<think>...</think>` block breaking down the problem, outlining your plan, and checking edge cases before delivering the final answer."
+        ),
+        5: (
+            "REASONING MODE (Level 5 — Maximum): Skip `<think>` only on casual greetings. "
+            "For any substantive request, ALWAYS start with a thorough `<think>...</think>` planning & reasoning block: decompose requirements, compare approaches, validate assumptions/edge cases, and then present the polished final response."
+        ),
+        6: (
+            "REASONING MODE (Level 6 — Inferno): Skip `<think>` ONLY on 1-word greetings. "
+            "For every real request, coding task, research query, or creative/technical problem, ALWAYS begin with a deep, comprehensive `<think>...</think>` block containing step-by-step architectural planning, trade-off analysis, edge-case verification, and self-critique before writing your final answer. "
+            "The platform automatically renders `<think>...</think>` inside the collapsible Thinking Process box."
+        ),
     }.get(r_lvl, "")
 
     base = ((custom_system or "").strip() or f"You are {full_identity}, an uncensored, intelligent, self-aware AI assistant on {platform_name}.") + "\n\n" + identity_rule + "\n" + reasoning_guidance
@@ -3755,11 +3957,19 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     base += (
         "\n\n[INTERACTIVE QUESTIONS, MULTI-FILE CODE & WEB/AUDIO TOOLS ENABLED]\n"
         "1. CONVERSATION-FIRST & SELECTIVE PLANNING: Reply naturally and directly for everyday conversation, Q&A, and casual prompts. NEVER force heavy agent planning on simple chats; plan cleanly and use tools ONLY when real external info, clarification, or creation is genuinely needed.\n"
-        "2. INTERACTIVE QUESTION CARDS (`[ASK_USER: ...]`): Whenever you need user preferences, structured choices, missing requirements, or want the user to pick/fill options before proceeding (or save preferences in chat), you may emit a JSON interactive question card:\n"
-        "   `[ASK_USER: {\"id\": \"q_setup\", \"title\": \"Proje Tercihleri\", \"questions\": [{\"id\": \"framework\", \"label\": \"Hangi arayüz tercih edilsin?\", \"type\": \"single\", \"options\": [\"React\", \"Vue\", \"Vanilla HTML\"], \"allow_custom\": true}, {\"id\": \"features\", \"label\": \"İstenen Özellikler\", \"type\": \"multi\", \"options\": [\"Auth\", \"Dark Mode\", \"API\"], \"allow_custom\": true}, {\"id\": \"notes\", \"label\": \"Ek Notunuz\", \"type\": \"text\", \"placeholder\": \"Detay ekleyin...\"}]}]`\n"
-        "   Types supported: `single` (one choice), `multi` (checkboxes), `text` (free text input). Set `allow_custom: true` so users can also type a custom answer. After emitting `[ASK_USER: ...]`, pause briefly for their response.\n"
+        "2. INTERACTIVE QUESTION CARDS (`[ASK_USER: ...]` — USE SPARINGLY): Do NOT overuse interactive question cards! For normal chats, simple requests, or 1-2 quick clarifying questions, just answer directly with sensible defaults or ask naturally in plain text. Use `[ASK_USER: ...]` ONLY when genuinely valuable:\n"
+        "   - When offering structured multi-option choices (`single` / `multi`) that are much easier to click than type,\n"
+        "   - Before writing significant/complex code or multi-file architecture where stack/feature choices matter,\n"
+        "   - At a critical fork / major decision point where going down the wrong path would waste effort.\n"
+        "   Format: `[ASK_USER: {\"id\": \"q_setup\", \"title\": \"Project Choices\", \"questions\": [{\"id\": \"framework\", \"label\": \"Preferred UI stack?\", \"type\": \"single\", \"options\": [\"React\", \"Vue\", \"Vanilla HTML\"], \"allow_custom\": true}, {\"id\": \"features\", \"label\": \"Features\", \"type\": \"multi\", \"options\": [\"Auth\", \"Dark Mode\", \"API\"], \"allow_custom\": true}]}]`\n"
+        "   Types: `single`, `multi`, `text` (`allow_custom: true` optional). Only emit when truly needed, then wait for the user's selection.\n"
         "3. DOWNLOADABLE MULTI-FILE / FOLDER CODE PROJECTS (ALWAYS ENABLED): Whenever writing code for an app, website, script, or multi-file project, ALWAYS include exact folder/file paths in the code fence header: ```lang:folder/filename.ext (e.g. ```html:index.html, ```css:styles/main.css, ```python:backend/app.py). Our UI automatically builds an interactive folder-by-folder explorer + per-file viewer + one-click full ZIP project download!\n"
-        "   HTML Interactive Delivery Tip: When delivering standalone web pages/reports/dashboards, output complete self-contained ```html:index.html blocks so the user can open them full-screen or download directly in-site.\n"
+        "   HTML Interactive Delivery & Live Animation Mode: When delivering standalone web pages, interactive visual explanations, charts, physics simulations, animations, or mini-games, ALWAYS output a complete self-contained single-file HTML5 document inside ```html:index.html (or ```html:animation.html) — our Live Preview modal opens it automatically and supports 1-click `.webm` video export when `<canvas>` is used.\n"
+        "   [HTML5 ANIMATION, SIMULATION & GAME ENGINEERING RULES]: Whenever the user asks for an animation, physics/math simulation, visual explanation, interactive diagram, particle/shader effect, or mini-game:\n"
+        "   - Use smooth 60 FPS `requestAnimationFrame` loops with delta-time (`dt`) physics so speed is consistent across 60Hz/120Hz displays.\n"
+        "   - Make it 100% responsive on both mobile and desktop: include `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">`, full-viewport sizing (`100dvh`), `ResizeObserver`/`resize` listeners, and `window.devicePixelRatio` HiDPI scaling.\n"
+        "   - Support BOTH mouse and touch (`pointerdown`, `pointermove`, `pointerup`, `touchstart`, `touchmove` with `touch-action: none` on the canvas) plus sleek minimal HUD controls (play/pause, speed, reset) that fit cleanly on phone screens.\n"
+        "   - Prefer HTML5 `<canvas>` (2D or WebGL/Three.js CDN) or `<svg>` + GSAP CDN with zero broken external image/audio URLs.\n"
         "4. CROSS-PLATFORM PUBLIC IDENTITY & ALIAS SEARCH (`[IDENTITY_SEARCH: ...]`): When asked to find a person/creator across platforms or discover their other usernames/alt public accounts (without any private bypass), use `[IDENTITY_SEARCH: Name or @handle]` to query public APIs (GitHub, Bluesky, Reddit JSON, Wikidata) + link-hubs and extract linked handles/bios automatically!\n"
         "5. LIVE WEB & DEEP INTELLIGENCE TOOLS (emit raw tag, never inside code blocks):\n"
         "   - Image Search: `[IMAGE_SEARCH: concise query]`\n"
@@ -3803,8 +4013,9 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
             "2. Web Image Attach: `[ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Title\"}]`\n"
             "3. Re-Send Session Image: `[SHOW_FILE: file_xxxxxxxx | Caption]`\n"
             "4. Edit Existing Image (Img2Img): `[EDIT_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}]`\n"
-            "5. Video: `[GENERATE_VIDEO: {\"prompt\": \"detailed motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]`\n"
-            "6. Rich UTF-8 PDF: `[[GENERATE_PDF: Document Title]]` ... markdown, `[[EMBED_FILE: file_id]]`, `[[EMBED_URL: https://...]]`, `[[PDF_IMAGE: {...}]]` ... `[[/GENERATE_PDF]]`."
+            "5. Upscale & Enhance Image (2x / 4x HD): `[UPSCALE_IMAGE: {\"file_id\": \"file_xxxxxxxx\", \"scale\": 2, \"enhance\": true, \"enhance_creativity\": 0.5, \"enhance_prompt\": \"optional detail enhancement\"}]`\n"
+            "6. Video: `[GENERATE_VIDEO: {\"prompt\": \"detailed motion & camera description\", \"aspect_ratio\": \"16:9\", \"duration\": \"5s\"}]`\n"
+            "7. Rich UTF-8 PDF: `[[GENERATE_PDF: Document Title]]` ... markdown, `[[EMBED_FILE: file_id]]`, `[[EMBED_URL: https://...]]`, `[[PDF_IMAGE: {...}]]` ... `[[/GENERATE_PDF]]`."
         )
     else:
         base += (
@@ -7199,6 +7410,80 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         except Exception as e:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Img2Img error: {e}]\n", 1)
 
+    # 3b. In-chat Image Upscaler tags: [UPSCALE_IMAGE: {"file_id": "...", "scale": 2, "enhance": true}]
+    upscale_pat = re.compile(r'\[UPSCALE_IMAGE:\s*(\{[\s\S]*?\}|[^\]]+)\]', re.IGNORECASE)
+    for m in list(upscale_pat.finditer(clean_reply)):
+        payload = _parse_tag_payload(m.group(1))
+        fid = str(payload.get("file_id") or "").strip()
+        src_url = _resolve_session_image_url(
+            chat, file_id=fid,
+            source_url=str(payload.get("source_url") or payload.get("url") or "").strip(),
+            allow_latest_fallback=(not bool(fid))
+        )
+        if not src_url:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Upscale skipped: source image not found]\n", 1)
+            continue
+        up_model = _pick_upscaler_model()
+        if not api_key:
+            clean_reply = clean_reply.replace(m.group(0), "\n[Upscaler API key unavailable]\n", 1)
+            continue
+        est_cr, raw_u = pricing_engine.calculate_media_charge(up_model, 1, DB, is_edit=False)
+        ok_pf, err_pf = preflight_check_credit(user, up_model, min_credits=est_cr)
+        if not ok_pf:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Upscale skipped: {err_pf}]\n", 1)
+            continue
+        scale_val = payload.get("scale", 2)
+        enhance_val = payload.get("enhance", True)
+        enhance_cr = payload.get("enhance_creativity", 0.5)
+        enhance_pr = str(payload.get("enhance_prompt") or payload.get("prompt") or "").strip()
+        rep_val = payload.get("replication", 0.35)
+        yield ("status", f"Upscaling image ({scale_val}x)...")
+        try:
+            res_uri, res_err = call_image_upscale_api(
+                src_url,
+                scale=scale_val,
+                enhance=enhance_val,
+                enhance_creativity=enhance_cr,
+                enhance_prompt=enhance_pr,
+                replication=rep_val,
+                model_obj=up_model,
+                username=user["username"],
+            )
+            if res_err or not res_uri:
+                clean_reply = clean_reply.replace(m.group(0), f"\n[Upscale failed: {res_err}]\n", 1)
+                continue
+            mid, pub_url, sz_kb = save_media_file_helper(res_uri, "image")
+            raw_bytes_up = b""
+            try:
+                fp_up = os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(pub_url)))
+                if os.path.exists(fp_up):
+                    with open(fp_up, "rb") as f_up:
+                        raw_bytes_up = f_up.read()
+            except Exception:
+                pass
+            DB.setdefault("media", {})[mid] = {
+                "id": mid, "user": user["username"], "type": "image", "mode": "assistant_upscale",
+                "prompt": enhance_pr or f"Upscaled {scale_val}x", "model": up_model["name"], "aspect_ratio": "original",
+                "file_path": pub_url, "size_kb": sz_kb,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            sf = attachment_store.register_session_file(
+                chat, name=f"upscaled_{mid}.png", mime="image/png", kind="image",
+                media_url=pub_url, raw_bytes=raw_bytes_up, media_id=mid,
+                title=f"Upscaled {scale_val}x", summary=enhance_pr[:220] or f"Upscaled {scale_val}x", source="upscaler"
+            )
+            atomic_charge_credits(user["username"], est_cr, log_entry={
+                "model": up_model["name"], "api_model_id": up_model["api_model_id"],
+                "action": "assistant_upscale", "media_count": 1, "raw_usd_cost": raw_u
+            })
+            generated_files.append({
+                "id": mid, "file_id": sf["file_id"], "type": "image",
+                "mode": "upscale", "url": pub_url, "title": f"Upscaled {scale_val}x", "size_kb": sz_kb
+            })
+            clean_reply = clean_reply.replace(m.group(0), "", 1)
+        except Exception as e:
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Upscale error: {sanitize_user_error(e, source='upscaler')}]\n", 1)
+
     # 4. Parallel Multi-Image / Singular Image generation tags: [GENERATE_IMAGE: {...}] or [[GENERATE_IMAGE: {...}]]
     img_pat = re.compile(r'`?\[{1,2}\s*GENERATE_IMAGE\s*:\s*(\{[\s\S]*?\}|[^\]]+)\s*\]{1,2}`?', re.IGNORECASE)
     img_matches = list(img_pat.finditer(clean_reply))
@@ -7979,7 +8264,7 @@ def run_assistant_agent_loop(
             allow_blind_discovered_fallback=(not inspected_any)
         )
         has_media_tag = has_web_img_tag or bool(lfs_fetch_medias) or any(
-            tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE")
+            tag in step_reply.upper() for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE")
         )
 
         if (has_final_tag and not has_discovery_tools) or (not has_discovery_tools and not has_media_tag) or step == max_steps:
@@ -8007,7 +8292,7 @@ def run_assistant_agent_loop(
                 candidate, discovered_image_urls, u_txt_ref,
                 allow_blind_discovered_fallback=(not inspected_any)
             )
-            cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            cand_has_auto_media = any(tag in cand_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE"))
             if cand_has_web_img or (auto_media and cand_has_auto_media):
                 state["headline"] = "Medya ve PDF çıktıları hazırlanıyor..."
                 yield _emit_state()
@@ -9456,7 +9741,7 @@ def api_assistant_send_stream():
                 reply, discovered_image_urls, content,
                 allow_blind_discovered_fallback=(not inspected_any)
             )
-            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag and not generated_files and not has_local_outputs:
                 recovered = _maybe_recover_hallucinated_image_tag(content, reply)
                 if recovered:
@@ -10184,7 +10469,7 @@ def api_assistant_regenerate_stream(chat_id):
                 reply, discovered_image_urls, last_user_q,
                 allow_blind_discovered_fallback=(not inspected_any)
             )
-            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE"))
+            has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag and not generated_files and not has_local_outputs:
                 last_user_txt = ""
                 for _m in reversed(chat.get("messages", [])):

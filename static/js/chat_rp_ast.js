@@ -1300,9 +1300,159 @@ function downloadCodeBlock(idx) {
     downloadTextFile(fname, item.code);
 }
 
+let _HTML_PREVIEW_ACTIVE_IDX = null;
+let _HTML_PREVIEW_RAW_CODE = "";
+let _HTML_PREVIEW_RECORDING = false;
+
+function buildResponsiveHtmlPreviewSrcdoc(rawHtml) {
+    const code = String(rawHtml || "");
+    const bridgeScript = `
+<script data-aethel-preview-bridge>
+(function(){
+  var rec = null, chunks = [];
+  function findBestCanvas(){
+    var list = Array.prototype.slice.call(document.querySelectorAll("canvas"));
+    if (!list.length) return null;
+    list.sort(function(a, b){ return (b.width * b.height) - (a.width * a.height); });
+    return list[0];
+  }
+  function notifyMeta(){
+    try {
+      var c = findBestCanvas();
+      window.parent.postMessage({ type: "aethel_preview_meta", hasCanvas: !!c }, "*");
+    } catch (_) {}
+  }
+  window.addEventListener("load", function(){ setTimeout(notifyMeta, 60); setTimeout(notifyMeta, 450); });
+  setTimeout(notifyMeta, 120);
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "aethel_start_canvas_record") {
+      var canvas = findBestCanvas();
+      if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+        window.parent.postMessage({ type: "aethel_canvas_record_error", error: "Canvas stream recording is not supported in this browser." }, "*");
+        return;
+      }
+      try {
+        chunks = [];
+        var stream = canvas.captureStream(30);
+        var mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+          ? "video/webm;codecs=vp9"
+          : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
+        rec = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000 }) : new MediaRecorder(stream);
+        rec.ondataavailable = function(e){ if (e.data && e.data.size > 0) chunks.push(e.data); };
+        rec.onstop = function(){
+          try {
+            var blob = new Blob(chunks, { type: rec.mimeType || "video/webm" });
+            var reader = new FileReader();
+            reader.onloadend = function(){
+              window.parent.postMessage({ type: "aethel_canvas_video", dataUrl: reader.result, mimeType: blob.type || "video/webm" }, "*");
+            };
+            reader.readAsDataURL(blob);
+          } catch (err) {
+            window.parent.postMessage({ type: "aethel_canvas_record_error", error: String(err && err.message || err) }, "*");
+          }
+          rec = null;
+        };
+        rec.start(250);
+        window.parent.postMessage({ type: "aethel_canvas_record_started" }, "*");
+      } catch (err) {
+        window.parent.postMessage({ type: "aethel_canvas_record_error", error: String(err && err.message || err) }, "*");
+      }
+    } else if (d.type === "aethel_stop_canvas_record") {
+      if (rec && rec.state !== "inactive") rec.stop();
+    }
+  });
+})();
+<\/script>`;
+
+    let out = code;
+    const viewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">`;
+    const responsiveStyle = `<style data-aethel-resp>html,body{max-width:100vw;box-sizing:border-box;}canvas{touch-action:none;max-width:100%;}</style>`;
+
+    if (!/name\s*=\s*["']viewport["']/i.test(out)) {
+        if (/<head[^>]*>/i.test(out)) out = out.replace(/<head[^>]*>/i, (m) => m + "\n" + viewportMeta);
+        else out = viewportMeta + "\n" + out;
+    }
+    if (/<\/head>/i.test(out)) out = out.replace(/<\/head>/i, responsiveStyle + "\n</head>");
+    else out = responsiveStyle + "\n" + out;
+
+    if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, bridgeScript + "\n</body>");
+    else out = out + "\n" + bridgeScript;
+
+    return out;
+}
+
+function isInteractiveAnimationHtml(item) {
+    if (!item || !item.code) return false;
+    const lang = String(item.lang || "").toLowerCase();
+    if (lang !== "html" && lang !== "htm") return false;
+    const c = String(item.code);
+    const isFullDoc = /<html|<body|<!doctype/i.test(c);
+    if (!isFullDoc) return false;
+    return /(<canvas\b|<svg\b|requestAnimationFrame|three\.js|\bTHREE\.|gsap\b|matter\.js|p5\.js|@keyframes)/i.test(c);
+}
+
+window.addEventListener("message", (ev) => {
+    const d = ev && ev.data;
+    if (!d || typeof d !== "object") return;
+    const recBtn = document.getElementById("aethelHtmlPreviewRecordBtn");
+    const recLbl = document.getElementById("aethelHtmlPreviewRecordLabel");
+    if (d.type === "aethel_preview_meta") {
+        if (recBtn) recBtn.classList.toggle("hidden", !d.hasCanvas);
+    } else if (d.type === "aethel_canvas_record_started") {
+        _HTML_PREVIEW_RECORDING = true;
+        if (recBtn) recBtn.className = "px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer animate-pulse";
+        if (recLbl) recLbl.textContent = "Stop & Save (.webm)";
+    } else if (d.type === "aethel_canvas_video" && d.dataUrl) {
+        _HTML_PREVIEW_RECORDING = false;
+        if (recBtn) recBtn.className = "px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1.5 cursor-pointer";
+        if (recLbl) recLbl.textContent = "Record (.webm)";
+        const a = document.createElement("a");
+        a.href = d.dataUrl;
+        a.download = `aethel-animation-${Date.now()}.webm`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (typeof showAppToast === "function") showAppToast("Animation exported as .webm");
+    } else if (d.type === "aethel_canvas_record_error") {
+        _HTML_PREVIEW_RECORDING = false;
+        if (recBtn) recBtn.className = "px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1.5 cursor-pointer";
+        if (recLbl) recLbl.textContent = "Record (.webm)";
+        alert(d.error || "Could not record canvas animation.");
+    }
+});
+
+function restartHtmlPreview() {
+    const frame = document.getElementById("aethelHtmlPreviewFrame");
+    if (!frame || !_HTML_PREVIEW_RAW_CODE) return;
+    _HTML_PREVIEW_RECORDING = false;
+    const recBtn = document.getElementById("aethelHtmlPreviewRecordBtn");
+    const recLbl = document.getElementById("aethelHtmlPreviewRecordLabel");
+    if (recBtn) {
+        recBtn.className = "hidden px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1.5 cursor-pointer";
+    }
+    if (recLbl) recLbl.textContent = "Record (.webm)";
+    frame.srcdoc = "";
+    setTimeout(() => {
+        frame.srcdoc = buildResponsiveHtmlPreviewSrcdoc(_HTML_PREVIEW_RAW_CODE);
+    }, 25);
+}
+
+function toggleHtmlPreviewRecording() {
+    const frame = document.getElementById("aethelHtmlPreviewFrame");
+    if (!frame || !frame.contentWindow) return;
+    if (_HTML_PREVIEW_RECORDING) {
+        frame.contentWindow.postMessage({ type: "aethel_stop_canvas_record" }, "*");
+    } else {
+        frame.contentWindow.postMessage({ type: "aethel_start_canvas_record" }, "*");
+    }
+}
+
 function closeHtmlPreviewModal() {
     const modal = document.getElementById("aethelHtmlPreviewModal");
     if (!modal) return;
+    _HTML_PREVIEW_RECORDING = false;
     modal.classList.add("hidden");
     const frame = document.getElementById("aethelHtmlPreviewFrame");
     if (frame) frame.srcdoc = "";
@@ -1311,6 +1461,9 @@ function closeHtmlPreviewModal() {
 function openHtmlPreviewModal(idx) {
     const item = CODE_BLOCKS_STORE[idx];
     if (!item) return;
+    _HTML_PREVIEW_ACTIVE_IDX = idx;
+    _HTML_PREVIEW_RAW_CODE = item.code || "";
+    _HTML_PREVIEW_RECORDING = false;
     let modal = document.getElementById("aethelHtmlPreviewModal");
     if (!modal) {
         modal = document.createElement("div");
@@ -1318,16 +1471,24 @@ function openHtmlPreviewModal(idx) {
         modal.className = "fixed inset-0 z-[200] w-full h-[100dvh] bg-[#131417] flex flex-col p-0 m-0";
         modal.innerHTML = `
             <div class="w-full h-full flex flex-col overflow-hidden bg-[#131417]">
-                <div class="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#25272c] bg-[#18191d] shrink-0">
-                    <span id="aethelHtmlPreviewTitle" class="text-xs sm:text-sm font-medium text-[#e3e3e3] truncate">HTML Preview</span>
+                <div class="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#25272c] bg-[#18191d] shrink-0 overflow-x-auto">
+                    <span id="aethelHtmlPreviewTitle" class="text-xs sm:text-sm font-medium text-[#e3e3e3] truncate min-w-0">Live HTML Preview</span>
                     <div class="flex items-center gap-1.5 shrink-0">
-                        <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1">
+                        <button id="aethelHtmlPreviewRestartBtn" type="button" onclick="restartHtmlPreview()" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1 cursor-pointer" title="Restart Animation">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                            <span>Restart</span>
+                        </button>
+                        <button id="aethelHtmlPreviewRecordBtn" type="button" onclick="toggleHtmlPreviewRecording()" class="hidden px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1.5 cursor-pointer" title="Record Canvas to Video (.webm)">
+                            <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+                            <span id="aethelHtmlPreviewRecordLabel">Record (.webm)</span>
+                        </button>
+                        <button id="aethelHtmlPreviewDownloadBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1 cursor-pointer">
                             ${ICON.download}<span>Download</span>
                         </button>
-                        <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1">
+                        <button id="aethelHtmlPreviewWsBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium hidden sm:inline-flex items-center gap-1 cursor-pointer">
                             ${ICON.save}<span>Workspace</span>
                         </button>
-                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-3 py-1.5 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium">Close</button>
+                        <button type="button" onclick="closeHtmlPreviewModal()" class="px-3 py-1.5 rounded-lg bg-[#3c2020] hover:bg-[#522929] text-[#ffd6d6] text-xs font-medium cursor-pointer">Close</button>
                     </div>
                 </div>
                 <iframe id="aethelHtmlPreviewFrame" class="w-full flex-1 min-h-0 bg-white border-0" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
@@ -1337,6 +1498,10 @@ function openHtmlPreviewModal(idx) {
         });
         document.body.appendChild(modal);
     }
+    const recBtn = document.getElementById("aethelHtmlPreviewRecordBtn");
+    const recLbl = document.getElementById("aethelHtmlPreviewRecordLabel");
+    if (recBtn) recBtn.className = "hidden px-2.5 py-1.5 rounded-lg bg-[#25272c] hover:bg-[#32353d] text-[#e3e3e3] text-xs font-medium flex items-center gap-1.5 cursor-pointer";
+    if (recLbl) recLbl.textContent = "Record (.webm)";
     const titleEl = document.getElementById("aethelHtmlPreviewTitle");
     if (titleEl) titleEl.textContent = item.filename ? `Preview: ${item.filename}` : "Live HTML Preview";
     const dlBtn = document.getElementById("aethelHtmlPreviewDownloadBtn");
@@ -1344,7 +1509,7 @@ function openHtmlPreviewModal(idx) {
     const wsBtn = document.getElementById("aethelHtmlPreviewWsBtn");
     if (wsBtn) wsBtn.onclick = () => { closeHtmlPreviewModal(); saveCodeBlockToWorkspace(idx, true); };
     const frame = document.getElementById("aethelHtmlPreviewFrame");
-    if (frame) frame.srcdoc = item.code || "";
+    if (frame) frame.srcdoc = buildResponsiveHtmlPreviewSrcdoc(_HTML_PREVIEW_RAW_CODE);
     modal.classList.remove("hidden");
 }
 
@@ -2878,6 +3043,17 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                         }
                         renderAssistantMessages();
                         if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
+                        if (evt.done && Array.isArray(CODE_BLOCKS_STORE) && CODE_BLOCKS_STORE.length) {
+                            const lastMsg = (evt.chat.messages || [])[evt.chat.messages.length - 1];
+                            const lastContent = lastMsg ? String(lastMsg.content || "") : "";
+                            for (let bi = CODE_BLOCKS_STORE.length - 1; bi >= 0; bi--) {
+                                const cand = CODE_BLOCKS_STORE[bi];
+                                if (isInteractiveAnimationHtml(cand) && lastContent.includes(cand.code.slice(0, 60))) {
+                                    openHtmlPreviewModal(bi);
+                                    break;
+                                }
+                            }
+                        }
                     } else if (typeof showAppToast === "function") {
                         showAppToast(`"${evt.chat.title || "Chat"}" reply ready`);
                     }

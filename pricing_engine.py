@@ -203,7 +203,9 @@ def parse_venice_model_entry(entry):
     raw_type = str(entry.get("type") or "text").strip().lower()
     if raw_type in ("text", "chat", "code"):
         mtype = "chat"
-    elif raw_type in ("image", "inpaint", "upscale"):
+    elif raw_type in ("upscale", "upscaler"):
+        mtype = "upscaler"
+    elif raw_type in ("image", "inpaint"):
         mtype = "image"
     elif raw_type == "video":
         mtype = "video"
@@ -277,6 +279,22 @@ def parse_venice_model_entry(entry):
         norm_caps = {
             "privacy": privacy,
             "resolutions": list((pricing.get("resolutions") or {}).keys()) if isinstance(pricing.get("resolutions"), dict) else [],
+        }
+    elif mtype == "upscaler":
+        unit_usd = (
+            _find_first_usd(pricing.get("upscale"))
+            or _find_first_usd(pricing.get("2x"))
+            or _find_first_usd(pricing.get("4x"))
+            or _find_first_usd(pricing.get("generation"))
+            or _find_first_usd(pricing.get("unit"))
+            or _find_first_usd(pricing)
+        )
+        tags.append("Upscaler")
+        norm_caps = {
+            "privacy": privacy,
+            "is_upscaler": True,
+            "scales": [2, 4],
+            "supports_enhance": True,
         }
     elif mtype == "video":
         unit_usd = (
@@ -601,6 +619,8 @@ def _compute_tier_badge(model_obj):
         return "Voice Changer"
     if caps.get("is_sfx"):
         return "Sound Effects"
+    if mtype == "upscaler" or caps.get("is_upscaler"):
+        return "Upscaler"
     if mtype == "tts":
         return "Voice TTS"
     if mtype == "asr":
