@@ -391,21 +391,38 @@ async function _recoverAfterBackgroundDisconnect(kind, prevChatId) {
     }
     await new Promise(r => setTimeout(r, 450));
     try {
-        await loadInit();
-        if (kind === "ast" && prevChatId && Array.isArray(STATE.assistant_chats)) {
-            const match = STATE.assistant_chats.find(c => c.id === prevChatId);
-            if (match) {
-                STATE.activeAstChat = match;
-                renderAssistantSidebar();
-                renderAssistantMessages();
+        for (let attempt = 0; attempt < 5; attempt++) {
+            await loadInit();
+            if (kind === "ast" && prevChatId && Array.isArray(STATE.assistant_chats)) {
+                const match = STATE.assistant_chats.find(c => c.id === prevChatId);
+                if (match) {
+                    const mList = match.messages || [];
+                    const lastM = mList[mList.length - 1];
+                    if (lastM && lastM.role === "user" && attempt < 4) {
+                        await new Promise(r => setTimeout(r, 1800));
+                        continue;
+                    }
+                    STATE.activeAstChat = match;
+                    renderAssistantSidebar();
+                    renderAssistantMessages();
+                    break;
+                }
+            } else if (kind === "rp" && prevChatId && Array.isArray(STATE.chats)) {
+                const match = STATE.chats.find(c => c.id === prevChatId);
+                if (match) {
+                    const mList = match.messages || [];
+                    const lastM = mList[mList.length - 1];
+                    if (lastM && lastM.role === "user" && attempt < 4) {
+                        await new Promise(r => setTimeout(r, 1800));
+                        continue;
+                    }
+                    STATE.activeRpChat = match;
+                    renderRpSidebar();
+                    renderRpMessages();
+                    break;
+                }
             }
-        } else if (kind === "rp" && prevChatId && Array.isArray(STATE.chats)) {
-            const match = STATE.chats.find(c => c.id === prevChatId);
-            if (match) {
-                STATE.activeRpChat = match;
-                renderRpSidebar();
-                renderRpMessages();
-            }
+            break;
         }
         if (typeof showAppToast === "function") showAppToast("Connection restored");
         return true;
@@ -3071,6 +3088,14 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
             if (parts.length) processLines(parts);
             if (done) break;
         }
+        if (buffer.trim()) {
+            processLines([buffer]);
+            buffer = "";
+        }
+        if (!completedCleanly && !astStreamState.userStopped) {
+            const ok = await _recoverAfterBackgroundDisconnect("ast", astStreamState.chatId);
+            if (ok) completedCleanly = true;
+        }
     } catch (err) {
         if (astStreamState.userStopped) {
             completedCleanly = true;
@@ -3093,7 +3118,13 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
         if (astStreamState.chatId) AST_ACTIVE_STREAMS.delete(astStreamState.chatId);
         if (!completedCleanly && targetChat) {
             const msgs = targetChat.messages || [];
-            if (msgs.length) delete msgs[msgs.length - 1]._streamTarget;
+            if (msgs.length && msgs[msgs.length - 1] === aiMsgObj) {
+                if (!aiMsgObj.content && !aiMsgObj.reasoning_content) {
+                    msgs.pop();
+                } else {
+                    delete msgs[msgs.length - 1]._streamTarget;
+                }
+            }
             if (isViewing()) renderAssistantMessages();
         }
         renderAssistantSidebar();

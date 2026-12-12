@@ -2195,31 +2195,61 @@ def execute_venice_edit_multipart(auth_header_val, model_api_id, prompt_text, ra
     """
     Venice /api/v1/image/edit uç noktasına resmi Multipart Form-Data isteği gönderir.
     """
-    edit_ep = "https://api.venice.ai/api/v1/image/edit"
+    edit_ep = (DB.get("settings", {}).get("image_edit_endpoint") or "https://api.venice.ai/api/v1/image/edit").strip()
     auth_headers = {"Authorization": auth_header_val}
     img_bytes = base64.b64decode(raw_b64)
-    files_dict = {"image": ("input.png", img_bytes, "image/png")}
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(BytesIO(img_bytes)) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.width > 2048 or im.height > 2048:
+                im.thumbnail((2048, 2048))
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+            buf = BytesIO()
+            im.save(buf, format="PNG")
+            img_bytes = buf.getvalue()
+    except Exception:
+        pass
+
+    target_model = (model_api_id or "qwen-image-2-1-turbo-edit").strip()
     form_data = {
-        "model": model_api_id or "qwen-image-2-1-turbo-edit",
+        "model": target_model,
         "prompt": prompt_text,
         "safe_mode": "false"
     }
 
     try:
+        files_dict = {"image": ("input.png", img_bytes, "image/png")}
         r = requests.post(edit_ep, headers=auth_headers, data=form_data, files=files_dict, timeout=120)
         if r.status_code == 400 and "safe_mode" in r.text.lower():
             form_data.pop("safe_mode", None)
             files_retry = {"image": ("input.png", img_bytes, "image/png")}
             r = requests.post(edit_ep, headers=auth_headers, data=form_data, files=files_retry, timeout=120)
+        if r.status_code in (400, 404, 422) and target_model != "qwen-image-2-1-turbo-edit":
+            form_data["model"] = "qwen-image-2-1-turbo-edit"
+            files_fb = {"image": ("input.png", img_bytes, "image/png")}
+            r = requests.post(edit_ep, headers=auth_headers, data=form_data, files=files_fb, timeout=120)
 
         if r.status_code == 200:
             data_url = extract_image_from_response(r)
             if data_url:
                 return data_url, None
-            return None, "Edit API yanıtından görsel verisi okunamadı."
-        return None, sanitize_user_error(f"Edit API Hatası ({r.status_code}): {r.text[:300]}")
+            return None, "Edit API returned an empty image payload."
+        return None, sanitize_user_error(
+            f"Edit API Error ({r.status_code}): {r.text[:300]}",
+            source="image_edit",
+            status_code=r.status_code,
+            model_id=form_data.get("model", target_model),
+            endpoint=edit_ep,
+        )
     except Exception as e:
-        return None, sanitize_user_error(f"Edit Bağlantı Hatası: {str(e)}")
+        return None, sanitize_user_error(
+            f"Edit Connection Error: {str(e)}",
+            source="image_edit",
+            model_id=target_model,
+            endpoint=edit_ep,
+        )
 
 
 def execute_venice_multi_edit_multipart(auth_header_val, model_api_id, prompt_text, b64_list):
@@ -4195,7 +4225,8 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         max_imgs = pricing_engine.get_pricing_config(DB).get("max_images_per_turn", 4)
         base += (
             "\n\n[AUTONOMOUS MEDIA, IMG2IMG & RICH PDF GENERATION ENABLED]\n"
-            "Whenever the user asks to generate/edit/create images, videos, or rich PDFs, emit the exact literal tool tag below (never inside backticks, max 1 image unless user explicitly asks for variations):\n"
+            "Whenever the user asks to generate/edit/create images, videos, or rich PDFs — or confirms with short phrases like 'run it', 'do it', 'yes', 'you're not running it', 'try again' — emit the exact literal tool tag below IN THAT SAME RESPONSE (never inside backticks, max 1 image unless user explicitly asks for variations):\n"
+            "CRITICAL EXECUTION RULE: Plain text like 'Running it now.', 'Editing it...', 'Starting now...' executes NOTHING! The backend ONLY runs an image generation/edit/upscale when your reply literally contains the `[GENERATE_IMAGE: ...]`, `[EDIT_IMAGE: ...]`, or `[UPSCALE_IMAGE: ...]` tag. NEVER say you are running or generating media without outputting the literal tag right alongside it.\n"
             f"1. Image: `[GENERATE_IMAGE: {{\"prompt\": \"detailed English visual description\", \"aspect_ratio\": \"1:1\"}}]` (multi max {max_imgs}: `{{\"prompts\": [...], \"aspect_ratio\": \"16:9\"}}`)\n"
             "2. Web Image Attach: `[ATTACH_IMAGE: {\"url\": \"https://example.com/image.jpg\", \"caption\": \"Title\"}]`\n"
             "3. Re-Send Session Image: `[SHOW_FILE: file_xxxxxxxx | Caption]`\n"
@@ -4207,7 +4238,7 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     else:
         base += (
             "\n\n[AUTO MEDIA GENERATION IS CURRENTLY OFF]\n"
-            "You CANNOT generate AI images, edit images, generate videos, or compile PDFs while Auto Media is OFF; politely ask the user to enable Auto Media if requested."
+            "You CANNOT generate AI images, edit images, generate videos, or compile PDFs while Auto Media is OFF; politely ask the user to enable Auto Media in Model Parameters if requested."
         )
 
     if app_mode and local_fs_state is not None:
@@ -6631,25 +6662,46 @@ def _read_media_bytes_by_url(media_url):
 
 
 def _pick_image_model(prefer_edit=False, model_id=None):
+    all_models = DB.get("models", []) or []
     if model_id:
-        m = next((x for x in DB["models"] if x["id"] == model_id and x["type"] == "image"), None)
+        m = next((x for x in all_models if x["id"] == model_id and x["type"] == "image"), None)
         if m:
             return m
-    active_imgs = [x for x in DB["models"] if x["type"] == "image" and x.get("active", True)]
-    if not active_imgs:
-        return None
-    assigned_key = "assistant_edit_model_id" if prefer_edit else "assistant_image_model_id"
-    assigned_id = (DB.get("settings", {}).get(assigned_key) or "").strip()
-    if assigned_id:
-        m_assigned = next((x for x in active_imgs if x["id"] == assigned_id), None)
-        if m_assigned:
-            return m_assigned
+    active_imgs = [x for x in all_models if x.get("type") == "image" and x.get("active", True)]
     if prefer_edit:
-        for kw in ("edit", "qwen", "firered", "turbo", "kontext"):
+        assigned_edit = (DB.get("settings", {}).get("assistant_edit_model_id") or "").strip()
+        if assigned_edit:
+            m_assigned = next((x for x in active_imgs if x["id"] == assigned_edit), None)
+            if m_assigned:
+                return m_assigned
+        for kw in ("edit", "qwen", "firered", "turbo", "kontext", "klein"):
             for m in active_imgs:
                 hay = f"{m.get('api_model_id', '')} {m.get('name', '')}".lower()
                 if kw in hay:
                     return m
+        # Check inactive edit models before falling back to virtual edit model
+        for kw in ("edit", "qwen", "firered", "kontext"):
+            for m in all_models:
+                if m.get("type") == "image":
+                    hay = f"{m.get('api_model_id', '')} {m.get('name', '')}".lower()
+                    if kw in hay:
+                        return m
+        return {
+            "id": "venice_edit_auto",
+            "name": f"{_platform_brand_name()} Image Edit",
+            "api_model_id": "qwen-image-2-1-turbo-edit",
+            "type": "image",
+            "unit_usd": 0.04,
+            "cost": 4000,
+            "active": True,
+        }
+    if not active_imgs:
+        return None
+    assigned_id = (DB.get("settings", {}).get("assistant_image_model_id") or "").strip()
+    if assigned_id:
+        m_assigned = next((x for x in active_imgs if x["id"] == assigned_id), None)
+        if m_assigned:
+            return m_assigned
     return active_imgs[0]
 
 
@@ -7261,12 +7313,11 @@ def _resolve_session_image_url(chat, file_id="", source_url="", allow_latest_fal
     return ""
 
 
-def _maybe_recover_hallucinated_image_tag(user_text, reply):
+def _maybe_recover_hallucinated_image_tag(user_text, reply, chat=None):
     """
-    Safety net: if auto_media is enabled and the user asked to generate/draw/create an image,
-    but the LLM hallucinated that it generated an image (e.g. 'Here is your image' or fake
-    Markdown `![alt](url)`) without outputting the literal `[GENERATE_IMAGE: ...]` tag,
-    automatically synthesize a clean `[GENERATE_IMAGE: ...]` tag so the image is actually rendered.
+    Safety net: if auto_media is enabled and the user asked to generate/edit/run an image,
+    or the LLM stalled with 'Running it now.' / fake Markdown without emitting a literal tool tag,
+    synthesize the appropriate `[EDIT_IMAGE: ...]` or `[GENERATE_IMAGE: ...]` tag so execution actually runs.
     """
     ut = (user_text or "").strip()
     rp = (reply or "").strip()
@@ -7276,7 +7327,20 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
     ut_l = ut.lower()
     rp_l = rp.lower()
 
-    # Check if user explicitly asked for an image (English or Turkish)
+    recent_context = ""
+    latest_img_fid = ""
+    if isinstance(chat, dict):
+        files = attachment_store.ensure_session_files_synced(chat)
+        for f in reversed(files):
+            if f.get("kind") == "image" and f.get("file_id"):
+                latest_img_fid = str(f["file_id"])
+                break
+        hist = []
+        for m in (chat.get("messages") or [])[-6:-1]:
+            if isinstance(m, dict) and m.get("content"):
+                hist.append(str(m["content"]))
+        recent_context = "\n".join(hist).lower()
+
     user_img_verbs = (
         "generate an image", "generate image", "generate ai image", "create an image", "create image", "create ai image",
         "make an image", "make ai image", "make a picture", "draw ", "draw me", "paint ",
@@ -7288,13 +7352,17 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
         "bir görsel", "bir gorsel", "bir resim"
     )
     wants_image = any(k in ut_l for k in user_img_verbs)
-    # Also catch short prompts like "image of a cat" / "picture of a sunset" / "... çiz"
     if not wants_image and re.search(r'\b(image|picture|photo|illustration|artwork|logo|wallpaper|portrait|görsel|resim|resmi|fotoğraf)\s+(of|about|showing|for|yap|üret|oluştur|çiz|ciz)\b', ut_l):
         wants_image = True
-    if not wants_image:
-        return None
 
-    # Check if reply contains a fake markdown image ![alt](...) OR claims it created/generated an image
+    push_run = bool(re.search(
+        r"\b(?:run it|do it|ur not running|you(?:'re| are) not running|not running it|you didn'?t run|just run|execute it|go ahead|make it|apply the edit|çalıştır|calistir|yapmadın|yapmadin)\b",
+        ut_l
+    ))
+    recent_media_talk = any(k in recent_context for k in (
+        "img2img", "edit", "generate a fresh", "running it now", "want me to run", "repaint", "strength", "image"
+    ))
+
     fake_md_match = re.search(r'!\[([^\]]*)\]\([^)]+\)', rp)
     claim_phrases = (
         "here is the image", "here's the image", "here is your image", "here's your image",
@@ -7303,21 +7371,41 @@ def _maybe_recover_hallucinated_image_tag(user_text, reply):
         "image is ready", "here is the illustration", "here's the illustration",
         "here is a picture", "here's a picture", "generated image:", "image generated",
         "fresh ai image done", "ai image done", "generating a brand new one", "there she is", "there it is",
+        "running it now", "doing it now", "starting it now", "editing it now", "generating it now",
+        "executing now", "on it now", "applying the edit",
         "görseli oluşturdum", "gorseli olusturdum", "görsel oluşturuldu", "gorsel olusturuldu",
         "resmi çizdim", "resmi cizdim", "resmi oluşturdum", "resmi olusturdum",
-        "işte görsel", "iste gorsel", "işte resim", "iste resim", "görseliniz hazır", "gorseliniz hazir"
+        "işte görsel", "iste gorsel", "işte resim", "iste resim", "görseliniz hazır", "gorseliniz hazir",
+        "hemen çalıştırıyorum", "şimdi çalıştırıyorum", "düzenliyorum", "oluşturuyorum",
     )
     hallucinated = bool(fake_md_match) or any(p in rp_l for p in claim_phrases)
-    if not hallucinated:
+
+    if not (wants_image or (push_run and recent_media_talk)):
+        return None
+    if not (hallucinated or (push_run and recent_media_talk)):
         return None
 
-    # Extract best prompt: prefer fake markdown alt text if descriptive, else user_text
+    cleaned = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', rp).strip()
+    is_edit_context = bool(latest_img_fid) and any(k in (ut_l + " " + recent_context) for k in ("img2img", "edit", "strength", "repaint", "keep", "base"))
     prompt_str = ut
     if fake_md_match and len((fake_md_match.group(1) or "").strip()) >= 12:
         prompt_str = fake_md_match.group(1).strip()
+    elif push_run and recent_context and len(ut) < 40:
+        # Recover the substantive edit/generation intent from the prior user message if available
+        prior_users = [
+            str(m.get("content") or "").strip()
+            for m in ((chat or {}).get("messages") or [])[:-1]
+            if isinstance(m, dict) and m.get("role") == "user"
+            and len(str(m.get("content") or "").strip()) > 12
+            and not re.search(r"\b(?:img2img\?|run it|ur not running)\b", str(m.get("content") or "").lower())
+        ]
+        if prior_users:
+            prompt_str = prior_users[-1]
 
-    cleaned = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', rp).strip()
-    tag = f'[GENERATE_IMAGE: {json.dumps({"prompt": prompt_str[:500], "aspect_ratio": "1:1"}, ensure_ascii=False)}]'
+    if is_edit_context and "fresh one" not in ut_l and "brand new" not in ut_l:
+        tag = f'[EDIT_IMAGE: {json.dumps({"file_id": latest_img_fid, "prompt": prompt_str[:500], "strength": 0.65}, ensure_ascii=False)}]'
+    else:
+        tag = f'[GENERATE_IMAGE: {json.dumps({"prompt": prompt_str[:500], "aspect_ratio": "1:1"}, ensure_ascii=False)}]'
     return (cleaned + "\n\n" + tag).strip() if cleaned else tag
 
 
@@ -8195,7 +8283,7 @@ def _detect_hallucinated_media_attachment(
         return None
     if list(_iter_tool_tag_matches(reply, (
         "ATTACH_IMAGE", "FETCH_IMAGE", "SEND_IMAGE", "SHOW_IMAGE", "SHOW_FILE",
-        "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE",
+        "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE",
         "IMAGE_SEARCH", "SEARCH_IMAGES", "FIND_IMAGES", "FIRECRAWL_IMAGES",
         "WEB_SEARCH", "FIRECRAWL_SEARCH", "SEARCH_WEB",
         "FIRECRAWL_SCRAPE", "FIRECRAWL_MAP", "FIRECRAWL_CRAWL", "FIRECRAWL_EXTRACT", "FIRECRAWL", "WEB_SCRAPE", "FETCH_URL",
@@ -8238,6 +8326,34 @@ def _detect_hallucinated_media_attachment(
         for pat in claim_patterns:
             if re.search(pat, no_code, re.IGNORECASE):
                 return "Model claimed photos were delivered/checked without attaching any real image or emitting [ATTACH_IMAGE: https://...]."
+
+    return None
+
+
+def _detect_stalled_media_promise(reply, user_query="", chat=None, auto_media=False, had_media_files=False):
+    """Detect when auto_media is ON and the model stalled with 'Running it now.' or didn't emit EDIT_IMAGE/GENERATE_IMAGE despite user push."""
+    if not auto_media or not reply or had_media_files:
+        return None
+    rp_up = reply.upper()
+    if any(tag in rp_up for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE", "ATTACH_IMAGE")):
+        return None
+
+    no_code = re.sub(r'```[\s\S]*?```', '', reply).strip()
+    if re.search(
+        r"\b(?:running it now|doing it now|starting (?:it|the edit|generation)|editing (?:it )?now|generating (?:it )?(?:now|a fresh)|"
+        r"executing now|on it now|applying (?:the )?edit|let me run (?:it|that)|working on (?:it|that) now|"
+        r"hemen çalıştırıyorum|şimdi çalıştırıyorum|düzenliyorum|oluşturuyorum)\b",
+        no_code, re.IGNORECASE
+    ):
+        return "Model claimed it is running/generating/editing now without emitting a literal [EDIT_IMAGE: ...], [GENERATE_IMAGE: ...], or [UPSCALE_IMAGE: ...] tag."
+
+    ut_l = (user_query or "").strip().lower()
+    if re.search(r"\b(?:run it|do it|ur not running|you(?:'re| are) not running|not running it|you didn'?t run|just run|execute it|çalıştır|calistir|yapmadın|yapmadin)\b", ut_l):
+        hist_txt = ""
+        if isinstance(chat, dict):
+            hist_txt = "\n".join(str(m.get("content") or "") for m in (chat.get("messages") or [])[-6:-1] if isinstance(m, dict)).lower()
+        if any(k in hist_txt for k in ("img2img", "edit", "generate", "running it now", "want me to run", "repaint", "upscale", "image")):
+            return "User pushed to run the pending image generation/edit ('" + ut_l[:60] + "'), but model still omitted the literal [EDIT_IMAGE: ...] or [GENERATE_IMAGE: ...] tag."
 
     return None
 
@@ -9045,18 +9161,44 @@ def _run_non_agent_tool_passes(
                     user_query=user_query,
                     had_media_files=bool(pre_generated_files)
                 )
-                if halluc_reason and retries_left > 0 and hallucination_retries < 2:
+                stalled_media_reason = None if halluc_reason else _detect_stalled_media_promise(
+                    reply,
+                    user_query=user_query,
+                    chat=chat,
+                    auto_media=auto_media,
+                    had_media_files=bool(pre_generated_files)
+                )
+                active_reason = halluc_reason or stalled_media_reason
+                if active_reason and retries_left > 0 and hallucination_retries < 2:
                     hallucination_retries += 1
-                    yield ("status", "Görsel eki doğrulanıyor — düzeltiliyor...")
-                    corr_prompt = (
-                        f"[SYSTEM CHECK FAILED — {retries_left} step(s) left]\n"
-                        f"{halluc_reason}\n"
-                        "ZERO images were actually attached! Never write '[Assistant Generated/Attached Media: ...]', "
-                        "never invent file_ids, and never say 'here are the photos / grinding now' without emitting real tool tags. "
-                        "Emit literal [ATTACH_IMAGE: https://exact-verified-url | Short Caption] tags using ONLY real direct image URLs already returned by tools "
-                        "(or run [FIRECRAWL_SCRAPE: https://...] / [IMAGE_SEARCH: ...] now if you still need direct image URLs). "
-                        "If no real verified image URLs could be obtained, honestly state that 0 images were attached and explain why."
-                    )
+                    if stalled_media_reason:
+                        yield ("status", "Triggering image tool...")
+                        latest_fid = ""
+                        for _f in reversed(attachment_store.ensure_session_files_synced(chat)):
+                            if _f.get("kind") == "image" and _f.get("file_id"):
+                                latest_fid = _f["file_id"]
+                                break
+                        fid_hint = f" (latest session image is `{latest_fid}`)" if latest_fid else ""
+                        corr_prompt = (
+                            f"[SYSTEM CHECK FAILED — {retries_left} step(s) left]\n"
+                            f"{stalled_media_reason}\n"
+                            "You CANNOT execute an edit or generation by saying 'Running it now.' or asking again in plain text!\n"
+                            f"Output the literal `[EDIT_IMAGE: {{\"file_id\": \"{latest_fid or 'file_xxxxxxxx'}\", \"prompt\": \"clear English edit instructions\", \"strength\": 0.65}}]` "
+                            "or `[GENERATE_IMAGE: {\"prompt\": \"...\", \"aspect_ratio\": \"1:1\"}]` "
+                            f"or `[UPSCALE_IMAGE: {{\"file_id\": \"{latest_fid or 'file_xxxxxxxx'}\", \"scale\": 2}}]` tag RIGHT NOW in this response{fid_hint}. "
+                            "Do NOT reply without the literal tool tag."
+                        )
+                    else:
+                        yield ("status", "Verifying media attachment — fixing...")
+                        corr_prompt = (
+                            f"[SYSTEM CHECK FAILED — {retries_left} step(s) left]\n"
+                            f"{halluc_reason}\n"
+                            "ZERO images were actually attached! Never write '[Assistant Generated/Attached Media: ...]', "
+                            "never invent file_ids, and never say 'here are the photos / grinding now' without emitting real tool tags. "
+                            "Emit literal [ATTACH_IMAGE: https://exact-verified-url | Short Caption] tags using ONLY real direct image URLs already returned by tools "
+                            "(or run [FIRECRAWL_SCRAPE: https://...] / [IMAGE_SEARCH: ...] now if you still need direct image URLs). "
+                            "If no real verified image URLs could be obtained, honestly state that 0 images were attached and explain why."
+                        )
                     conv_msgs = _compact_tool_loop_messages(
                         conv_msgs + [
                             {"role": "assistant", "content": reply},
@@ -9091,7 +9233,7 @@ def _run_non_agent_tool_passes(
                 if halluc_reason:
                     reply = _strip_non_agent_status_tags(reply)
                     if not any(k in reply.lower() for k in ("indirilemedi", "eklenemedi", "0 images", "could not attach", "failed")):
-                        reply = (reply + "\n\n*(Not: Bu adımda herhangi bir görsel sistem üzerinden indirilemedi/eklenemedi.)*").strip()
+                        reply = (reply + "\n\n*(Note: No image could be attached in this step.)*").strip()
                 break
 
             yield ("status", "Görsel ekleniyor...")
@@ -9917,7 +10059,7 @@ def api_assistant_send_stream():
             if not reply and not pre_generated_files and not has_local_outputs and not interactive_questions:
                 if chat.get("messages"):
                     chat["messages"].pop()
-                yield f"data: {json.dumps({'error': 'Model boş yanıt döndürdü. Kota düşülmedi.'}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'error': 'Model returned an empty response. No quota was deducted.'}, ensure_ascii=False)}\n\n"
                 return
 
             if total_in <= 0:
@@ -9944,7 +10086,7 @@ def api_assistant_send_stream():
             )
             has_media_tag = any(tag in reply_upper for tag in ("GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_PDF", "EDIT_IMAGE", "UPSCALE_IMAGE"))
             if auto_media and not has_media_tag and not has_web_img_tag and not generated_files and not has_local_outputs:
-                recovered = _maybe_recover_hallucinated_image_tag(content, reply)
+                recovered = _maybe_recover_hallucinated_image_tag(content, reply, chat=chat)
                 if recovered:
                     reply = recovered
                     has_media_tag = True
@@ -10677,7 +10819,7 @@ def api_assistant_regenerate_stream(chat_id):
                     if _m.get("role") == "user":
                         last_user_txt = _m.get("content") or ""
                         break
-                recovered = _maybe_recover_hallucinated_image_tag(last_user_txt, reply)
+                recovered = _maybe_recover_hallucinated_image_tag(last_user_txt, reply, chat=chat)
                 if recovered:
                     reply = recovered
                     has_media_tag = True
