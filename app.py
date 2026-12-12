@@ -1661,21 +1661,46 @@ def call_llm_api_stream(
         r_lvl_int = 1
 
     def _clean_msgs_for_retry(raw_msgs, keep_tail=None, keep_only_last_image=False):
-        cleaned = []
         raw_list = [m for m in (raw_msgs or []) if isinstance(m, dict)]
-        if keep_tail and len(raw_list) > keep_tail + 1:
-            sys_head = [m for m in raw_list[:1] if m.get("role") == "system"]
-            raw_list = sys_head + raw_list[-keep_tail:]
-        last_idx = len(raw_list) - 1
-        for idx_m, m in enumerate(raw_list):
+        # Merge all leading system messages into one single system message
+        sys_parts = []
+        non_sys = []
+        for m in raw_list:
+            if (m.get("role") or "") == "system":
+                sys_parts.append(str(m.get("content") or ""))
+            else:
+                non_sys.append(m)
+        if keep_tail and len(non_sys) > keep_tail:
+            non_sys = non_sys[-keep_tail:]
+        ordered = ([{"role": "system", "content": "\n\n".join(p for p in sys_parts if p)}] if sys_parts else []) + non_sys
+
+        cleaned = []
+        last_idx = len(ordered) - 1
+        for idx_m, m in enumerate(ordered):
             role = m.get("role") or "user"
             c = m.get("content")
-            if keep_only_last_image and idx_m < last_idx and isinstance(c, list):
-                text_parts = [str(p.get("text") or "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
-                c = "\n".join(t for t in text_parts if t).strip() or "[previous image]"
+            if isinstance(c, list):
+                if keep_only_last_image and idx_m < last_idx:
+                    text_parts = [str(p.get("text") or "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
+                    c = "\n".join(t for t in text_parts if t).strip() or "[previous image]"
+                else:
+                    norm_parts = []
+                    for p in c:
+                        if not isinstance(p, dict):
+                            continue
+                        if p.get("type") == "image_url" and isinstance(p.get("image_url"), dict):
+                            u_val = p["image_url"].get("url")
+                            if u_val:
+                                norm_parts.append({"type": "image_url", "image_url": {"url": u_val}})
+                        else:
+                            norm_parts.append(p)
+                    c = norm_parts or "."
             if c is None or c == "":
                 c = "."
-            cleaned.append({"role": role, "content": c})
+            if cleaned and cleaned[-1]["role"] == role and isinstance(cleaned[-1]["content"], str) and isinstance(c, str):
+                cleaned[-1]["content"] = cleaned[-1]["content"] + "\n\n" + c
+            else:
+                cleaned.append({"role": role, "content": c})
         return cleaned
 
     def _open_stream_with_recovery():
@@ -4530,12 +4555,12 @@ def build_assistant_prompt_messages(sys_prompt, chat_messages, last_user_api_con
         first_kept_idx = idx
 
     selected_rev.reverse()
-    out_msgs = [{"role": "system", "content": sys_prompt}]
+    full_sys = sys_prompt
     if first_kept_idx > 0:
         digest_txt = _build_earlier_turns_digest(msgs[:first_kept_idx])
         if digest_txt:
-            out_msgs.append({"role": "system", "content": digest_txt})
-    return out_msgs + selected_rev
+            full_sys = f"{sys_prompt}\n\n{digest_txt}"
+    return [{"role": "system", "content": full_sys}] + selected_rev
 
 
 def _strip_html_tags(raw_html):
