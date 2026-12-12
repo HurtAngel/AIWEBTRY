@@ -953,8 +953,37 @@ def _platform_brand_name():
     return (DB.get("settings", {}).get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
 
 
-def log_api_error(source="api", status_code=None, raw_error="", model_id="", username="", endpoint=""):
-    """Record raw unmasked upstream API errors for the Admin Panel."""
+_ASYNC_SAVE_LOCK = threading.Lock()
+_ASYNC_SAVE_PENDING = False
+_ASYNC_SAVE_RUNNING = False
+
+
+def _schedule_async_save_db():
+    global _ASYNC_SAVE_PENDING, _ASYNC_SAVE_RUNNING
+    with _ASYNC_SAVE_LOCK:
+        _ASYNC_SAVE_PENDING = True
+        if _ASYNC_SAVE_RUNNING:
+            return
+        _ASYNC_SAVE_RUNNING = True
+
+    def _bg_save():
+        global _ASYNC_SAVE_PENDING, _ASYNC_SAVE_RUNNING
+        while True:
+            with _ASYNC_SAVE_LOCK:
+                if not _ASYNC_SAVE_PENDING:
+                    _ASYNC_SAVE_RUNNING = False
+                    return
+                _ASYNC_SAVE_PENDING = False
+            try:
+                save_db()
+            except Exception:
+                pass
+
+    threading.Thread(target=_bg_save, daemon=True).start()
+
+
+def log_api_error(source="api", status_code=None, raw_error="", model_id="", username="", endpoint="", persist=True):
+    """Record raw unmasked upstream API errors for the Admin Panel without blocking hot streaming paths."""
     try:
         sc = None
         if status_code is not None:
@@ -981,10 +1010,8 @@ def log_api_error(source="api", status_code=None, raw_error="", model_id="", use
             logs.append(entry)
             if len(logs) > 300:
                 DB["api_error_logs"] = logs[-300:]
-            try:
-                save_db_unlocked()
-            except Exception:
-                pass
+        if persist:
+            _schedule_async_save_db()
     except Exception:
         pass
 
@@ -1015,15 +1042,15 @@ def sanitize_user_error(err_msg, source="api", status_code=None, model_id="", us
                 username=username,
                 endpoint=endpoint,
             )
-        if status_code in (429,) or "429" in txt or "rate limit" in low or "too many requests" in low:
+        if status_code in (429,) or bool(re.search(r'\b429\b', txt)) or "rate limit" in low or "too many requests" in low:
             return f"{brand} AI is currently experiencing high demand. Please try again in a moment."
-        if status_code in (402,) or "402" in txt or "insufficient" in low or "balance" in low or "quota exceeded" in low:
+        if status_code in (402,) or bool(re.search(r'\b402\b', txt)) or "insufficient" in low or "balance" in low or "quota exceeded" in low:
             return f"{brand} AI service capacity is temporarily unavailable. Please try again shortly."
-        if status_code in (401, 403) or "401" in txt or "403" in txt or "unauthorized" in low or "invalid api key" in low:
+        if status_code in (401, 403) or bool(re.search(r'\b(401|403)\b', txt)) or "unauthorized" in low or "invalid api key" in low:
             return f"{brand} AI engine authentication is temporarily unavailable. Please try again later."
-        if status_code in (400, 404, 422) or any(c in txt for c in ("400", "404", "422")):
+        if status_code in (400, 404, 422) or bool(re.search(r'\b(400|404|422)\b', txt)):
             return "This request could not be processed by the selected model. Please adjust your prompt or try another model."
-        if status_code in (500, 502, 503, 504) or any(c in txt for c in ("500", "502", "503", "504", "timeout", "timed out")):
+        if status_code in (500, 502, 503, 504) or bool(re.search(r'\b(500|502|503|504)\b', txt)) or "timeout" in low or "timed out" in low:
             return f"{brand} AI engine is temporarily unavailable. Please try again in a moment."
         return f"{brand} AI encountered a temporary connection issue. Please try again."
 
@@ -1266,29 +1293,31 @@ def _messages_contain_image(messages):
 
 
 def _resolve_vision_fallback_model(primary_model=None):
-    models = DB.get("models", [])
-    fb = (
-        next((m for m in models if m.get("type") == "chat" and m.get("api_model_id") == "gemma-4-uncensored"), None)
-        or next((m for m in models if m.get("type") == "chat" and "gemma-4" in str(m.get("api_model_id", "")).lower()), None)
+    models = DB.get("models", []) or []
+    p_id = (primary_model or {}).get("id")
+    p_api = (primary_model or {}).get("api_model_id")
+    active_vision = [
+        m for m in models
+        if m.get("type") == "chat"
+        and m.get("active", True)
+        and m.get("supports_vision")
+        and m.get("id") != p_id
+        and m.get("api_model_id") != p_api
+    ]
+    if active_vision:
+        preferred = next((m for m in active_vision if "gemma-4" in str(m.get("api_model_id", "")).lower()), None)
+        return preferred or active_vision[0]
+    any_gemma = next(
+        (m for m in models if m.get("type") == "chat" and m.get("api_model_id") == "gemma-4-uncensored" and m.get("api_model_id") != p_api),
+        None
     )
-    if fb:
-        return fb
-    return {
-        "id": "gemma-4-uncensored",
-        "name": f"{_platform_brand_name()} Vision",
-        "api_model_id": "gemma-4-uncensored",
-        "type": "chat",
-        "endpoint_override": "",
-        "supports_vision": True,
-        "price_per_1m_in": float((primary_model or {}).get("price_per_1m_in") or 0.2),
-        "price_per_1m_out": float((primary_model or {}).get("price_per_1m_out") or 0.8),
-    }
+    return any_gemma
 
 
 def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None):
     has_img = _messages_contain_image(messages)
-    fb_model = _resolve_vision_fallback_model(model_obj)
-    if has_img and model_obj.get("supports_vision") is False and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+    fb_model = _resolve_vision_fallback_model(model_obj) if has_img else None
+    if has_img and model_obj.get("supports_vision") is False and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
         reply, usage = call_llm_api_with_usage(
             messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
             temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
@@ -1301,7 +1330,7 @@ def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_to
         )
         return reply, usage, model_obj
     except Exception:
-        if has_img and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+        if has_img and model_obj.get("supports_vision") is not True and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
             reply, usage = call_llm_api_with_usage(
                 messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
                 temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
@@ -1316,8 +1345,8 @@ def _stream_llm_with_vision_fallback(
     reasoning_level=1, yield_structured=False
 ):
     has_img = _messages_contain_image(messages)
-    fb_model = _resolve_vision_fallback_model(model_obj)
-    if has_img and model_obj.get("supports_vision") is False and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+    fb_model = _resolve_vision_fallback_model(model_obj) if has_img else None
+    if has_img and model_obj.get("supports_vision") is False and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
         if isinstance(meta_out, dict):
             meta_out["used_model"] = fb_model
             meta_out["switched_vision"] = True
@@ -1343,7 +1372,7 @@ def _stream_llm_with_vision_fallback(
             emitted_any = True
             yield delta
     except Exception:
-        if has_img and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+        if has_img and model_obj.get("supports_vision") is not True and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
             if isinstance(usage_out, dict):
                 usage_out.clear()
             if isinstance(meta_out, dict):
@@ -1550,17 +1579,183 @@ def _run_uncensored_fallback_chain(
     return last_reply, last_usage, last_model
 
 
+def _normalize_image_data_url_for_llm(data_url, max_dim=1600, max_b64_bytes=1_500_000):
+    """Validate and normalize image data URIs (converting HEIC/BMP/oversized images to clean JPEG/PNG)."""
+    u = str(data_url or "").strip()
+    if not u:
+        return None
+    if u.startswith("http://") or u.startswith("https://"):
+        return u
+    if not u.startswith("data:") or "," not in u:
+        return None
+    hdr, b64_part = u.split(",", 1)
+    b64_part = re.sub(r"\s+", "", b64_part)
+    if not b64_part:
+        return None
+    mime_match = re.match(r"data:([^;]+)", hdr.strip().lower())
+    mime = (mime_match.group(1).strip() if mime_match else "") or "image/png"
+    supported_mimes = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif")
+    try:
+        raw = base64.b64decode(b64_part, validate=False)
+    except Exception:
+        return None
+    if not raw:
+        return None
+
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(BytesIO(raw)) as im:
+            w, h = im.size
+            needs_resize = (w > max_dim or h > max_dim)
+            needs_fmt = mime not in supported_mimes
+            needs_size = len(raw) > max_b64_bytes
+            if needs_resize or needs_fmt or needs_size:
+                im = ImageOps.exif_transpose(im)
+                if needs_resize:
+                    im.thumbnail((max_dim, max_dim))
+                has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+                out_buf = BytesIO()
+                if has_alpha and mime == "image/png" and not needs_size:
+                    im.save(out_buf, format="PNG", optimize=True)
+                    out_mime = "image/png"
+                else:
+                    if im.mode != "RGB":
+                        bg = Image.new("RGB", im.size, (255, 255, 255))
+                        if im.mode in ("RGBA", "LA"):
+                            bg.paste(im, mask=im.split()[-1])
+                        else:
+                            bg.paste(im.convert("RGB"))
+                        im = bg
+                    im.save(out_buf, format="JPEG", quality=85, optimize=True)
+                    out_mime = "image/jpeg"
+                out_b64 = base64.b64encode(out_buf.getvalue()).decode("ascii")
+                return f"data:{out_mime};base64,{out_b64}"
+    except Exception:
+        if mime not in supported_mimes or len(raw) > max_b64_bytes:
+            return None
+
+    norm_mime = "image/jpeg" if mime == "image/jpg" else mime
+    return f"data:{norm_mime};base64,{b64_part}"
+
+
+def _merge_msg_contents(c1, c2):
+    if isinstance(c1, str) and isinstance(c2, str):
+        return (c1 + "\n\n" + c2).strip() or "."
+    parts = []
+    for item in (c1, c2):
+        if isinstance(item, list):
+            parts.extend(item)
+        elif isinstance(item, str) and item.strip():
+            parts.append({"type": "text", "text": item})
+    return parts or "."
+
+
+def _clean_messages_for_llm(
+    raw_msgs,
+    keep_tail=None,
+    keep_only_last_image=False,
+    max_images_in_last=None,
+    image_max_dim=1600,
+    image_max_bytes=1_500_000,
+    drop_image_detail=False,
+):
+    raw_list = [m for m in (raw_msgs or []) if isinstance(m, dict)]
+    sys_parts = []
+    non_sys = []
+    for m in raw_list:
+        if (m.get("role") or "") == "system":
+            sys_parts.append(str(m.get("content") or ""))
+        else:
+            non_sys.append(m)
+    if keep_tail:
+        if len(non_sys) > keep_tail:
+            non_sys = non_sys[-keep_tail:]
+        while len(non_sys) > 1 and (non_sys[0].get("role") or "") == "assistant":
+            non_sys = non_sys[1:]
+    ordered = ([{"role": "system", "content": "\n\n".join(p for p in sys_parts if p)}] if sys_parts else []) + non_sys
+
+    cleaned = []
+    last_idx = len(ordered) - 1
+    for idx_m, m in enumerate(ordered):
+        role = m.get("role") or "user"
+        c = m.get("content")
+        if isinstance(c, list):
+            if keep_only_last_image and idx_m < last_idx:
+                text_parts = []
+                for p in c:
+                    if not isinstance(p, dict):
+                        continue
+                    if p.get("type") == "text":
+                        txt_v = str(p.get("text") or "").strip()
+                        if txt_v:
+                            text_parts.append(txt_v)
+                    elif p.get("type") == "file" and isinstance(p.get("file"), dict):
+                        fn = str(p["file"].get("filename") or "file").strip()
+                        text_parts.append(f"[Attached file: {fn}]")
+                c = "\n".join(text_parts).strip() or "[previous image]"
+            else:
+                norm_parts = []
+                for p in c:
+                    if not isinstance(p, dict):
+                        continue
+                    ptype = p.get("type")
+                    if ptype == "image_url" and isinstance(p.get("image_url"), dict):
+                        norm_u = _normalize_image_data_url_for_llm(
+                            p["image_url"].get("url"),
+                            max_dim=image_max_dim,
+                            max_b64_bytes=image_max_bytes,
+                        )
+                        if norm_u:
+                            img_obj = {"url": norm_u}
+                            if not drop_image_detail and p["image_url"].get("detail") in ("auto", "high", "low"):
+                                img_obj["detail"] = p["image_url"]["detail"]
+                            norm_parts.append({"type": "image_url", "image_url": img_obj})
+                        else:
+                            norm_parts.append({"type": "text", "text": "[Image skipped: invalid or unsupported format]"})
+                    elif ptype == "file" and isinstance(p.get("file"), dict):
+                        fn = str(p["file"].get("filename") or "file").strip()
+                        norm_parts.append({"type": "text", "text": f"[Attached file: {fn} (binary file not inline-readable)]"})
+                    elif ptype == "text":
+                        txt_v = str(p.get("text") or "")
+                        if txt_v:
+                            norm_parts.append({"type": "text", "text": txt_v})
+                    else:
+                        norm_parts.append(p)
+
+                if max_images_in_last is not None and idx_m == last_idx:
+                    img_indices = [i for i, p in enumerate(norm_parts) if isinstance(p, dict) and p.get("type") == "image_url"]
+                    if len(img_indices) > max_images_in_last:
+                        drop_set = set(img_indices[:-max_images_in_last]) if max_images_in_last > 0 else set(img_indices)
+                        norm_parts = [
+                            ({"type": "text", "text": "[Earlier image omitted in compatibility retry]"} if i in drop_set else p)
+                            for i, p in enumerate(norm_parts)
+                        ]
+
+                if norm_parts and all(isinstance(p, dict) and p.get("type") == "text" for p in norm_parts):
+                    c = "\n".join(str(p.get("text") or "") for p in norm_parts).strip() or "."
+                else:
+                    c = norm_parts or "."
+        if c is None or c == "":
+            c = "."
+        if cleaned and cleaned[-1]["role"] == role:
+            cleaned[-1]["content"] = _merge_msg_contents(cleaned[-1]["content"], c)
+        else:
+            cleaned.append({"role": role, "content": c})
+    return cleaned
+
+
 def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
     mtok = int(max_tokens if max_tokens is not None else DB["settings"].get("default_max_tokens", 600))
+    norm_messages = _clean_messages_for_llm(messages)
 
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
-            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
+            last_user_msg = next((m["content"] for m in reversed(norm_messages) if m["role"] == "user"), "Hello")
             txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
-            return txt, {"prompt_tokens": pricing_engine.estimate_tokens(messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
+            return txt, {"prompt_tokens": pricing_engine.estimate_tokens(norm_messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
         raise Exception("AI Engine API key is not configured!")
 
     v_params = {
@@ -1577,7 +1772,7 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
     }
     payload = {
         "model": model_api_id,
-        "messages": messages,
+        "messages": norm_messages,
         "temperature": temp,
         "max_tokens": mtok,
         "venice_parameters": v_params
@@ -1595,7 +1790,7 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
     reply = sanitize_model_leak(strip_thinking_tags(data["choices"][0]["message"]["content"]))
     usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     usage = {
-        "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(messages)),
+        "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(norm_messages)),
         "completion_tokens": int(usage_raw.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
     }
     return reply, usage
@@ -1621,13 +1816,14 @@ def call_llm_api_stream(
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
     mtok = int(max_tokens if max_tokens is not None else DB["settings"].get("default_max_tokens", 600))
+    base_msgs = _clean_messages_for_llm(messages)
 
     if not api_key:
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
-            last_user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "Hello")
+            last_user_msg = next((m["content"] for m in reversed(base_msgs) if m["role"] == "user"), "Hello")
             txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure API key in Admin Panel.\""
             if isinstance(usage_out, dict):
-                usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(messages)
+                usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(base_msgs)
                 usage_out["completion_tokens"] = pricing_engine.estimate_tokens(txt)
             yield ("content", txt) if yield_structured else txt
             return
@@ -1645,7 +1841,7 @@ def call_llm_api_stream(
     }
     payload = {
         "model": model_api_id,
-        "messages": messages,
+        "messages": base_msgs,
         "temperature": temp,
         "max_tokens": mtok,
         "stream": True,
@@ -1660,65 +1856,30 @@ def call_llm_api_stream(
     except Exception:
         r_lvl_int = 1
 
-    def _clean_msgs_for_retry(raw_msgs, keep_tail=None, keep_only_last_image=False):
-        raw_list = [m for m in (raw_msgs or []) if isinstance(m, dict)]
-        # Merge all leading system messages into one single system message
-        sys_parts = []
-        non_sys = []
-        for m in raw_list:
-            if (m.get("role") or "") == "system":
-                sys_parts.append(str(m.get("content") or ""))
-            else:
-                non_sys.append(m)
-        if keep_tail and len(non_sys) > keep_tail:
-            non_sys = non_sys[-keep_tail:]
-        ordered = ([{"role": "system", "content": "\n\n".join(p for p in sys_parts if p)}] if sys_parts else []) + non_sys
-
-        cleaned = []
-        last_idx = len(ordered) - 1
-        for idx_m, m in enumerate(ordered):
-            role = m.get("role") or "user"
-            c = m.get("content")
-            if isinstance(c, list):
-                if keep_only_last_image and idx_m < last_idx:
-                    text_parts = [str(p.get("text") or "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
-                    c = "\n".join(t for t in text_parts if t).strip() or "[previous image]"
-                else:
-                    norm_parts = []
-                    for p in c:
-                        if not isinstance(p, dict):
-                            continue
-                        if p.get("type") == "image_url" and isinstance(p.get("image_url"), dict):
-                            u_val = p["image_url"].get("url")
-                            if u_val:
-                                norm_parts.append({"type": "image_url", "image_url": {"url": u_val}})
-                        else:
-                            norm_parts.append(p)
-                    c = norm_parts or "."
-            if c is None or c == "":
-                c = "."
-            if cleaned and cleaned[-1]["role"] == role and isinstance(cleaned[-1]["content"], str) and isinstance(c, str):
-                cleaned[-1]["content"] = cleaned[-1]["content"] + "\n\n" + c
-            else:
-                cleaned.append({"role": role, "content": c})
-        return cleaned
-
     def _open_stream_with_recovery():
         attempts = [payload]
-        # Retry 1: Strip strict reasoning/thinking/stream_options params that some models reject with 400/422
+        # Retry 1: Strip strict reasoning/thinking/stream_options/detail params that some models reject with 400/422
         p_min = {
             "model": model_api_id,
-            "messages": _clean_msgs_for_retry(messages),
+            "messages": _clean_messages_for_llm(messages, drop_image_detail=True),
             "temperature": temp,
             "max_tokens": mtok,
             "stream": True,
             "venice_parameters": {"include_venice_system_prompt": False},
         }
         attempts.append(p_min)
-        # Retry 2: If context window or image count exceeded, trim to system + last 6 messages (keep only latest image)
+        # Retry 2: Trim to system + last 6 messages, keep at most 1 compact image & drop custom venice_parameters
         p_trim = {
             "model": model_api_id,
-            "messages": _clean_msgs_for_retry(messages, keep_tail=6, keep_only_last_image=True),
+            "messages": _clean_messages_for_llm(
+                messages,
+                keep_tail=6,
+                keep_only_last_image=True,
+                max_images_in_last=1,
+                image_max_dim=1024,
+                image_max_bytes=600_000,
+                drop_image_detail=True,
+            ),
             "temperature": temp,
             "max_tokens": min(mtok, 2048),
             "stream": True,
@@ -1745,6 +1906,7 @@ def call_llm_api_stream(
                 raw_error=f"Attempt {idx_a + 1} failed ({last_status}), retrying with cleaner payload: {last_text}",
                 model_id=model_api_id,
                 endpoint=url,
+                persist=False,
             )
         raise Exception(sanitize_user_error(
             f"Chat API Error ({last_status}): {last_text}",
@@ -4327,8 +4489,8 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                     })
                 else:
                     multimodal_parts.append({
-                        "type": "file",
-                        "file": {"file_data": data_url, "filename": fname}
+                        "type": "text",
+                        "text": f"[UPLOADED FILE {sf_rec['file_id']} — {fname} ({mime or 'binary'}): Binary or scanned file saved in session; plain-text extraction was unavailable.]"
                     })
                 saved_attachments.append({
                     "file_id": sf_rec["file_id"], "name": fname, "title": sf_rec.get("title") or fname,
@@ -4336,7 +4498,21 @@ def prepare_assistant_turn_payload(user, chat, content, attachments, image_detai
                 })
 
     # Module 3: On-demand re-analysis of earlier session files (explicit picker OR smart back-reference)
-    ref_ids = attachment_store.detect_referenced_file_ids(chat, content, explicit_ids=referenced_file_ids)
+    has_new_image_upload = any(a.get("kind") == "image" for a in saved_attachments)
+    c_low = (content or "").lower()
+    wants_prior_alongside_upload = bool(
+        referenced_file_ids
+        or re.search(r"\bfile_[a-f0-9]{6,12}\b", c_low)
+        or any(k in c_low for k in (
+            "ilk", "önceki", "onceki", "birinci", "ikinci", "üçüncü", "ucuncu", "eski",
+            "karşılaştır", "karsilastir", "ikisini", "hepsini", "tüm", "tum",
+            "first", "previous", "earlier", "second", "third", "compare", "both", "all "
+        ))
+    )
+    if has_new_image_upload and not wants_prior_alongside_upload:
+        ref_ids = []
+    else:
+        ref_ids = attachment_store.detect_referenced_file_ids(chat, content, explicit_ids=referenced_file_ids)
     session_by_id = {f["file_id"]: f for f in (chat.get("session_files") or []) if isinstance(f, dict)}
     loaded_refs = []
     for fid in ref_ids:
