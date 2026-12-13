@@ -11072,11 +11072,13 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
         if ok and model_obj:
             ctx = [{"role": "system", "content": "You are Aethel in a chat room. Participants speak as [Name]: message."}]
             for m in room_list[-15:]:
-                if m.get("type") == "text" or "content" in m:
-                    u_name = m.get("user") or m.get("sender")
-                    ctx.append({"role": "user", "content": f"[{u_name}]: {m['content']}"})
-                elif m.get("type") == "ai_text":
+                if m.get("type") == "ai_text":
                     ctx.append({"role": "assistant", "content": m["content"]})
+                elif m.get("type") == "text" or "content" in m:
+                    u_name = m.get("user") or m.get("sender")
+                    clean_c = re.sub(r'^\s*@(?:txt|img2img|edit|img|vid)\b\s*', '', str(m.get("content") or ""), flags=re.IGNORECASE).strip()
+                    if clean_c:
+                        ctx.append({"role": "user", "content": f"[{u_name}]: {clean_c}"})
             try:
                 reply, usage = call_llm_api_with_usage(ctx, model_obj["api_model_id"], model_obj.get("endpoint_override", ""))
                 if not (reply or "").strip():
