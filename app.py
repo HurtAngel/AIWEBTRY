@@ -1236,50 +1236,10 @@ _LEVEL_TO_EFFORT = {1: "none", 2: "minimal", 3: "low", 4: "medium", 5: "high", 6
 
 def _build_reasoning_params(model_obj, reasoning_level=1):
     """
-    Convert UI reasoning level (1..6) into capability-matched Venice `venice_parameters`
-    and top-level `reasoning` payload fields.
+    Aethel uses its own input-output <think> reasoning pipeline (system prompt guidance +
+    live <think>/<thinking> UI streaming) rather than vendor-specific reasoning API toggles.
     """
-    try:
-        lvl = max(1, min(6, int(reasoning_level or 1)))
-    except Exception:
-        lvl = 1
-
-    caps = (model_obj.get("capabilities") if isinstance(model_obj, dict) else {}) or {}
-    opts = [str(o).lower() for o in (caps.get("reasoningEffortOptions") or []) if o]
-    supp_effort = bool(caps.get("supportsReasoningEffort")) or bool(opts)
-    supp_reasoning = bool(caps.get("supportsReasoning")) or supp_effort
-
-    if lvl <= 1:
-        v_params = {"disable_thinking": True, "strip_thinking_response": True}
-        r_param = None
-        if supp_effort and "none" in opts:
-            r_param = {"effort": "none"}
-        elif supp_reasoning:
-            r_param = {"enabled": False}
-        return v_params, r_param
-
-    v_params = {"disable_thinking": False, "strip_thinking_response": False}
-    desired = _LEVEL_TO_EFFORT.get(lvl, "medium")
-    chosen = desired
-    if opts:
-        if desired in opts:
-            chosen = desired
-        else:
-            # Find nearest available reasoning effort in caps
-            d_idx = _EFFORT_ORDER.index(desired) if desired in _EFFORT_ORDER else 3
-            best_opt = opts[0]
-            best_dist = 99
-            for o in opts:
-                if o == "none":
-                    continue
-                o_idx = _EFFORT_ORDER.index(o) if o in _EFFORT_ORDER else 3
-                dist = abs(o_idx - d_idx)
-                if dist < best_dist:
-                    best_dist = dist
-                    best_opt = o
-            chosen = best_opt
-    r_param = {"effort": chosen} if supp_effort else ({"enabled": True} if supp_reasoning else None)
-    return v_params, r_param
+    return {}, None
 
 
 def _messages_contain_image(messages):
@@ -1515,7 +1475,6 @@ def _judge_is_refusal(user_text, reply_text):
                 judge_model.get("endpoint_override", ""),
                 temperature=0.0,
                 max_tokens=10,
-                venice_params_override={"disable_thinking": True, "strip_thinking_response": True}
             )
             v_up = (verdict or "").strip().upper()
             if "YES" in v_up or "EVET" in v_up:
@@ -1758,36 +1717,74 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
             return txt, {"prompt_tokens": pricing_engine.estimate_tokens(norm_messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
         raise Exception("AI Engine API key is not configured!")
 
-    v_params = {
-        "include_venice_system_prompt": False,
-        "disable_thinking": True,
-        "strip_thinking_response": True
-    }
+    v_params = {"include_venice_system_prompt": False}
     if isinstance(venice_params_override, dict):
-        v_params.update(venice_params_override)
+        for vk, vv in venice_params_override.items():
+            if vk not in ("disable_thinking", "strip_thinking_response"):
+                v_params[vk] = vv
 
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json"
     }
-    payload = {
-        "model": model_api_id,
-        "messages": norm_messages,
-        "temperature": temp,
-        "max_tokens": mtok,
-        "venice_parameters": v_params
-    }
-    resp = requests.post(url, headers=headers, json=payload, timeout=120)
-    if resp.status_code != 200:
+    attempts = [
+        {
+            "model": model_api_id,
+            "messages": norm_messages,
+            "temperature": temp,
+            "max_tokens": mtok,
+            "venice_parameters": v_params,
+        },
+        {
+            "model": model_api_id,
+            "messages": _clean_messages_for_llm(messages, drop_image_detail=True),
+            "temperature": temp,
+            "max_tokens": min(mtok, 4096),
+            "venice_parameters": {"include_venice_system_prompt": False},
+        },
+        {
+            "model": model_api_id,
+            "messages": _clean_messages_for_llm(
+                messages, keep_tail=6, keep_only_last_image=True, max_images_in_last=1,
+                image_max_dim=1024, image_max_bytes=600_000, drop_image_detail=True
+            ),
+            "temperature": temp,
+            "max_tokens": min(mtok, 2048),
+        },
+    ]
+    resp = None
+    last_status = None
+    last_text = ""
+    for idx_a, att_payload in enumerate(attempts):
+        resp = requests.post(url, headers=headers, json=att_payload, timeout=120)
+        if resp.status_code == 200:
+            break
+        last_status = resp.status_code
+        last_text = (resp.text or "")[:500]
+        if last_status not in (400, 422):
+            break
+        log_api_error(
+            source="chat_retry",
+            status_code=last_status,
+            raw_error=f"Attempt {idx_a + 1} failed ({last_status}): {last_text}",
+            model_id=model_api_id,
+            endpoint=url,
+            persist=False,
+        )
+    if not resp or resp.status_code != 200:
         raise Exception(sanitize_user_error(
-            f"Chat API Error ({resp.status_code}): {resp.text[:500]}",
+            f"Chat API Error ({last_status}): {last_text}",
             source="chat",
-            status_code=resp.status_code,
+            status_code=last_status,
             model_id=model_api_id,
             endpoint=url
         ))
     data = resp.json()
-    reply = sanitize_model_leak(strip_thinking_tags(data["choices"][0]["message"]["content"]))
+    msg_obj = ((data.get("choices") or [{}])[0].get("message") or {})
+    raw_content = str(msg_obj.get("content") or "")
+    reply = sanitize_model_leak(strip_thinking_tags(raw_content))
+    if not reply and msg_obj.get("reasoning_content"):
+        reply = sanitize_model_leak(str(msg_obj.get("reasoning_content") or ""))
     usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     usage = {
         "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(norm_messages)),
@@ -1829,11 +1826,11 @@ def call_llm_api_stream(
             return
         raise Exception("AI Engine API key is not configured!")
 
-    r_vp, r_param = _build_reasoning_params(model_obj, reasoning_level=reasoning_level)
     v_params = {"include_venice_system_prompt": False}
-    v_params.update(r_vp)
     if isinstance(venice_params_override, dict):
-        v_params.update(venice_params_override)
+        for vk, vv in venice_params_override.items():
+            if vk not in ("disable_thinking", "strip_thinking_response"):
+                v_params[vk] = vv
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -1848,28 +1845,23 @@ def call_llm_api_stream(
         "stream_options": {"include_usage": True},
         "venice_parameters": v_params
     }
-    if r_param is not None:
-        payload["reasoning"] = r_param
 
     try:
         r_lvl_int = int(reasoning_level or 1)
     except Exception:
         r_lvl_int = 1
 
-    def _open_stream_with_recovery():
-        attempts = [payload]
-        # Retry 1: Strip strict reasoning/thinking/stream_options/detail params that some models reject with 400/422
-        p_min = {
+    attempts = [
+        payload,
+        {
             "model": model_api_id,
             "messages": _clean_messages_for_llm(messages, drop_image_detail=True),
             "temperature": temp,
-            "max_tokens": mtok,
+            "max_tokens": min(mtok, 4096),
             "stream": True,
             "venice_parameters": {"include_venice_system_prompt": False},
-        }
-        attempts.append(p_min)
-        # Retry 2: Trim to system + last 6 messages, keep at most 1 compact image & drop custom venice_parameters
-        p_trim = {
+        },
+        {
             "model": model_api_id,
             "messages": _clean_messages_for_llm(
                 messages,
@@ -1883,21 +1875,40 @@ def call_llm_api_stream(
             "temperature": temp,
             "max_tokens": min(mtok, 2048),
             "stream": True,
-        }
-        attempts.append(p_trim)
+        },
+    ]
 
-        last_status = None
-        last_text = ""
-        for idx_a, att_payload in enumerate(attempts):
-            r = requests.post(url, headers=headers, json=att_payload, stream=True, timeout=180)
-            if r.status_code == 200:
-                return r
-            last_status = r.status_code
+    def _find_open_think(buf):
+        low = buf.lower()
+        i1 = low.find("<think>")
+        i2 = low.find("<thinking>")
+        if i1 == -1 and i2 == -1:
+            return -1, 0
+        if i1 != -1 and (i2 == -1 or i1 <= i2):
+            return i1, 7
+        return i2, 10
+
+    def _find_close_think(buf):
+        low = buf.lower()
+        i1 = low.find("</think>")
+        i2 = low.find("</thinking>")
+        if i1 == -1 and i2 == -1:
+            return -1, 0
+        if i1 != -1 and (i2 == -1 or i1 <= i2):
+            return i1, 8
+        return i2, 11
+
+    last_status = None
+    last_text = ""
+    for idx_a, att_payload in enumerate(attempts):
+        resp = requests.post(url, headers=headers, json=att_payload, stream=True, timeout=180)
+        if resp.status_code != 200:
+            last_status = resp.status_code
             try:
-                last_text = r.text[:500]
+                last_text = resp.text[:500]
             except Exception:
                 last_text = ""
-            r.close()
+            resp.close()
             if last_status not in (400, 422):
                 break
             log_api_error(
@@ -1908,88 +1919,158 @@ def call_llm_api_stream(
                 endpoint=url,
                 persist=False,
             )
-        raise Exception(sanitize_user_error(
-            f"Chat API Error ({last_status}): {last_text}",
-            source="chat_stream",
-            status_code=last_status,
-            model_id=model_api_id,
-            endpoint=url
-        ))
+            continue
 
-    with _open_stream_with_recovery() as resp:
         in_think = False
         pending = ""
-        for raw_line in resp.iter_lines(decode_unicode=True):
-            if not raw_line:
-                continue
-            line = raw_line.strip()
-            if not line.startswith("data:"):
-                continue
-            data_str = line[5:].strip()
-            if data_str == "[DONE]":
-                break
-            try:
-                chunk = json.loads(data_str)
-                if isinstance(usage_out, dict) and isinstance(chunk.get("usage"), dict):
-                    u = chunk["usage"]
-                    if u.get("prompt_tokens") is not None:
-                        usage_out["prompt_tokens"] = int(u["prompt_tokens"])
-                    if u.get("completion_tokens") is not None:
-                        usage_out["completion_tokens"] = int(u["completion_tokens"])
-                    cdet = u.get("completion_tokens_details")
-                    if isinstance(cdet, dict) and cdet.get("reasoning_tokens") is not None:
-                        usage_out["reasoning_tokens"] = int(cdet["reasoning_tokens"])
-                choices = chunk.get("choices") or []
-                if not choices:
-                    continue
-                d_obj = choices[0].get("delta") or {}
-                r_delta = d_obj.get("reasoning_content")
-                if r_delta and r_lvl_int >= 2 and yield_structured:
-                    yield ("reasoning", r_delta)
-
-                delta = d_obj.get("content")
-                if not delta:
-                    continue
-                pending += delta
-                while pending:
-                    if in_think:
-                        end_idx = pending.lower().find("</think>")
-                        if end_idx != -1:
-                            inner_t = pending[:end_idx]
-                            if inner_t and r_lvl_int >= 2 and yield_structured:
-                                yield ("reasoning", inner_t)
-                            pending = pending[end_idx + 8:]
-                            in_think = False
-                            continue
-                        if len(pending) > 12:
-                            if r_lvl_int >= 2 and yield_structured:
-                                yield ("reasoning", pending[:-12])
-                            pending = pending[-12:]
-                        break
+        emitted_any_chunk = False
+        stream_err_msg = ""
+        try:
+            with resp:
+                for raw_line in resp.iter_lines(decode_unicode=True):
+                    if not raw_line:
+                        continue
+                    line = raw_line.strip()
+                    if line.startswith("data:"):
+                        data_str = line[5:].strip()
+                    elif line.startswith("{"):
+                        data_str = line
                     else:
-                        start_idx = pending.lower().find("<think>")
-                        if start_idx != -1:
-                            if start_idx > 0:
-                                c_part = pending[:start_idx]
-                                yield ("content", c_part) if yield_structured else c_part
-                            pending = pending[start_idx + 7:]
-                            in_think = True
-                            continue
-                        partial_idx = pending.rfind("<")
-                        if partial_idx != -1 and "<think>".startswith(pending[partial_idx:].lower()):
-                            if partial_idx > 0:
-                                c_part = pending[:partial_idx]
-                                yield ("content", c_part) if yield_structured else c_part
-                            pending = pending[partial_idx:]
+                        continue
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except Exception:
+                        continue
+                    if isinstance(chunk, dict) and chunk.get("error"):
+                        err_val = chunk.get("error")
+                        stream_err_msg = (
+                            err_val.get("message") if isinstance(err_val, dict) else str(err_val)
+                        ) or json.dumps(err_val, ensure_ascii=False)
+                        if not emitted_any_chunk:
                             break
-                        yield ("content", pending) if yield_structured else pending
-                        pending = ""
-            except Exception:
+                        raise Exception(sanitize_user_error(
+                            f"Chat Stream Error: {stream_err_msg}",
+                            source="chat_stream",
+                            model_id=model_api_id,
+                            endpoint=url,
+                        ))
+                    if isinstance(usage_out, dict) and isinstance(chunk.get("usage"), dict):
+                        u = chunk["usage"]
+                        if u.get("prompt_tokens") is not None:
+                            usage_out["prompt_tokens"] = int(u["prompt_tokens"])
+                        if u.get("completion_tokens") is not None:
+                            usage_out["completion_tokens"] = int(u["completion_tokens"])
+                        cdet = u.get("completion_tokens_details")
+                        if isinstance(cdet, dict) and cdet.get("reasoning_tokens") is not None:
+                            usage_out["reasoning_tokens"] = int(cdet["reasoning_tokens"])
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    d_obj = choices[0].get("delta") or choices[0].get("message") or {}
+                    r_delta = d_obj.get("reasoning_content")
+                    if r_delta:
+                        emitted_any_chunk = True
+                        if r_lvl_int >= 2 and yield_structured:
+                            yield ("reasoning", r_delta)
+
+                    delta = d_obj.get("content")
+                    if not delta:
+                        continue
+                    pending += delta
+                    while pending:
+                        if in_think:
+                            end_idx, end_len = _find_close_think(pending)
+                            if end_idx != -1:
+                                inner_t = pending[:end_idx]
+                                if inner_t:
+                                    emitted_any_chunk = True
+                                    if r_lvl_int >= 2 and yield_structured:
+                                        yield ("reasoning", inner_t)
+                                pending = pending[end_idx + end_len:]
+                                in_think = False
+                                continue
+                            if len(pending) > 14:
+                                chunk_r = pending[:-14]
+                                emitted_any_chunk = True
+                                if r_lvl_int >= 2 and yield_structured:
+                                    yield ("reasoning", chunk_r)
+                                pending = pending[-14:]
+                            break
+                        else:
+                            start_idx, start_len = _find_open_think(pending)
+                            if start_idx != -1:
+                                if start_idx > 0:
+                                    c_part = pending[:start_idx]
+                                    emitted_any_chunk = True
+                                    yield ("content", c_part) if yield_structured else c_part
+                                pending = pending[start_idx + start_len:]
+                                in_think = True
+                                continue
+                            partial_idx = pending.rfind("<")
+                            if partial_idx != -1:
+                                tail_low = pending[partial_idx:].lower()
+                                if "<think>".startswith(tail_low) or "<thinking>".startswith(tail_low):
+                                    if partial_idx > 0:
+                                        c_part = pending[:partial_idx]
+                                        emitted_any_chunk = True
+                                        yield ("content", c_part) if yield_structured else c_part
+                                    pending = pending[partial_idx:]
+                                    break
+                            emitted_any_chunk = True
+                            yield ("content", pending) if yield_structured else pending
+                            pending = ""
+
+                if in_think and pending:
+                    emitted_any_chunk = True
+                    if r_lvl_int >= 2 and yield_structured:
+                        yield ("reasoning", pending)
+                elif not in_think and pending:
+                    emitted_any_chunk = True
+                    yield ("content", pending) if yield_structured else pending
+        except Exception:
+            if emitted_any_chunk:
+                raise
+            if idx_a < len(attempts) - 1:
                 continue
-        if in_think and pending and r_lvl_int >= 2 and yield_structured:
-            yield ("reasoning", pending)
-        elif not in_think and pending:
-            yield ("content", pending) if yield_structured else pending
+            raise
+
+        if emitted_any_chunk:
+            return
+        if stream_err_msg:
+            last_status = 400
+            last_text = stream_err_msg[:500]
+            log_api_error(
+                source="chat_stream_retry",
+                status_code=400,
+                raw_error=f"Attempt {idx_a + 1} stream error: {last_text}",
+                model_id=model_api_id,
+                endpoint=url,
+                persist=False,
+            )
+            if idx_a < len(attempts) - 1:
+                continue
+        elif idx_a < len(attempts) - 1:
+            log_api_error(
+                source="chat_stream_retry",
+                status_code=200,
+                raw_error=f"Attempt {idx_a + 1} returned empty 200 stream, retrying with cleaner payload",
+                model_id=model_api_id,
+                endpoint=url,
+                persist=False,
+            )
+            continue
+        else:
+            return
+
+    raise Exception(sanitize_user_error(
+        f"Chat API Error ({last_status}): {last_text}",
+        source="chat_stream",
+        status_code=last_status,
+        model_id=model_api_id,
+        endpoint=url
+    ))
 
 
 def run_drainable_llm_stream(
@@ -4126,24 +4207,24 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         ),
         2: (
             "REASONING MODE (Level 2 — Balanced): For casual greetings or simple 1-line questions, answer directly without `<think>`. "
-            "For multi-part questions or tasks, you may briefly open with `<think>...</think>` (2-3 short lines) to organize your answer, then write your clean final reply outside `</think>`."
+            "For multi-part questions or tasks, open briefly with `<think>...</think>` (2-4 short lines, max ~80 words), close `</think>`, then write your full clean answer."
         ),
         3: (
             "REASONING MODE (Level 3 — Focused): Skip `<think>` on casual greetings. "
-            "For real requests, coding, or factual questions, start with a concise `<think>...</think>` block to plan steps and verify facts before writing your final response."
+            "For real requests, coding, or factual questions, start with a concise `<think>...</think>` block (3-6 bullet lines, max ~140 words) to plan steps and verify facts, ALWAYS close `</think>`, then write your full final response."
         ),
         4: (
             "REASONING MODE (Level 4 — Deep): Skip `<think>` only on trivial greetings. "
-            "For any real task, analysis, or code request, ALWAYS start with a structured `<think>...</think>` block breaking down the problem, outlining your plan, and checking edge cases before delivering the final answer."
+            "For any real task, analysis, or code request, ALWAYS start with a structured `<think>...</think>` block (max ~220 words) breaking down the problem, outlining your plan, and checking edge cases, ALWAYS close `</think>`, and deliver the complete final answer outside."
         ),
         5: (
             "REASONING MODE (Level 5 — Maximum): Skip `<think>` only on casual greetings. "
-            "For any substantive request, ALWAYS start with a thorough `<think>...</think>` planning & reasoning block: decompose requirements, compare approaches, validate assumptions/edge cases, and then present the polished final response."
+            "For any substantive request, ALWAYS start with a high-signal `<think>...</think>` planning & reasoning block (max ~300 words): decompose requirements, compare approaches, validate assumptions/edge cases, ALWAYS close `</think>`, and then write the complete polished final response (full code, planning cards, tool tags)."
         ),
         6: (
             "REASONING MODE (Level 6 — Inferno): Skip `<think>` ONLY on 1-word greetings. "
-            "For every real request, coding task, research query, or creative/technical problem, ALWAYS begin with a deep, comprehensive `<think>...</think>` block containing step-by-step architectural planning, trade-off analysis, edge-case verification, and self-critique before writing your final answer. "
-            "The platform automatically renders `<think>...</think>` inside the collapsible Thinking Process box."
+            "For every real request, coding task, research query, or multi-step problem, ALWAYS begin with a dense, disciplined `<think>...</think>` block (keep under ~350 words so ample tokens remain for full deliverables) covering architectural planning, trade-offs, edge-case checks, and self-critique, ALWAYS close `</think>` cleanly, and then deliver your complete final answer outside. "
+            "The platform streams `<think>...</think>` live inside the collapsible Thinking Process box."
         ),
     }.get(r_lvl, "")
 
@@ -10056,7 +10137,52 @@ def api_assistant_send_stream():
             reply, memory_warning = _extract_and_apply_assistant_memory_tags(u_mem_ref, reply)
 
             has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+            if not reply and not pre_generated_files and not has_local_outputs and not interactive_questions and reason_txt:
+                yield f"data: {json.dumps({'status': 'Finalizing answer...'}, ensure_ascii=False)}\n\n"
+                try:
+                    cont_msgs = list(prompt_msgs) + [
+                        {"role": "assistant", "content": f"<think>\n{reason_txt[:2200]}\n</think>"},
+                        {"role": "user", "content": "Your thinking phase is done. Now write ONLY your complete, formatted final response directly for the user (outside any <think> tags; do NOT repeat your reasoning)."}
+                    ]
+                    cont_usage = {}
+                    cont_parts = []
+                    for c_kind, c_val in run_drainable_llm_stream(
+                        cont_msgs,
+                        active_model,
+                        stop_event=stop_event,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        venice_params_override=venice_override,
+                        usage_out=cont_usage,
+                        reasoning_level=1,
+                    ):
+                        if c_kind == "content" and c_val:
+                            cont_parts.append(c_val)
+                            yield f"data: {json.dumps({'delta': c_val}, ensure_ascii=False)}\n\n"
+                    total_in += int(cont_usage.get("prompt_tokens") or 0)
+                    total_out += int(cont_usage.get("completion_tokens") or 0)
+                    cand_reply = sanitize_model_leak(strip_thinking_tags("".join(cont_parts))).strip()
+                    if cand_reply:
+                        cand_reply, interactive_questions = _extract_and_strip_ask_user_tags(cand_reply)
+                        cand_reply, mem_w2 = _extract_and_apply_assistant_memory_tags(u_mem_ref, cand_reply)
+                        if mem_w2 and not memory_warning:
+                            memory_warning = mem_w2
+                        reply = cand_reply
+                except Exception:
+                    pass
+                if not reply and reason_txt:
+                    reply = reason_txt
+                    reason_txt = ""
+                    yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
+
             if not reply and not pre_generated_files and not has_local_outputs and not interactive_questions:
+                log_api_error(
+                    source="chat_empty_reply",
+                    status_code=200,
+                    raw_error="Model returned 0 content and 0 reasoning tokens after recovery.",
+                    model_id=(active_model or {}).get("api_model_id", ""),
+                    username=uname_snap,
+                )
                 if chat.get("messages"):
                     chat["messages"].pop()
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No quota was deducted.'}, ensure_ascii=False)}\n\n"
@@ -10573,6 +10699,9 @@ def api_assistant_regenerate_stream(chat_id):
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
     agent_mode = bool(data.get("agent_mode", False))
+    reasoning_level = subscription_engine.clamp_reasoning_level(
+        user, DB, data.get("reasoning_level") or (5 if agent_mode else 2)
+    )
     app_mode = bool(data.get("app_mode", False))
     image_detail = (data.get("image_detail") or "auto").strip()
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else None
@@ -10588,7 +10717,7 @@ def api_assistant_regenerate_stream(chat_id):
     custom_system = (data.get("system_prompt") or "").strip()
     temperature = data.get("temperature")
     max_tokens = data.get("max_tokens")
-    if max_tokens is None and (code_mode or agent_mode or app_mode):
+    if max_tokens is None and (code_mode or agent_mode or reasoning_level >= 4 or app_mode):
         max_tokens = 4096
 
     model_obj = (
@@ -10598,7 +10727,7 @@ def api_assistant_regenerate_stream(chat_id):
     if not model_obj:
         return jsonify({"error": "No active chat model found."}), 400
 
-    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1, reasoning_level=reasoning_level)
     if not ok:
         return jsonify({"error": sanitize_user_error(err)}), 403
 
@@ -10642,6 +10771,12 @@ def api_assistant_regenerate_stream(chat_id):
             if loaded_regen:
                 last_user_api_content = regen_parts
 
+    is_admin_regen = (user.get("role") == "admin")
+    avail_audio_r = [
+        pricing_engine.sanitize_model_for_client(m, is_admin=is_admin_regen)
+        for m in DB.get("models", [])
+        if m.get("active", True) and m.get("type") in ("tts", "asr", "music")
+    ]
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=(None if app_mode else (workspace_files or chat.get("workspace_files"))),
@@ -10651,7 +10786,10 @@ def api_assistant_regenerate_stream(chat_id):
         auto_media=auto_media,
         chat=chat,
         app_mode=app_mode,
-        local_fs_state=local_fs_state
+        local_fs_state=local_fs_state,
+        reasoning_level=reasoning_level,
+        available_audio_models=avail_audio_r,
+        user=user,
     )
     if web_search:
         ws_ctx = build_web_search_context(last_user_q)
@@ -10667,6 +10805,7 @@ def api_assistant_regenerate_stream(chat_id):
 
     def generate():
         full_reply = []
+        full_reasoning = []
         usage_out = {}
         meta_out = {"used_model": model_obj}
         try:
@@ -10731,23 +10870,32 @@ def api_assistant_regenerate_stream(chat_id):
                 yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': (active_model or model_obj)['name']}}, ensure_ascii=False)}\n\n"
                 return
 
-            for delta in _stream_llm_with_vision_fallback(
+            for item in _stream_llm_with_vision_fallback(
                 prompt_msgs,
                 model_obj,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 venice_params_override=venice_override,
                 usage_out=usage_out,
-                meta_out=meta_out
+                meta_out=meta_out,
+                reasoning_level=reasoning_level,
+                yield_structured=True,
             ):
                 if meta_out.get("needs_reset"):
                     meta_out["needs_reset"] = False
                     full_reply.clear()
+                    full_reasoning.clear()
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                full_reply.append(delta)
-                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+                kind_s, delta_s = item if isinstance(item, tuple) else ("content", item)
+                if kind_s == "reasoning" and delta_s:
+                    full_reasoning.append(delta_s)
+                    yield f"data: {json.dumps({'reasoning_delta': delta_s}, ensure_ascii=False)}\n\n"
+                elif delta_s:
+                    full_reply.append(delta_s)
+                    yield f"data: {json.dumps({'delta': delta_s}, ensure_ascii=False)}\n\n"
             active_model = meta_out.get("used_model") or model_obj
             reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
+            reason_txt = sanitize_model_leak("".join(full_reasoning)).strip()
             last_user_q = next((m.get("content", "") for m in reversed(chat.get("messages", [])) if m.get("role") == "user"), "")
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
@@ -10762,7 +10910,8 @@ def api_assistant_regenerate_stream(chat_id):
                 temperature=temperature, max_tokens=max_tokens,
                 venice_override=venice_override, image_detail=image_detail,
                 max_passes=6, user_query=last_user_q, auto_media=auto_media,
-                app_mode=app_mode, local_fs_state=local_fs_state
+                app_mode=app_mode, local_fs_state=local_fs_state,
+                reasoning_level=reasoning_level,
             ):
                 if kind == "status":
                     yield f"data: {json.dumps({'status': payload}, ensure_ascii=False)}\n\n"
@@ -10772,6 +10921,9 @@ def api_assistant_regenerate_stream(chat_id):
                     yield f"data: {json.dumps({'local_relay_file': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "reset_stream":
                     yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                elif kind == "reasoning_delta":
+                    full_reasoning.append(payload)
+                    yield f"data: {json.dumps({'reasoning_delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "delta":
                     yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
                 elif kind == "result":
@@ -10779,6 +10931,7 @@ def api_assistant_regenerate_stream(chat_id):
                     in_tok += add_in
                     out_tok += add_out
 
+            reason_txt = sanitize_model_leak("".join(full_reasoning)).strip()
             if reply and _get_ordered_uncensored_fallback_models(exclude_model_obj=active_model) and _judge_is_refusal(last_user_q, reply):
                 yield f"data: {json.dumps({'status': 'Filtre tespit edildi — filtresiz yedek modele geçiliyor...'}, ensure_ascii=False)}\n\n"
                 fb_reply, fb_usage, fb_model = _run_uncensored_fallback_chain(
@@ -10796,7 +10949,18 @@ def api_assistant_regenerate_stream(chat_id):
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
             has_local_outputs = bool(local_fs_state and (local_fs_state.get("relay_files") or local_fs_state.get("ops")))
+            if not reply and not pre_generated_files and not has_local_outputs and reason_txt:
+                reply = reason_txt
+                reason_txt = ""
+                yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
             if not reply and not pre_generated_files and not has_local_outputs:
+                log_api_error(
+                    source="chat_empty_reply",
+                    status_code=200,
+                    raw_error="Regenerate returned 0 content and 0 reasoning tokens.",
+                    model_id=(active_model or {}).get("api_model_id", ""),
+                    username=user.get("username", ""),
+                )
                 yield f"data: {json.dumps({'error': 'Model returned an empty response. No credits charged.'}, ensure_ascii=False)}\n\n"
                 return
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(active_model, in_tok, out_tok, DB)
@@ -10851,6 +11015,9 @@ def api_assistant_regenerate_stream(chat_id):
             if iq_regen:
                 yield f"data: {json.dumps({'interactive_questions': iq_regen}, ensure_ascii=False)}\n\n"
             msg_obj = {"role": "assistant", "content": reply}
+            if reason_txt:
+                msg_obj["reasoning_content"] = reason_txt
+                msg_obj["reasoning_level"] = reasoning_level
             if iq_regen:
                 msg_obj["interactive_questions"] = iq_regen
             if generated_files:
@@ -11952,7 +12119,6 @@ def api_admin_assistant():
             "claude-haiku-5-5",
             temperature=0.1,
             max_tokens=1500,
-            venice_params_override={"disable_thinking": True, "strip_thinking_response": True}
         )
         cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', (raw_reply or "").strip(), flags=re.IGNORECASE)
         parsed = json.loads(cleaned)
