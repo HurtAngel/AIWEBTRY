@@ -503,8 +503,18 @@ function renderHeader() {
     document.getElementById("adminPanelBtnMobile").classList.toggle("hidden", !isAdmin);
 }
 
+function _compareModelsByPower(a, b) {
+    const sa = Number(a.sort_order ?? 100);
+    const sb = Number(b.sort_order ?? 100);
+    if (sa !== sb) return sa - sb;
+    const pa = Number(a.power_score ?? 0);
+    const pb = Number(b.power_score ?? 0);
+    if (pb !== pa) return pb - pa;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+}
+
 function renderModels() {
-    const chatModels = STATE.models.filter(m => m.type === "chat" && m.active);
+    const chatModels = STATE.models.filter(m => m.type === "chat" && m.active).sort(_compareModelsByPower);
     const imgModels = STATE.models.filter(m => m.type === "image" && m.active);
     const vidModels = STATE.models.filter(m => m.type === "video" && m.active);
     const isAdmin = STATE.user && STATE.user.role === "admin";
@@ -616,7 +626,7 @@ function renderModelPickerList() {
         const matchName = (m.name || "").toLowerCase().includes(q);
         const matchDesc = (m.short_desc || "").toLowerCase().includes(q);
         return matchName || matchDesc;
-    }).sort((a, b) => (Number(a.sort_order ?? 100) - Number(b.sort_order ?? 100)) || String(a.name || "").localeCompare(String(b.name || "")));
+    }).sort(_compareModelsByPower);
 
     if (!list.length) {
         box.innerHTML = `<div class="text-xs text-[#6c727a] text-center py-8">No matching active models. Add models in Admin.</div>`;

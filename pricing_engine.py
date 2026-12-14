@@ -639,6 +639,23 @@ def _compute_tier_badge(model_obj):
     return "Studio"
 
 
+def _compute_power_score(model_obj):
+    """Compute a normalized strength/power score (higher = stronger model) without exposing raw USD."""
+    m = model_obj if isinstance(model_obj, dict) else {}
+    caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else {}
+    in_usd = float(m.get("input_usd_per_1m") or 0.0)
+    out_usd = float(m.get("output_usd_per_1m") or 0.0)
+    score = (in_usd * 100.0) + (out_usd * 25.0)
+    if caps.get("supportsReasoning") or caps.get("supportsReasoningEffort"):
+        score += 40.0
+    if m.get("supports_vision"):
+        score += 10.0
+    ctx = int(m.get("context_tokens") or 0)
+    if ctx > 0:
+        score += min(20.0, ctx / 16384.0)
+    return round(score, 2)
+
+
 def sanitize_model_for_client(model_obj, is_admin=False):
     """
     Return safe model dict for `/api/init`:
@@ -646,7 +663,9 @@ def sanitize_model_for_client(model_obj, is_admin=False):
     - Regular users NEVER see upstream `api_model_id`, Venice USD rates, or raw credit math.
     """
     if is_admin:
-        return model_obj
+        out = dict(model_obj)
+        out["power_score"] = _compute_power_score(model_obj)
+        return out
     m = dict(model_obj)
     safe = {
         "id": m.get("id"),
@@ -659,6 +678,7 @@ def sanitize_model_for_client(model_obj, is_admin=False):
         "supports_e2ee": bool(m.get("supports_e2ee", False)),
         "context_tokens": int(m.get("context_tokens") or 0),
         "tier_badge": _compute_tier_badge(m),
+        "power_score": _compute_power_score(m),
         "is_private_open_weight": bool(m.get("is_private_open_weight", False)),
         "license_notice": m.get("license_notice", "") if m.get("is_private_open_weight") else "",
         "short_desc": str(m.get("short_desc") or "").strip(),
