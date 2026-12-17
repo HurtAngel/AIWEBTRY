@@ -251,7 +251,6 @@ function renderRpMessages() {
             </div>
         </div>`;
     }).join("") + `</div>`;
-    box.scrollTop = box.scrollHeight;
 }
 
 function toggleSceneDrawer() {
@@ -476,9 +475,6 @@ async function sendRpMessage() {
             targetEl.innerHTML = rpStreamState.text
                 ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
                 : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Typing...</span></span>`;
-            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
-                box.scrollTop = box.scrollHeight;
-            }
         }
     };
     const scheduleRpUpdate = () => {
@@ -628,9 +624,6 @@ async function regenerateLastRp() {
             targetEl.innerHTML = rpStreamState.text
                 ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
                 : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Typing...</span></span>`;
-            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 140)) {
-                box.scrollTop = box.scrollHeight;
-            }
         }
     };
     const scheduleRpUpdate = () => {
@@ -2747,7 +2740,6 @@ function renderAssistantMessages() {
             </div>
         </div>`;
     }).join("") + `</div>`;
-    box.scrollTop = box.scrollHeight;
     if (typeof AethelRamMedia !== "undefined") AethelRamMedia.hydrateRelayCardsInDom();
 }
 
@@ -2922,9 +2914,6 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                     stEl.innerHTML = `${ICON.spinner}<span>Running tool...</span>`;
                 }
             }
-            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 160)) {
-                box.scrollTop = box.scrollHeight;
-            }
         }
         const reasonBox = document.getElementById("astLiveReasoningBox");
         if (reasonBox && astStreamState.reasoning) {
@@ -3003,9 +2992,6 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                         const box = document.getElementById("astMessagesBox");
                         if (liveBox) {
                             liveBox.innerHTML = renderAgentTraceHtml(evt.agent_state, "ast_trace_live", true, false);
-                            if (box && (box.scrollHeight - box.clientHeight <= box.scrollTop + 180)) {
-                                box.scrollTop = box.scrollHeight;
-                            }
                         }
                     }
                 }
@@ -3024,12 +3010,10 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
                 }
                 if (evt.status && isViewing()) {
                     const stEl = document.getElementById("astStreamStatus");
-                    const box = document.getElementById("astMessagesBox");
                     if (stEl) {
                         stEl.classList.remove("hidden");
                         stEl.classList.add("flex");
                         stEl.innerHTML = `${ICON.spinner}<span>${escapeHtml(evt.status)}</span>`;
-                        if (box) box.scrollTop = box.scrollHeight;
                     }
                 }
                 if ((evt.done || evt.stopped) && evt.chat) {

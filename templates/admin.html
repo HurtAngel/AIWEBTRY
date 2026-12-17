@@ -403,23 +403,28 @@
         <!-- SECTION 1C: ADMIN AI ASSISTANT (CLAUDE-HAIKU-5-5) -->
         <div id="admSec_ai" class="hidden space-y-5">
             <section class="panel-surface rounded-3xl p-5 space-y-4">
-                <div>
-                    <h2 class="font-semibold text-[15px] text-[#eceef1]">Admin AI Assistant (claude-haiku-5-5)</h2>
-                    <p class="text-xs text-[#9aa0a6] mt-0.5">Tell Admin AI what to update in plain English — it updates agent limits, fallback chains, model states, user quotas, and site settings.</p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="font-semibold text-[15px] text-[#eceef1]">Admin AI Assistant (claude-haiku-5-5)</h2>
+                        <p class="text-xs text-[#9aa0a6] mt-0.5">Fully integrated with every Admin tab: models, plans, bank config, user quotas &amp; chats, RAM/media cleanup, error logs, and settings.</p>
+                    </div>
+                    <button type="button" onclick="clearAdminAiHistory()" class="px-3 py-1.5 rounded-xl btn-surface text-xs font-medium cursor-pointer">Clear Chat</button>
                 </div>
 
                 <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onclick="sendAdminAssistantCommand('Summarize current RAM usage, recent API errors, and active plans')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">System Health Summary</button>
+                    <button type="button" onclick="sendAdminAssistantCommand('Delete all generated media from RAM and clear API error logs')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Free RAM Media &amp; Clear Errors</button>
                     <button type="button" onclick="sendAdminAssistantCommand('Set agent max steps to 15')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Set agent max steps to 15</button>
                     <button type="button" onclick="sendAdminAssistantCommand('Add all active uncensored chat models to the fallback chain in order')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Add uncensored models to fallback chain</button>
-                    <button type="button" onclick="sendAdminAssistantCommand('Set signup credits to 25000')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Set signup credits to 25000</button>
+                    <button type="button" onclick="sendAdminAssistantCommand('Sync Venice pricing now and apply whitelabel names')" class="px-3 py-1.5 rounded-xl bg-[#1c1e23] hover:bg-[#252830] border border-white/[0.08] text-[11px] text-[#c4c7c5]">Sync Pricing &amp; Whitelabel</button>
                 </div>
+
+                <div id="admAiOutput" class="hidden rounded-2xl bg-[#131417] border border-white/[0.08] p-4 space-y-3 max-h-96 overflow-y-auto"></div>
 
                 <div class="flex flex-col sm:flex-row gap-2.5">
-                    <input id="admAiInput" type="text" placeholder="e.g. Set agent max steps to 12..." onkeydown="if(event.key==='Enter') sendAdminAssistantCommand()" class="flex-1 rounded-2xl px-4 py-3 text-xs">
+                    <input id="admAiInput" type="text" placeholder="Ask Haiku 5.5 to inspect or modify anything in Admin..." onkeydown="if(event.key==='Enter') sendAdminAssistantCommand()" class="flex-1 rounded-2xl px-4 py-3 text-xs">
                     <button type="button" id="admAiSendBtn" onclick="sendAdminAssistantCommand()" class="px-5 py-3 rounded-2xl btn-primary font-semibold text-xs shrink-0">Run with Haiku 5.5</button>
                 </div>
-
-                <div id="admAiOutput" class="hidden rounded-2xl bg-[#131417] border border-white/[0.08] p-4 space-y-2"></div>
             </section>
         </div>
 
@@ -587,14 +592,29 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 class="font-semibold text-[15px] text-[#eceef1]">Live RAM &amp; Media Manager</h2>
-                            <p class="text-xs text-[#9aa0a6] mt-0.5">Inspect or delete chat records and generated media individually.</p>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Filter, bulk-select, and delete chat records or generated media to free RAM.</p>
                         </div>
-                        <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5">
-                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                            <span>Delete All Media</span>
-                        </button>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" id="btnRamBulkDelete" onclick="bulkDeleteRamItems()" disabled class="px-3.5 py-2 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 border border-rose-400/30 text-rose-300 text-xs font-semibold cursor-pointer">Delete Selected (0)</button>
+                            <button onclick="deleteRamItem('temp_media', 'ALL')" class="px-3.5 py-2 rounded-2xl btn-danger-soft text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                                <span>Delete All Media</span>
+                            </button>
+                        </div>
                     </div>
-                    <div id="ramItemsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#141518] border border-white/[0.06] px-3 py-2 rounded-2xl text-xs">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" onclick="setRamFilter('all')" id="ramFilt_all" class="px-2.5 py-1 rounded-lg bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium cursor-pointer">All</button>
+                            <button type="button" onclick="setRamFilter('db_media')" id="ramFilt_db_media" class="px-2.5 py-1 rounded-lg text-[#9aa0a6] hover:text-white cursor-pointer">Media</button>
+                            <button type="button" onclick="setRamFilter('assistant_chat')" id="ramFilt_assistant_chat" class="px-2.5 py-1 rounded-lg text-[#9aa0a6] hover:text-white cursor-pointer">Assistant Chats</button>
+                            <button type="button" onclick="setRamFilter('rp_chat')" id="ramFilt_rp_chat" class="px-2.5 py-1 rounded-lg text-[#9aa0a6] hover:text-white cursor-pointer">RP Chats</button>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="toggleSelectAllRam(true)" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] cursor-pointer">Select All</button>
+                            <button type="button" onclick="toggleSelectAllRam(false)" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] cursor-pointer">Clear</button>
+                        </div>
+                    </div>
+                    <div id="ramItemsList" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
                 </div>
             </section>
 
@@ -870,38 +890,69 @@
             _ADM_PICKER_CTX = null;
         }
 
+        let ADMIN_AI_HISTORY = [];
+
+        function clearAdminAiHistory() {
+            ADMIN_AI_HISTORY = [];
+            const out = document.getElementById("admAiOutput");
+            if (out) {
+                out.innerHTML = "";
+                out.classList.add("hidden");
+            }
+        }
+
+        function renderAdminAiThread(pendingText = "") {
+            const out = document.getElementById("admAiOutput");
+            if (!out) return;
+            if (!ADMIN_AI_HISTORY.length && !pendingText) {
+                out.classList.add("hidden");
+                return;
+            }
+            out.classList.remove("hidden");
+            let html = ADMIN_AI_HISTORY.map(m => {
+                if (m.role === "user") {
+                    return `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl bg-[#20232a] text-[#eceef1] text-xs">${escapeHtml(m.content)}</div></div>`;
+                }
+                const execHtml = (m.executed && m.executed.length)
+                    ? `<div class="flex flex-wrap gap-1.5 pt-1.5">${m.executed.map(e => `<span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-mono text-[10.5px]">${escapeHtml(e)}</span>`).join("")}</div>`
+                    : "";
+                return `<div class="p-3 rounded-2xl bg-[#181a20] border border-white/[0.06] space-y-1"><div class="text-[10px] font-semibold text-[#a8c7fa] uppercase tracking-wider">Haiku 5.5</div><div class="text-xs text-[#eceef1] leading-relaxed whitespace-pre-wrap">${escapeHtml(m.content)}</div>${execHtml}</div>`;
+            }).join("");
+            if (pendingText) {
+                html += `<div class="text-xs text-[#9aa0a6] italic">${escapeHtml(pendingText)}</div>`;
+            }
+            out.innerHTML = html;
+            out.scrollTop = out.scrollHeight;
+        }
+
         async function sendAdminAssistantCommand(presetText = "") {
             const inp = document.getElementById("admAiInput");
-            const out = document.getElementById("admAiOutput");
             const btn = document.getElementById("admAiSendBtn");
             const text = (presetText || (inp ? inp.value : "")).trim();
             if (!text) return;
             if (inp && !presetText) inp.value = "";
             if (btn) { btn.disabled = true; btn.innerText = "Running..."; }
-            if (out) {
-                out.classList.remove("hidden");
-                out.innerHTML = `<div class="text-xs text-[#9aa0a6]">claude-haiku-5-5 is analyzing and applying changes...</div>`;
-            }
+            const priorHistory = ADMIN_AI_HISTORY.map(h => ({ role: h.role, content: h.content })).slice(-6);
+            ADMIN_AI_HISTORY.push({ role: "user", content: text });
+            renderAdminAiThread("claude-haiku-5-5 is analyzing and applying changes...");
             try {
                 const res = await fetch("/api/admin/assistant", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ instruction: text })
+                    body: JSON.stringify({ instruction: text, history: priorHistory })
                 });
                 const data = await res.json();
                 if (!res.ok || data.error) {
-                    if (out) out.innerHTML = `<div class="text-xs text-rose-300">${escapeHtml(data.error || "Admin AI failed.")}</div>`;
+                    ADMIN_AI_HISTORY.push({ role: "assistant", content: "Error: " + (data.error || "Admin AI failed.") });
+                    renderAdminAiThread();
                     return;
                 }
-                const execHtml = (data.executed && data.executed.length)
-                    ? `<div class="flex flex-wrap gap-1.5 pt-2">${data.executed.map(e => `<span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-mono text-[11px]">${escapeHtml(e)}</span>`).join("")}</div>`
-                    : "";
-                if (out) {
-                    out.innerHTML = `<div class="text-xs text-[#eceef1] leading-relaxed">${escapeHtml(data.reply || "Completed.")}</div>${execHtml}`;
-                }
+                ADMIN_AI_HISTORY.push({ role: "assistant", content: data.reply || "Completed.", executed: data.executed || [] });
+                renderAdminAiThread();
                 await loadAdmin();
             } catch (e) {
-                if (out) out.innerHTML = `<div class="text-xs text-rose-300">${escapeHtml(e.message)}</div>`;
+                ADMIN_AI_HISTORY.push({ role: "assistant", content: "Error: " + e.message });
+                renderAdminAiThread();
             } finally {
                 if (btn) { btn.disabled = false; btn.innerText = "Run with Haiku 5.5"; }
             }
@@ -1600,32 +1651,101 @@
             await loadAdmin();
         }
 
+        function toggleUserChatsBox(safeKey) {
+            const panel = document.getElementById("uChatsPanel_" + safeKey);
+            if (panel) panel.classList.toggle("hidden");
+        }
+
+        function updateUserChatBulkBtn(safeKey) {
+            const panel = document.getElementById("uChatsPanel_" + safeKey);
+            const btn = document.getElementById("uChatsDelBtn_" + safeKey);
+            if (!panel || !btn) return;
+            const cnt = panel.querySelectorAll(".u-chat-chk:checked").length;
+            btn.innerText = `Delete Selected (${cnt})`;
+            btn.disabled = (cnt === 0);
+        }
+
+        function toggleSelectAllUserChats(safeKey, checked) {
+            const panel = document.getElementById("uChatsPanel_" + safeKey);
+            if (!panel) return;
+            panel.querySelectorAll(".u-chat-chk").forEach(cb => { cb.checked = checked; });
+            updateUserChatBulkBtn(safeKey);
+        }
+
+        async function bulkDeleteUserChats(safeKey) {
+            const panel = document.getElementById("uChatsPanel_" + safeKey);
+            if (!panel) return;
+            const items = Array.from(panel.querySelectorAll(".u-chat-chk:checked")).map(cb => ({
+                category: cb.getAttribute("data-category"),
+                id: cb.getAttribute("data-id")
+            }));
+            if (!items.length) return;
+            if (!confirm(`Delete ${items.length} selected chat(s) permanently?`)) return;
+            await fetch("/api/admin/ram/bulk-delete", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ items })
+            });
+            await loadAdmin();
+        }
+
         function renderUsers() {
             const box = document.getElementById("usersList");
             const plans = (ADMIN_DATA && ADMIN_DATA.subscription_plans) || [];
+            const chatsMap = (ADMIN_DATA && ADMIN_DATA.user_chats) || {};
             box.innerHTML = Object.values(ADMIN_DATA.db.users).map(u => {
                 const q = u.quota || {};
                 const remPct = u.role === 'admin' ? 100 : Number(q.remaining_percent ?? 100);
-                const planSelectId = `uPlanSel_${u.username.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+                const safeKey = u.username.replace(/[^a-zA-Z0-9_]/g, "_");
+                const planSelectId = `uPlanSel_${safeKey}`;
                 const planOpts = plans.map(p => `<option value="${escapeHtml(p.id)}" ${q.plan_id === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("");
                 const quotaMeta = u.role === 'admin'
                     ? 'Unlimited Admin'
-                    : `%${remPct.toFixed(1)} kalan · ($${Number(q.cycle_spent_usd || 0).toFixed(3)} / $${Number(q.total_budget_usd || 0).toFixed(2)})`;
+                    : `%${remPct.toFixed(1)} left · ($${Number(q.cycle_spent_usd || 0).toFixed(3)} / $${Number(q.total_budget_usd || 0).toFixed(2)})`;
+                const uChats = chatsMap[u.username] || [];
+                const chatsHtml = uChats.length ? uChats.map(c => `
+                    <label class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#141518] border border-white/[0.06] hover:border-white/[0.14] cursor-pointer">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <input type="checkbox" class="u-chat-chk rounded accent-[#a8c7fa] shrink-0" data-category="${escapeHtml(c.category)}" data-id="${escapeHtml(c.id)}" onchange="updateUserChatBulkBtn('${safeKey}')">
+                            <span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono ${c.category === 'assistant_chat' ? 'text-[#a8c7fa]' : 'text-amber-300'} shrink-0">${c.category === 'assistant_chat' ? 'Ast' : 'RP'}</span>
+                            <span class="truncate text-[#eceef1] text-[11.5px]">${escapeHtml(c.title || c.id)}</span>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0 text-[10px] text-[#9aa0a6] font-mono">
+                            <span>${c.msg_count || 0} msg</span>
+                            <span>${escapeHtml(c.size_kb)} KB</span>
+                        </div>
+                    </label>
+                `).join("") : `<div class="text-[11px] text-[#6c727a] py-1">No chats for this account.</div>`;
+
                 return `
-                <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl card-surface text-xs">
-                    <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-emerald-400 font-mono text-[10px]">${escapeHtml(u.password_status || 'bcrypt')}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 text-[11px] font-mono tabular-nums">${escapeHtml(quotaMeta)}</span>
-                        <span class="text-[#9aa0a6] text-[11px]">Chars: ${escapeHtml(u.char_limit)} · Train: ${escapeHtml(u.train_limit)}</span>
+                <div class="p-3.5 rounded-2xl card-surface text-xs space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-semibold text-[#eceef1]">${escapeHtml(u.username)}</span>
+                            <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-emerald-400 font-mono text-[10px]">${escapeHtml(u.password_status || 'bcrypt')}</span>
+                            <span class="px-2 py-0.5 rounded-full bg-[#a8c7fa]/12 text-[#a8c7fa] text-[11px] font-medium">${escapeHtml(u.role)}</span>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 text-[11px] font-mono tabular-nums">${escapeHtml(quotaMeta)}</span>
+                            <span class="text-[#9aa0a6] text-[11px]">Chars: ${escapeHtml(u.char_limit)} · Train: ${escapeHtml(u.train_limit)}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" onclick="toggleUserChatsBox('${safeKey}')" class="px-2.5 py-1.5 rounded-xl btn-surface text-[11px] cursor-pointer">Chats (${uChats.length})</button>
+                            ${u.role !== 'admin' ? `
+                            <select id="${planSelectId}" data-title="${escapeHtml(u.username)} Plan" onchange="assignUserPlan('${escapeHtml(u.username)}', this.value)" class="rounded-xl px-2.5 py-1.5 text-[11px]">${planOpts}</select>
+                            <button type="button" onclick="resetUserCycleUsage('${escapeHtml(u.username)}')" class="px-2.5 py-1.5 rounded-xl btn-surface text-[11px] cursor-pointer" title="Reset Usage Quota to 100%">Reset Quota</button>` : ""}
+                            <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Edit User" aria-label="Edit">${ICON.pencil}</button>
+                            ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete User" aria-label="Delete">${ICON.trash}</button>` : ''}
+                        </div>
                     </div>
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        ${u.role !== 'admin' ? `
-                        <select id="${planSelectId}" data-title="${escapeHtml(u.username)} Abonelik Paketi" onchange="assignUserPlan('${escapeHtml(u.username)}', this.value)" class="rounded-xl px-2.5 py-1.5 text-[11px]">${planOpts}</select>
-                        <button type="button" onclick="resetUserCycleUsage('${escapeHtml(u.username)}')" class="px-2.5 py-1.5 rounded-xl btn-surface text-[11px] cursor-pointer" title="Reset Usage Quota to 100%">Reset Quota</button>` : ""}
-                        <button onclick="fillUserForm('${escapeHtml(u.username)}')" class="icon-btn w-8 h-8" title="Edit User" aria-label="Edit">${ICON.pencil}</button>
-                        ${u.username !== 'Admin' ? `<button onclick="deleteUser('${escapeHtml(u.username)}')" class="icon-btn icon-btn-danger w-8 h-8" title="Delete User" aria-label="Delete">${ICON.trash}</button>` : ''}
+                    <div id="uChatsPanel_${safeKey}" class="hidden pt-2 border-t border-white/[0.06] space-y-2">
+                        ${uChats.length ? `
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="toggleSelectAllUserChats('${safeKey}', true)" class="px-2 py-1 rounded-lg btn-surface text-[10.5px] cursor-pointer">Select All</button>
+                                <button type="button" onclick="toggleSelectAllUserChats('${safeKey}', false)" class="px-2 py-1 rounded-lg btn-surface text-[10.5px] cursor-pointer">Clear</button>
+                            </div>
+                            <button type="button" id="uChatsDelBtn_${safeKey}" onclick="bulkDeleteUserChats('${safeKey}')" disabled class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 border border-rose-400/30 text-rose-300 text-[10.5px] font-semibold cursor-pointer">Delete Selected (0)</button>
+                        </div>` : ""}
+                        <div class="space-y-1.5 max-h-56 overflow-y-auto pr-1">${chatsHtml}</div>
                     </div>
                 </div>`;
             }).join("");
@@ -1739,13 +1859,59 @@
             await loadAdmin();
         }
 
+        let RAM_FILTER = "all";
+
+        function setRamFilter(cat) {
+            RAM_FILTER = cat || "all";
+            ["all", "db_media", "assistant_chat", "rp_chat"].forEach(k => {
+                const el = document.getElementById("ramFilt_" + k);
+                if (!el) return;
+                if (k === RAM_FILTER) {
+                    el.className = "px-2.5 py-1 rounded-lg bg-[#a8c7fa]/20 text-[#a8c7fa] font-medium cursor-pointer";
+                } else {
+                    el.className = "px-2.5 py-1 rounded-lg text-[#9aa0a6] hover:text-white cursor-pointer";
+                }
+            });
+            renderRamItems();
+        }
+
+        function updateRamBulkBtn() {
+            const btn = document.getElementById("btnRamBulkDelete");
+            if (!btn) return;
+            const cnt = document.querySelectorAll("#ramItemsList .ram-item-chk:checked").length;
+            btn.innerText = `Delete Selected (${cnt})`;
+            btn.disabled = (cnt === 0);
+        }
+
+        function toggleSelectAllRam(checked) {
+            document.querySelectorAll("#ramItemsList .ram-item-chk").forEach(cb => { cb.checked = checked; });
+            updateRamBulkBtn();
+        }
+
+        async function bulkDeleteRamItems() {
+            const items = Array.from(document.querySelectorAll("#ramItemsList .ram-item-chk:checked")).map(cb => ({
+                category: cb.getAttribute("data-category"),
+                id: cb.getAttribute("data-id")
+            }));
+            if (!items.length) return;
+            if (!confirm(`Delete ${items.length} selected RAM/media item(s) permanently?`)) return;
+            await fetch("/api/admin/ram/bulk-delete", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ items })
+            });
+            await loadAdmin();
+        }
+
         function renderRamItems() {
             const box = document.getElementById("ramItemsList");
-            if (!ADMIN_DATA.ram_items.length) {
-                box.innerHTML = `<p class="text-xs text-[#6c727a]">No chats or media in RAM.</p>`;
+            const filtered = (ADMIN_DATA.ram_items || []).filter(item => RAM_FILTER === "all" || item.category === RAM_FILTER);
+            if (!filtered.length) {
+                box.innerHTML = `<p class="text-xs text-[#6c727a]">No matching items in RAM.</p>`;
+                updateRamBulkBtn();
                 return;
             }
-            box.innerHTML = ADMIN_DATA.ram_items.map(item => {
+            box.innerHTML = filtered.map(item => {
                 const thumb = item.preview_url
                     ? (item.media_type === "video"
                         ? `<span class="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#a8c7fa] text-[10px] font-medium">MP4</span>`
@@ -1755,14 +1921,16 @@
                     : "";
                 return `
                 <div class="flex items-center justify-between px-3.5 py-2 rounded-2xl card-surface text-xs">
-                    <div class="flex items-center gap-3 min-w-0">
+                    <label class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
+                        <input type="checkbox" class="ram-item-chk rounded accent-[#a8c7fa] shrink-0" data-category="${escapeHtml(item.category)}" data-id="${escapeHtml(item.id)}" onchange="updateRamBulkBtn()">
                         ${thumb}
                         <span class="px-2 py-0.5 rounded-full bg-[#141518] border border-white/[0.08] text-[#9aa0a6] font-mono text-[10px] shrink-0">${escapeHtml(item.size_kb)} KB</span>
                         <span class="truncate text-[#eceef1]">${escapeHtml(item.label)}</span>
-                    </div>
+                    </label>
                     <button onclick="deleteRamItem('${escapeHtml(item.category)}', '${escapeHtml(item.id)}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Delete" aria-label="Delete">${ICON.trash}</button>
                 </div>`;
             }).join("");
+            updateRamBulkBtn();
         }
 
         async function deleteRamItem(category, id) {

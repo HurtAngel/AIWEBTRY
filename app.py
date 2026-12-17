@@ -11921,15 +11921,47 @@ _ADMIN_VENICE_BAL_CACHE = {"ts": 0.0, "val": None}
 @admin_required
 def api_admin_state():
     ram_items = []
-    for cid, c in list(DB.get("chats", {}).items())[-30:]:
+    user_chats = {}
+
+    def _add_user_chat(uname_val, item_obj):
+        ukey = str(uname_val or "unknown")
+        user_chats.setdefault(ukey, []).append(item_obj)
+
+    for cid, c in list(DB.get("chats", {}).items()):
         sz = round(len(json.dumps(c, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) / 1024.0, 2)
-        ram_items.append({"id": cid, "category": "rp_chat", "size_kb": sz, "label": f"RP: {c.get('title')} ({c.get('user')})"})
-    for aid, a in list(DB.get("assistant_chats", {}).items())[-30:]:
+        uname_c = c.get("user") or "unknown"
+        title_c = c.get("title") or cid
+        ram_items.append({"id": cid, "category": "rp_chat", "size_kb": sz, "username": uname_c, "label": f"RP: {title_c} ({uname_c})"})
+        _add_user_chat(uname_c, {
+            "id": cid,
+            "category": "rp_chat",
+            "title": title_c,
+            "msg_count": len(c.get("messages") or []),
+            "size_kb": sz,
+            "updated_at": c.get("updated_at") or "",
+        })
+    for aid, a in list(DB.get("assistant_chats", {}).items()):
         sz = round(len(json.dumps(a, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) / 1024.0, 2)
-        ram_items.append({"id": aid, "category": "assistant_chat", "size_kb": sz, "label": f"Ast: {a.get('title')} ({a.get('user')})"})
-    for mid, m in list(DB.get("media", {}).items())[-40:]:
+        uname_a = a.get("user") or "unknown"
+        title_a = a.get("title") or aid
+        ram_items.append({"id": aid, "category": "assistant_chat", "size_kb": sz, "username": uname_a, "label": f"Ast: {title_a} ({uname_a})"})
+        _add_user_chat(uname_a, {
+            "id": aid,
+            "category": "assistant_chat",
+            "title": title_a,
+            "msg_count": len(a.get("messages") or []),
+            "size_kb": sz,
+            "updated_at": a.get("updated_at") or "",
+        })
+    for u_list in user_chats.values():
+        u_list.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+
+    for mid, m in list(DB.get("media", {}).items())[-120:]:
         fp = clean_media_path(m.get("file_path", ""))
-        ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Media: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
+        ram_items.append({"id": mid, "category": "db_media", "size_kb": m.get("size_kb", 0), "username": m.get("user") or "", "preview_url": fp, "media_type": m.get("type", "image"), "label": f"Media: {m.get('prompt', '')[:45]}... ({m.get('user')})"})
+
+    ram_items.sort(key=lambda x: float(x.get("size_kb") or 0), reverse=True)
+    ram_items = ram_items[:200]
 
     # Sanitize users so password_hash / recovery_key_hash are never sent to admin UI
     safe_users = {}
@@ -11986,6 +12018,7 @@ def api_admin_state():
         "usage_logs": list(reversed(DB.get("usage_logs", [])[-60:])),
         "api_error_logs": list(reversed(DB.get("api_error_logs", [])[-100:])),
         "ram_items": ram_items,
+        "user_chats": user_chats,
         "venice_balance": _ADMIN_VENICE_BAL_CACHE["val"],
     })
 
@@ -12068,9 +12101,11 @@ def api_admin_pricing_config():
 def api_admin_assistant():
     data = request.json or {}
     instruction = (data.get("instruction") or "").strip()
+    history = data.get("history") if isinstance(data.get("history"), list) else []
     if not instruction:
         return jsonify({"error": "Please enter an instruction."}), 400
 
+    subscription_engine.ensure_plans_and_bank_settings(DB)
     cfg = pricing_engine.get_pricing_config(DB)
     models_brief = [
         {
@@ -12078,49 +12113,123 @@ def api_admin_assistant():
             "name": m.get("name"),
             "api_model_id": m.get("api_model_id"),
             "type": m.get("type"),
-            "active": m.get("active", True)
+            "active": m.get("active", True),
+            "sort_order": m.get("sort_order", 100),
+            "is_legacy": bool(m.get("is_legacy", False)),
+            "supports_vision": bool(m.get("supports_vision", False)),
+            "short_desc": str(m.get("short_desc") or "")[:80],
         }
         for m in DB.get("models", [])
     ]
-    users_brief = [
-        {"username": u.get("username"), "role": u.get("role"), "credits": u.get("credits", 0)}
-        for u in DB.get("users", {}).values()
+    users_brief = []
+    for u in DB.get("users", {}).values():
+        uname = u.get("username")
+        q = subscription_engine.get_user_quota_summary(u, DB, include_internal=True)
+        ast_list = [{"id": cid, "category": "assistant_chat", "title": c.get("title")} for cid, c in DB.get("assistant_chats", {}).items() if c.get("user") == uname]
+        rp_list = [{"id": cid, "category": "rp_chat", "title": c.get("title")} for cid, c in DB.get("chats", {}).items() if c.get("user") == uname]
+        users_brief.append({
+            "username": uname,
+            "role": u.get("role"),
+            "credits": u.get("credits", 0),
+            "char_limit": u.get("char_limit", 3),
+            "train_limit": u.get("train_limit", 1),
+            "plan_id": q.get("plan_id"),
+            "remaining_percent": q.get("remaining_percent"),
+            "chats": (ast_list + rp_list)[:20],
+            "total_chats": len(ast_list) + len(rp_list),
+        })
+
+    plans_brief = [
+        {
+            "id": p.get("id"),
+            "name": p.get("name"),
+            "price_usd": p.get("price_usd"),
+            "monthly_usd_budget": p.get("monthly_usd_budget"),
+            "daily_usd_limit": p.get("daily_usd_limit"),
+            "weekly_usd_limit": p.get("weekly_usd_limit"),
+            "max_reasoning_level": p.get("max_reasoning_level"),
+            "active": p.get("active", True),
+        }
+        for p in DB.get("subscription_plans", [])
     ]
+    secret_keys = {"venice_api_key", "firecrawl_api_key", "bank_webhook_secret", "bank_api_key"}
     settings_brief = {
-        k: DB.get("settings", {}).get(k)
-        for k in (
-            "site_title", "site_subtitle", "welcome_message",
-            "allow_registration", "maintenance_mode", "default_register_credits"
-        )
+        k: ("***configured***" if (k in secret_keys and v) else v)
+        for k, v in (DB.get("settings") or {}).items()
+        if not str(k).startswith("_")
+    }
+    sys_overview = {
+        "ram_usage_mb": get_ram_usage_mb(),
+        "ram_limit_mb": 512,
+        "media_count": len(DB.get("media", {})),
+        "assistant_chats_count": len(DB.get("assistant_chats", {})),
+        "rp_chats_count": len(DB.get("chats", {})),
+        "error_logs_count": len(DB.get("api_error_logs", [])),
+        "recent_errors": [
+            {"source": e.get("source"), "status": e.get("status_code"), "model": e.get("model_id"), "err": str(e.get("raw_error") or "")[:120]}
+            for e in (DB.get("api_error_logs") or [])[-5:]
+        ],
+        "usage_logs_count": len(DB.get("usage_logs", [])),
+        "access_keys_count": len(DB.get("access_keys", {})),
+        "devices_count": len(DB.get("authorized_devices", {})),
+        "bank_config": {
+            "bank_site_url": DB["settings"].get("bank_site_url", ""),
+            "bank_checkout_path": DB["settings"].get("bank_checkout_path", "/checkout"),
+        },
     }
 
     sys_msg = (
-        "You are the Aethel Admin AI Assistant (claude-haiku-5-5). "
-        "Your job is to understand the admin's natural-language request and output a valid JSON object with:\n"
-        "1. \"reply\": A concise Turkish explanation of what you changed (or answered).\n"
-        "2. \"actions\": A list of action objects to execute on the server. Supported actions:\n"
+        "You are the Aethel Admin AI Assistant (claude-haiku-5-5), fully integrated with every panel in Admin HTML "
+        "(Pricing & Sync, Subscriptions & Bank, Routing & Uncensored, Models, Usage & Error Logs, Users & Access Keys, RAM/Media/Chats & System Settings).\n"
+        "Understand the admin's natural-language request (and any recent conversation turns) and output a valid JSON object with:\n"
+        "1. \"reply\": A concise explanation (match admin's language: Turkish or English) of what you inspected or changed.\n"
+        "2. \"actions\": A list of server actions to execute (use [] if purely answering a question). Supported actions:\n"
         "   - {\"type\": \"set_config\", \"key\": \"agent_max_steps|max_images_per_turn|credit_per_usd|profit_margin|pricing_auto_sync_hours|assistant_image_model_id|assistant_edit_model_id|assistant_video_model_id|refusal_judge_model_id\", \"value\": ...}\n"
         "   - {\"type\": \"set_uncensored_chain\", \"model_ids\": [\"id1\", \"id2\", ...]}\n"
         "   - {\"type\": \"toggle_model\", \"model_id\": \"id\", \"active\": true|false}\n"
+        "   - {\"type\": \"bulk_toggle_models\", \"active\": true|false, \"model_type\": \"optional: chat|image|video|tts|asr|music\"}\n"
+        "   - {\"type\": \"update_model\", \"model_id\": \"id\", \"name\": \"...\", \"short_desc\": \"...\", \"sort_order\": 10, \"is_legacy\": false, \"active\": true, \"supports_vision\": true}\n"
+        "   - {\"type\": \"delete_model\", \"model_id\": \"id\"}\n"
+        "   - {\"type\": \"sync_pricing\", \"add_missing\": false} | {\"type\": \"audit_pricing\", \"apply_fixes\": true}\n"
+        "   - {\"type\": \"apply_whitelabel\"}\n"
         "   - {\"type\": \"set_user_credits\", \"username\": \"...\", \"credits\": 10000}\n"
         "   - {\"type\": \"add_user_credits\", \"username\": \"...\", \"amount\": 5000}\n"
-        "   - {\"type\": \"set_setting\", \"key\": \"site_title|site_subtitle|welcome_message|allow_registration|maintenance_mode|default_register_credits\", \"value\": \"...\"}\n"
-        "Return ONLY raw JSON (no markdown fences). Match model IDs/usernames from the provided snapshot."
+        "   - {\"type\": \"upsert_user\", \"username\": \"...\", \"role\": \"user|admin\", \"char_limit\": 3, \"train_limit\": 1, \"allowed_models\": [\"*\"]}\n"
+        "   - {\"type\": \"delete_user\", \"username\": \"...\"}\n"
+        "   - {\"type\": \"assign_user_plan\", \"username\": \"...\", \"plan_id\": \"...\"}\n"
+        "   - {\"type\": \"reset_user_quota\", \"username\": \"...\"}\n"
+        "   - {\"type\": \"upsert_plan\", \"id\": \"...\", \"name\": \"...\", \"price_usd\": 9.9, \"monthly_usd_budget\": 5.0, \"daily_usd_limit\": 1.0, \"weekly_usd_limit\": 3.0, \"max_reasoning_level\": 6, \"active\": true}\n"
+        "   - {\"type\": \"delete_plan\", \"plan_id\": \"...\"}\n"
+        "   - {\"type\": \"set_bank_config\", \"bank_site_url\": \"...\", \"bank_checkout_path\": \"/checkout\"}\n"
+        "   - {\"type\": \"set_setting\", \"key\": \"...\", \"value\": \"...\"}\n"
+        "   - {\"type\": \"delete_setting\", \"key\": \"...\"}\n"
+        "   - {\"type\": \"clear_error_logs\"}\n"
+        "   - {\"type\": \"delete_ram_items\", \"target\": \"all_media|user_chats|items\", \"username\": \"optional\", \"items\": [{\"category\": \"assistant_chat|rp_chat|db_media\", \"id\": \"...\"}]}\n"
+        "   - {\"type\": \"create_access_key\", \"label\": \"...\", \"expires_days\": 30} | {\"type\": \"delete_access_key\", \"key\": \"...\"}\n"
+        "Return ONLY raw JSON (no markdown fences). Match exact IDs/usernames from the snapshot."
     )
     user_msg = (
-        f"CURRENT PRICING & AGENT CONFIG:\n{json.dumps(cfg, ensure_ascii=False)}\n\n"
+        f"SYSTEM OVERVIEW:\n{json.dumps(sys_overview, ensure_ascii=False)}\n\n"
+        f"PRICING & AGENT CONFIG:\n{json.dumps(cfg, ensure_ascii=False)}\n\n"
+        f"SUBSCRIPTION PLANS:\n{json.dumps(plans_brief, ensure_ascii=False)}\n\n"
         f"MODELS:\n{json.dumps(models_brief, ensure_ascii=False)}\n\n"
-        f"USERS:\n{json.dumps(users_brief, ensure_ascii=False)}\n\n"
+        f"USERS & CHATS:\n{json.dumps(users_brief, ensure_ascii=False)}\n\n"
         f"SETTINGS:\n{json.dumps(settings_brief, ensure_ascii=False)}\n\n"
         f"ADMIN REQUEST:\n{instruction}"
     )
 
+    llm_msgs = [{"role": "system", "content": sys_msg}]
+    for h in history[-6:]:
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+            llm_msgs.append({"role": h["role"], "content": str(h["content"])[:600]})
+    llm_msgs.append({"role": "user", "content": user_msg})
+
     try:
         raw_reply, _ = call_llm_api_with_usage(
-            [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+            llm_msgs,
             "claude-haiku-5-5",
             temperature=0.1,
-            max_tokens=1500,
+            max_tokens=2000,
         )
         cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', (raw_reply or "").strip(), flags=re.IGNORECASE)
         parsed = json.loads(cleaned)
@@ -12170,6 +12279,50 @@ def api_admin_assistant():
                     if m.get("id") == mid or m.get("api_model_id") == mid:
                         m["active"] = active_val
                         executed.append(f"model[{m.get('id')}].active={active_val}")
+            elif atype == "bulk_toggle_models":
+                active_val = bool(act.get("active", True))
+                mtype_f = str(act.get("model_type") or "").strip()
+                cnt_t = 0
+                for m in DB.get("models", []):
+                    if not mtype_f or m.get("type") == mtype_f:
+                        m["active"] = active_val
+                        cnt_t += 1
+                executed.append(f"bulk_toggle({mtype_f or 'all'})={active_val} ({cnt_t})")
+            elif atype == "update_model":
+                mid = str(act.get("model_id") or "").strip()
+                for m in DB.get("models", []):
+                    if m.get("id") == mid or m.get("api_model_id") == mid:
+                        for fk in ("name", "short_desc"):
+                            if fk in act:
+                                m[fk] = str(act[fk] or "").strip()
+                        if "sort_order" in act:
+                            m["sort_order"] = int(float(act["sort_order"]))
+                        for bk in ("is_legacy", "active", "supports_vision"):
+                            if bk in act:
+                                m[bk] = bool(act[bk])
+                        if isinstance(act.get("tags"), list):
+                            m["tags"] = [str(t).strip() for t in act["tags"] if str(t).strip()]
+                        executed.append(f"model[{m.get('id')}] updated")
+            elif atype == "delete_model":
+                mid = str(act.get("model_id") or "").strip()
+                before_l = len(DB.get("models", []))
+                DB["models"] = [m for m in DB.get("models", []) if m.get("id") != mid and m.get("api_model_id") != mid]
+                if len(DB["models"]) != before_l:
+                    executed.append(f"deleted model[{mid}]")
+            elif atype == "sync_pricing":
+                res_s = pricing_engine.sync_venice_pricing(DB, add_missing=bool(act.get("add_missing", False)))
+                if res_s.get("success"):
+                    executed.append("sync_pricing completed")
+            elif atype == "audit_pricing":
+                res_a = pricing_engine.audit_venice_pricing(DB, apply_fixes=bool(act.get("apply_fixes", True)))
+                if res_a.get("success"):
+                    executed.append("audit_pricing completed")
+            elif atype == "apply_whitelabel":
+                for m in DB.get("models", []):
+                    info = pricing_engine.classify_model_branding(m.get("api_model_id", ""), m.get("type", "chat"), m.get("license_notice", ""), m.get("name", ""))
+                    m["name"] = info.get("aethel_name") or m.get("name")
+                    m["aethel_name"] = m["name"]
+                executed.append("apply_whitelabel completed")
             elif atype == "set_user_credits":
                 uname = str(act.get("username") or "").strip()
                 if uname in DB.get("users", {}):
@@ -12181,11 +12334,134 @@ def api_admin_assistant():
                     cur = int(DB["users"][uname].get("credits") or 0)
                     DB["users"][uname]["credits"] = max(0, cur + int(float(act.get("amount") or 0)))
                     executed.append(f"user[{uname}].credits={DB['users'][uname]['credits']}")
+            elif atype == "upsert_user":
+                uname = str(act.get("username") or "").strip()
+                if uname and uname in DB.get("users", {}):
+                    u_rec = DB["users"][uname]
+                    if "role" in act and act["role"] in ("user", "admin") and uname != "Admin":
+                        u_rec["role"] = act["role"]
+                    if "char_limit" in act:
+                        u_rec["char_limit"] = max(0, int(float(act["char_limit"])))
+                    if "train_limit" in act:
+                        u_rec["train_limit"] = max(0, int(float(act["train_limit"])))
+                    if isinstance(act.get("allowed_models"), list):
+                        u_rec["allowed_models"] = [str(x).strip() for x in act["allowed_models"] if str(x).strip()] or ["*"]
+                    executed.append(f"user[{uname}] updated")
+            elif atype == "delete_user":
+                uname = str(act.get("username") or "").strip()
+                if uname and uname != "Admin" and uname in DB.get("users", {}):
+                    del DB["users"][uname]
+                    executed.append(f"deleted user[{uname}]")
+            elif atype == "assign_user_plan":
+                uname = str(act.get("username") or "").strip()
+                pid = str(act.get("plan_id") or "").strip()
+                if uname in DB.get("users", {}) and pid:
+                    subscription_engine.assign_plan_to_user(DB["users"][uname], DB, pid, reset_cycle=False)
+                    executed.append(f"user[{uname}].plan={pid}")
+            elif atype == "reset_user_quota":
+                uname = str(act.get("username") or "").strip()
+                if uname in DB.get("users", {}):
+                    subscription_engine.reset_user_usage_cycle(DB["users"][uname], DB)
+                    executed.append(f"user[{uname}] quota reset")
+            elif atype == "upsert_plan":
+                pid = str(act.get("id") or "").strip()
+                if pid:
+                    plans = DB.setdefault("subscription_plans", [])
+                    p_rec = next((p for p in plans if p.get("id") == pid), None)
+                    if not p_rec:
+                        p_rec = {"id": pid, "name": pid, "features": ["chat", "vision", "audio"]}
+                        plans.append(p_rec)
+                    if "name" in act:
+                        p_rec["name"] = str(act["name"] or pid).strip()
+                    for nk in ("price_usd", "monthly_usd_budget", "daily_usd_limit", "weekly_usd_limit"):
+                        if nk in act:
+                            p_rec[nk] = max(0.0, float(act[nk]))
+                    if "max_reasoning_level" in act:
+                        p_rec["max_reasoning_level"] = max(1, min(6, int(float(act["max_reasoning_level"]))))
+                    if "active" in act:
+                        p_rec["active"] = bool(act["active"])
+                    executed.append(f"plan[{pid}] updated")
+            elif atype == "delete_plan":
+                pid = str(act.get("plan_id") or "").strip()
+                if pid and pid != "free":
+                    DB["subscription_plans"] = [p for p in DB.get("subscription_plans", []) if p.get("id") != pid]
+                    executed.append(f"deleted plan[{pid}]")
+            elif atype == "set_bank_config":
+                for bk in ("bank_site_url", "bank_checkout_path"):
+                    if bk in act:
+                        DB.setdefault("settings", {})[bk] = str(act[bk] or "").strip()
+                executed.append("bank_config updated")
             elif atype == "set_setting":
                 k = str(act.get("key") or "").strip()
-                if k in ("site_title", "site_subtitle", "welcome_message", "allow_registration", "maintenance_mode", "default_register_credits"):
-                    DB["settings"][k] = str(act.get("value") or "")
+                if k and not k.startswith("_"):
+                    DB.setdefault("settings", {})[k] = str(act.get("value") or "")
                     executed.append(f"settings[{k}] updated")
+            elif atype == "delete_setting":
+                k = str(act.get("key") or "").strip()
+                if k in DB.get("settings", {}):
+                    del DB["settings"][k]
+                    executed.append(f"deleted settings[{k}]")
+            elif atype == "clear_error_logs":
+                DB["api_error_logs"] = []
+                executed.append("cleared api_error_logs")
+            elif atype == "delete_ram_items":
+                tgt = str(act.get("target") or "items").strip()
+                if tgt == "all_media":
+                    cnt_m = len(DB.get("media", {}))
+                    for m in DB.get("media", {}).values():
+                        try:
+                            os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(m["file_path"]))))
+                        except Exception:
+                            pass
+                    DB["media"] = {}
+                    executed.append(f"deleted all media ({cnt_m})")
+                elif tgt == "user_chats":
+                    u_del = str(act.get("username") or "").strip()
+                    if u_del:
+                        rm_ast = [cid for cid, c in DB.get("assistant_chats", {}).items() if c.get("user") == u_del]
+                        rm_rp = [cid for cid, c in DB.get("chats", {}).items() if c.get("user") == u_del]
+                        for cid in rm_ast:
+                            del DB["assistant_chats"][cid]
+                        for cid in rm_rp:
+                            del DB["chats"][cid]
+                        executed.append(f"deleted {len(rm_ast)+len(rm_rp)} chats of {u_del}")
+                elif tgt == "items" and isinstance(act.get("items"), list):
+                    del_cnt = 0
+                    for it in act["items"]:
+                        if not isinstance(it, dict):
+                            continue
+                        cat_i, id_i = it.get("category"), it.get("id")
+                        if cat_i in ("temp_media", "db_media") and id_i in DB.get("media", {}):
+                            try:
+                                os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(DB["media"][id_i]["file_path"]))))
+                            except Exception:
+                                pass
+                            del DB["media"][id_i]
+                            del_cnt += 1
+                        elif cat_i == "rp_chat" and id_i in DB.get("chats", {}):
+                            del DB["chats"][id_i]
+                            del_cnt += 1
+                        elif cat_i == "assistant_chat" and id_i in DB.get("assistant_chats", {}):
+                            del DB["assistant_chats"][id_i]
+                            del_cnt += 1
+                    executed.append(f"deleted {del_cnt} ram/chat items")
+            elif atype == "create_access_key":
+                lbl = str(act.get("label") or "Admin AI Key").strip()[:80]
+                exp_days = max(1, min(3650, int(float(act.get("expires_days") or 30))))
+                new_k = "AETHEL-" + uuid.uuid4().hex[:12].upper()
+                DB.setdefault("access_keys", {})[new_k] = {
+                    "key": new_k,
+                    "label": lbl,
+                    "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "expires_at": (datetime.now() + timedelta(days=exp_days)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "used_by": [],
+                }
+                executed.append(f"created key {new_k}")
+            elif atype == "delete_access_key":
+                ak = str(act.get("key") or "").strip()
+                if ak in DB.get("access_keys", {}):
+                    del DB["access_keys"][ak]
+                    executed.append(f"deleted key {ak}")
 
         if executed:
             pricing_engine.refresh_all_model_costs(DB)
@@ -12424,30 +12700,44 @@ def api_admin_models_clear_all():
 
 
 @app.route("/api/admin/ram/delete", methods=["POST"])
+@app.route("/api/admin/ram/bulk-delete", methods=["POST"])
 @admin_required
 def api_admin_ram_delete():
     data = request.json or {}
-    cat, iid = data.get("category"), data.get("id")
-    if cat in ["temp_media", "db_media"]:
-        if iid == "ALL":
-            for m in DB.get("media", {}).values():
-                try:
-                    os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(m["file_path"]))))
-                except Exception:
-                    pass
-            DB["media"] = {}
-        elif iid in DB.get("media", {}):
-            try:
-                os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(DB["media"][iid]["file_path"]))))
-            except Exception:
-                pass
-            del DB["media"][iid]
-    elif cat == "rp_chat" and iid in DB["chats"]:
-        del DB["chats"][iid]
-    elif cat == "assistant_chat" and iid in DB["assistant_chats"]:
-        del DB["assistant_chats"][iid]
-    save_db()
-    return jsonify({"success": True})
+    items = data.get("items") if isinstance(data.get("items"), list) else None
+    if items is None:
+        items = [{"category": data.get("category"), "id": data.get("id")}]
+
+    deleted = 0
+    with db_lock:
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            cat, iid = it.get("category"), it.get("id")
+            if cat in ("temp_media", "db_media"):
+                if iid == "ALL":
+                    deleted += len(DB.get("media", {}))
+                    for m in DB.get("media", {}).values():
+                        try:
+                            os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(m["file_path"]))))
+                        except Exception:
+                            pass
+                    DB["media"] = {}
+                elif iid in DB.get("media", {}):
+                    try:
+                        os.remove(os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(DB["media"][iid]["file_path"]))))
+                    except Exception:
+                        pass
+                    del DB["media"][iid]
+                    deleted += 1
+            elif cat == "rp_chat" and iid in DB.get("chats", {}):
+                del DB["chats"][iid]
+                deleted += 1
+            elif cat == "assistant_chat" and iid in DB.get("assistant_chats", {}):
+                del DB["assistant_chats"][iid]
+                deleted += 1
+        save_db_unlocked()
+    return jsonify({"success": True, "deleted": deleted})
 
 
 @app.route("/api/admin/db/export", methods=["GET"])
