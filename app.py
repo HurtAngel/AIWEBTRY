@@ -32,6 +32,7 @@ import attachment_store
 import pdf_engine
 import local_fs_tools
 import web_media_engine
+import group_rp_engine
 
 try:
     import psycopg2
@@ -3423,6 +3424,433 @@ def api_start_rp_chat():
     return jsonify({"success": True, "chat": chat_obj})
 
 
+def _get_group_chat_characters_by_id(chat):
+    ids = set(chat.get("character_ids") or [])
+    return {c["id"]: c for c in DB.get("characters", []) if c.get("id") in ids}
+
+
+def _pick_group_fallback_model(exclude_model_obj=None):
+    ex_id = (exclude_model_obj or {}).get("id")
+    ex_api = (exclude_model_obj or {}).get("api_model_id")
+    cands = [
+        m for m in DB.get("models", [])
+        if m.get("type") == "chat" and m.get("active", True)
+        and m.get("id") != ex_id and m.get("api_model_id") != ex_api
+    ]
+    return cands[0] if cands else None
+
+
+def _run_group_rp_turn_sse(
+    user,
+    chat,
+    model_obj,
+    user_text,
+    user_payload=None,
+    whisper_to=None,
+    target_char_ids=None,
+    temperature=None,
+    context_limit=None,
+    memory_keep_recent=None,
+    stream_id=None,
+    stop_event=None,
+    is_regen=False,
+    has_trailing_ai=False,
+    pop_user_on_fail=False,
+):
+    """
+    Shared Map-Reduce SSE generator for Group RP:
+    1) Calls selected present Actors in parallel (with per-actor fallback & error isolation).
+    2) Skips Compiler when only 1 actor responds (or whisper mode).
+    3) Compiles 2+ drafts via a stateless, strictly bounded Compiler prompt (with deterministic fallback).
+    4) Increments offscreen_turns for present characters in other rooms.
+    """
+    uname_snap = user["username"]
+    is_admin_snap = (user.get("role") == "admin")
+    brand = _platform_brand_name()
+    sys_prefix = DB.get("settings", {}).get("rp_system_prefix", "")
+    chars_by_id = _get_group_chat_characters_by_id(chat)
+    states = chat.get("character_states") or {}
+    user_loc = chat.get("user_location") or "Main Room"
+    visible_to = [whisper_to] if whisper_to else group_rp_engine.get_present_ids_at_location(chat, user_loc)
+
+    actor_ids = group_rp_engine.select_responding_actors(
+        chat, chars_by_id, user_text,
+        whisper_to=whisper_to,
+        target_char_ids=target_char_ids,
+        max_actors=4,
+    )
+    if not actor_ids:
+        if pop_user_on_fail and chat.get("messages"):
+            chat["messages"].pop()
+        yield f"data: {json.dumps({'error': 'No active characters are currently in this room. Move a character here or switch rooms.'}, ensure_ascii=False)}\n\n"
+        return
+
+    try:
+        actor_names = [str((states.get(cid) or {}).get("name") or chars_by_id[cid].get("name") or cid) for cid in actor_ids]
+        actor_label = ", ".join(actor_names)
+        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Actors responding ({actor_label})...'}, ensure_ascii=False)}\n\n"
+
+        # Exclude the old trailing assistant message when regenerating so Actors & Compiler don't see it
+        prompt_chat = chat
+        if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
+            prompt_chat = dict(chat)
+            prompt_chat["messages"] = chat["messages"][:-1]
+
+        # Build isolated prompts before spawning threads
+        actor_jobs = []
+        for cid in actor_ids:
+            ch = chars_by_id[cid]
+            st = states.get(cid) or {}
+            per_model_id = str(st.get("model_id") or "").strip()
+            actor_model = (
+                next((m for m in DB.get("models", []) if m.get("id") == per_model_id and m.get("type") == "chat"), None)
+                if per_model_id else None
+            ) or model_obj
+            a_msgs = group_rp_engine.build_group_actor_prompt_messages(
+                user, ch, prompt_chat,
+                current_user_payload=(user_payload if not is_regen else None),
+                context_limit=context_limit,
+                memory_keep_recent=memory_keep_recent,
+                trained_models=DB.get("trained_models", []),
+                sys_prefix=sys_prefix,
+                brand=brand,
+            )
+            actor_jobs.append((cid, str(ch.get("name") or st.get("name") or "Character"), actor_model, a_msgs))
+
+        def _run_one_actor(job):
+            cid_j, cname_j, m_j, msgs_j = job
+            try:
+                draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
+                    msgs_j, m_j,
+                    temperature=(float(temperature) if temperature is not None else 0.85),
+                    max_tokens=260,
+                )
+                clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
+                if clean_d:
+                    return {"ok": True, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or m_j}
+            except Exception:
+                pass
+            # Fault tolerance: retry once with an alternate active chat model
+            fb_m = _pick_group_fallback_model(exclude_model_obj=m_j)
+            if fb_m:
+                try:
+                    draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
+                        msgs_j, fb_m,
+                        temperature=(float(temperature) if temperature is not None else 0.85),
+                        max_tokens=260,
+                    )
+                    clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
+                    if clean_d:
+                        return {"ok": True, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or fb_m}
+                except Exception:
+                    pass
+            return {"ok": False, "char_id": cid_j, "name": cname_j}
+
+        # Execute Actors concurrently while preserving original order
+        drafts_by_id = {}
+        failed_actors = []
+        total_in = 0
+        total_out = 0
+        total_credits = 0
+        total_raw_usd = 0.0
+
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(actor_jobs)))) as ex:
+            fut_map = {ex.submit(_run_one_actor, job): job[0] for job in actor_jobs}
+            for fut in as_completed(fut_map):
+                res = fut.result()
+                if res.get("ok"):
+                    drafts_by_id[res["char_id"]] = res
+                    u_j = res.get("usage") or {}
+                    in_j = int(u_j.get("prompt_tokens") or 1)
+                    out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(res["draft"]))
+                    total_in += in_j
+                    total_out += out_j
+                    c_cr, r_usd = pricing_engine.calculate_token_charge(res["model"], in_j, out_j, DB)
+                    total_credits += int(c_cr or 0)
+                    total_raw_usd += float(r_usd or 0.0)
+                else:
+                    failed_actors.append({"id": res["char_id"], "name": res["name"]})
+
+        ordered_drafts = [drafts_by_id[cid] for cid in actor_ids if cid in drafts_by_id]
+        if not ordered_drafts:
+            if pop_user_on_fail and chat.get("messages"):
+                chat["messages"].pop()
+            yield f"data: {json.dumps({'error': 'All responding characters failed to reply. No quota was deducted.'}, ensure_ascii=False)}\n\n"
+            return
+
+        final_reply = ""
+        if len(ordered_drafts) == 1 or whisper_to:
+            single = ordered_drafts[0]
+            final_reply = group_rp_engine.ensure_speaker_prefix(single["name"], single["draft"])
+            yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
+        else:
+            yield f"data: {json.dumps({'status': 'Compiling scene...'}, ensure_ascii=False)}\n\n"
+            comp_msgs = group_rp_engine.build_compiler_prompt_messages(
+                user, prompt_chat, ordered_drafts, user_text, brand=brand
+            )
+            comp_chunks = []
+            comp_usage = {}
+            comp_meta = {"used_model": model_obj}
+            comp_failed = False
+            try:
+                for kind, payload in run_drainable_llm_stream(
+                    comp_msgs,
+                    model_obj,
+                    stop_event=stop_event,
+                    temperature=(float(temperature) if temperature is not None else 0.75),
+                    max_tokens=700,
+                    usage_out=comp_usage,
+                    meta_out=comp_meta,
+                    reasoning_level=1,
+                ):
+                    if kind == "reset_stream":
+                        comp_chunks.clear()
+                        yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                    elif kind == "stopped":
+                        break
+                    elif kind == "content" and payload:
+                        comp_chunks.append(payload)
+                        yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+                final_reply = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
+                if final_reply:
+                    c_used = comp_meta.get("used_model") or model_obj
+                    c_in = int(comp_usage.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_msgs))
+                    c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens(final_reply))
+                    total_in += c_in
+                    total_out += c_out
+                    c_cr, r_usd = pricing_engine.calculate_token_charge(c_used, c_in, c_out, DB)
+                    total_credits += int(c_cr or 0)
+                    total_raw_usd += float(r_usd or 0.0)
+            except Exception:
+                comp_failed = True
+
+            if comp_failed or not final_reply:
+                # Deterministic fallback merge — never discard successful actor drafts!
+                final_reply = group_rp_engine.format_fallback_compiled_reply(ordered_drafts)
+                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
+
+        speakers_list = [d["name"] for d in ordered_drafts]
+        if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
+            last_msg = chat["messages"][-1]
+            if "swipes" not in last_msg:
+                last_msg["swipes"] = [last_msg.get("content", "")]
+            last_msg["swipes"].append(final_reply)
+            last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
+            last_msg["content"] = final_reply
+            last_msg["speakers"] = speakers_list
+            last_msg["failed_actors"] = failed_actors
+            last_msg["visible_to"] = list(visible_to)
+            last_msg["location"] = user_loc
+            if whisper_to:
+                last_msg["whisper_to"] = whisper_to
+        else:
+            ai_msg = {
+                "id": "msg_" + uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": final_reply,
+                "swipes": [final_reply],
+                "active_swipe": 0,
+                "location": user_loc,
+                "visible_to": list(visible_to),
+                "speakers": speakers_list,
+                "failed_actors": failed_actors,
+                "timestamp": datetime.now().strftime("%H:%M"),
+            }
+            if whisper_to:
+                ai_msg["whisper_to"] = whisper_to
+            chat["messages"].append(ai_msg)
+
+        # Increment off-screen counters for present characters located in other rooms (lazy simulation)
+        if not is_regen:
+            for ocid, ost in states.items():
+                if not isinstance(ost, dict):
+                    continue
+                if ost.get("present", True) and str(ost.get("location") or user_loc) != user_loc:
+                    ost["offscreen_turns"] = int(ost.get("offscreen_turns") or 0) + 1
+
+        chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        save_db()
+        _, _, new_bal = atomic_charge_credits(uname_snap, max(1, total_credits), log_entry={
+            "model": model_obj["name"],
+            "api_model_id": model_obj["api_model_id"],
+            "action": "rp_group_chat" if not is_regen else "rp_group_regen",
+            "input_tokens": total_in,
+            "output_tokens": total_out,
+            "raw_usd_cost": round(total_raw_usd, 6),
+        })
+        u_now = DB["users"].get(uname_snap)
+        quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
+        yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
+    except Exception as e:
+        if pop_user_on_fail and chat.get("messages") and chat["messages"][-1].get("role") == "user":
+            chat["messages"].pop()
+        yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
+    finally:
+        if stream_id:
+            unregister_active_stream(stream_id)
+
+
+@app.route("/api/rp/group-chats", methods=["POST"])
+@login_required
+def api_create_group_rp_chat():
+    user = get_current_user()
+    data = request.json or {}
+    char_ids = data.get("character_ids") if isinstance(data.get("character_ids"), list) else []
+    unique_ids = []
+    for cid in char_ids:
+        scid = str(cid or "").strip()
+        if scid and scid not in unique_ids:
+            unique_ids.append(scid)
+    if len(unique_ids) < 2:
+        return jsonify({"error": "Select at least 2 characters for a Group RP."}), 400
+    if len(unique_ids) > 6:
+        return jsonify({"error": "You can add up to 6 characters per Group RP."}), 400
+
+    group_scenario = (data.get("group_scenario") or "").strip()
+    if not group_scenario:
+        return jsonify({"error": "Please write a shared Group Scenario."}), 400
+
+    title = (data.get("title") or "").strip()
+    initial_location = (data.get("initial_location") or "Main Room").strip()
+    opening_message = (data.get("opening_message") or "").strip()
+
+    chars = []
+    for cid in unique_ids:
+        c = next((x for x in DB.get("characters", []) if x.get("id") == cid), None)
+        if not c:
+            return jsonify({"error": f"Character not found: {cid}"}), 404
+        chars.append(c)
+
+    chat_obj = group_rp_engine.build_group_chat_object(
+        user,
+        title=title,
+        group_scenario=group_scenario,
+        chars=chars,
+        initial_location=initial_location,
+        opening_message=opening_message,
+    )
+    DB["chats"][chat_obj["id"]] = chat_obj
+    save_db()
+    return jsonify({"success": True, "chat": chat_obj})
+
+
+@app.route("/api/rp/group-chats/<chat_id>/state", methods=["PUT"])
+@login_required
+def api_update_group_rp_state(chat_id):
+    user = get_current_user()
+    chat = DB["chats"].get(chat_id)
+    if not chat or not chat.get("is_group") or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Group chat not found."}), 404
+
+    data = request.json or {}
+    offscreen_rooms = []
+    states = chat.setdefault("character_states", {})
+    locations = chat.setdefault("locations", [chat.get("user_location") or "Main Room"])
+
+    if "title" in data:
+        new_t = str(data.get("title") or "").strip()[:80]
+        if new_t:
+            chat["title"] = new_t
+            chat["character_name"] = new_t
+    if "group_scenario" in data:
+        chat["group_scenario"] = str(data.get("group_scenario") or "").strip()
+
+    if data.get("add_location"):
+        loc_n = group_rp_engine._normalize_location(data.get("add_location"))
+        if loc_n not in locations:
+            locations.append(loc_n)
+
+    if data.get("add_character_id"):
+        acid = str(data["add_character_id"]).strip()
+        ch = next((x for x in DB.get("characters", []) if x.get("id") == acid), None)
+        if ch and acid not in chat.setdefault("character_ids", []):
+            chat["character_ids"].append(acid)
+            states[acid] = {
+                "name": str(ch.get("name") or "Character").strip(),
+                "avatar": str(ch.get("avatar") or "").strip(),
+                "title": str(ch.get("title") or "").strip(),
+                "color": group_rp_engine._pick_color(len(chat["character_ids"]) - 1),
+                "present": True,
+                "location": chat.get("user_location") or "Main Room",
+                "model_id": "",
+                "memory": "",
+                "offscreen_turns": 0,
+            }
+
+    if data.get("remove_character_id"):
+        rcid = str(data["remove_character_id"]).strip()
+        if len(chat.get("character_ids") or []) > 1 and rcid in (chat.get("character_ids") or []):
+            chat["character_ids"] = [x for x in chat["character_ids"] if x != rcid]
+            states.pop(rcid, None)
+            if chat["character_ids"]:
+                chat["character_id"] = chat["character_ids"][0]
+
+    if isinstance(data.get("character_updates"), dict):
+        for cid, patch in data["character_updates"].items():
+            if cid not in states or not isinstance(patch, dict):
+                continue
+            if "present" in patch:
+                states[cid]["present"] = bool(patch["present"])
+            if "location" in patch:
+                nl = group_rp_engine._normalize_location(patch["location"], chat.get("user_location") or "Main Room")
+                if nl not in locations:
+                    locations.append(nl)
+                states[cid]["location"] = nl
+            if "model_id" in patch:
+                states[cid]["model_id"] = str(patch["model_id"] or "").strip()
+
+    if "user_location" in data:
+        new_loc = group_rp_engine._normalize_location(data.get("user_location"), "Main Room")
+        if new_loc not in locations:
+            locations.append(new_loc)
+        old_loc = group_rp_engine._normalize_location(chat.get("user_location"), "Main Room")
+        if new_loc != old_loc:
+            # Trigger lazy off-screen simulation for target room BEFORE user enters!
+            model_obj = next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
+            if model_obj:
+                offscreen_rooms = group_rp_engine.run_offscreen_simulation_tick(
+                    chat,
+                    _get_group_chat_characters_by_id(chat),
+                    call_llm_api_with_usage,
+                    model_obj,
+                    target_location=new_loc,
+                    force=False,
+                )
+            chat["user_location"] = new_loc
+
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    return jsonify({"success": True, "chat": chat, "offscreen_rooms": offscreen_rooms})
+
+
+@app.route("/api/rp/group-chats/<chat_id>/offscreen-tick", methods=["POST"])
+@login_required
+def api_trigger_group_offscreen_tick(chat_id):
+    user = get_current_user()
+    chat = DB["chats"].get(chat_id)
+    if not chat or not chat.get("is_group") or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Group chat not found."}), 404
+    data = request.json or {}
+    model_id = data.get("model_id")
+    model_obj = (
+        next((m for m in DB.get("models", []) if m.get("id") == model_id and m.get("type") == "chat"), None)
+        or next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
+    )
+    if not model_obj:
+        return jsonify({"error": "No active chat model found."}), 400
+    simulated_rooms = group_rp_engine.run_offscreen_simulation_tick(
+        chat,
+        _get_group_chat_characters_by_id(chat),
+        call_llm_api_with_usage,
+        model_obj,
+        force=True,
+    )
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    return jsonify({"success": True, "chat": chat, "simulated_rooms": simulated_rooms})
+
+
 @app.route("/api/rp/chats/<chat_id>", methods=["DELETE"])
 @login_required
 def api_delete_rp_chat(chat_id):
@@ -3617,6 +4045,70 @@ def api_send_rp_message_stream(chat_id):
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
+
+    if chat.get("is_group"):
+        raw_whisper_to = (data.get("whisper_to") or "").strip() or None
+        target_char_ids = data.get("target_char_ids") if isinstance(data.get("target_char_ids"), list) else None
+        clean_content, whisper_id = group_rp_engine.parse_whisper_or_target(
+            content, chat, explicit_whisper_to=raw_whisper_to
+        )
+        if not clean_content and not attachments:
+            return jsonify({"error": "Message cannot be empty."}), 400
+        user_loc = chat.get("user_location") or "Main Room"
+        present_here = group_rp_engine.get_present_ids_at_location(chat, user_loc)
+        if whisper_id and whisper_id not in present_here:
+            return jsonify({"error": "That character is not currently in this room."}), 400
+        chars_by_id = _get_group_chat_characters_by_id(chat)
+        cand_actors = group_rp_engine.select_responding_actors(
+            chat, chars_by_id, clean_content,
+            whisper_to=whisper_id,
+            target_char_ids=target_char_ids,
+        )
+        if not cand_actors:
+            return jsonify({"error": "No active characters are currently in this room. Move a character here or switch rooms."}), 400
+
+        saved_attachments, user_payload = _prepare_rp_turn_attachments(
+            user, chat, clean_content, attachments, image_detail=image_detail
+        )
+        visible_to = [whisper_id] if whisper_id else list(present_here)
+        stored_text = clean_content or "(Attached Image)"
+        user_msg = {
+            "id": "msg_" + uuid.uuid4().hex[:8],
+            "role": "user",
+            "content": stored_text,
+            "swipes": [stored_text],
+            "active_swipe": 0,
+            "location": user_loc,
+            "visible_to": visible_to,
+            "timestamp": datetime.now().strftime("%H:%M"),
+        }
+        if whisper_id:
+            user_msg["whisper_to"] = whisper_id
+        if saved_attachments:
+            user_msg["attachments"] = saved_attachments
+        chat["messages"].append(user_msg)
+        stream_id, stop_event = register_active_stream(user["username"], chat_id=chat_id)
+        return Response(
+            _run_group_rp_turn_sse(
+                user=user,
+                chat=chat,
+                model_obj=model_obj,
+                user_text=stored_text,
+                user_payload=user_payload,
+                whisper_to=whisper_id,
+                target_char_ids=target_char_ids,
+                temperature=temperature,
+                context_limit=context_limit,
+                memory_keep_recent=memory_keep_recent,
+                stream_id=stream_id,
+                stop_event=stop_event,
+                is_regen=False,
+                has_trailing_ai=False,
+                pop_user_on_fail=True,
+            ),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:
@@ -3978,6 +4470,35 @@ def api_regenerate_rp_message_stream(chat_id):
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
         return jsonify({"error": err}), 403
+
+    if chat.get("is_group"):
+        has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
+        prior_msgs = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
+        last_user_msg = next((m for m in reversed(prior_msgs) if isinstance(m, dict) and m.get("role") == "user"), None)
+        last_user_text = str((last_user_msg or {}).get("content") or "").strip()
+        last_whisper_to = (last_user_msg or {}).get("whisper_to") or None
+        stream_id, stop_event = register_active_stream(user["username"], chat_id=chat_id)
+        return Response(
+            _run_group_rp_turn_sse(
+                user=user,
+                chat=chat,
+                model_obj=model_obj,
+                user_text=last_user_text,
+                user_payload=None,
+                whisper_to=last_whisper_to,
+                target_char_ids=None,
+                temperature=temperature,
+                context_limit=context_limit,
+                memory_keep_recent=memory_keep_recent,
+                stream_id=stream_id,
+                stop_event=stop_event,
+                is_regen=True,
+                has_trailing_ai=has_trailing_ai,
+                pop_user_on_fail=False,
+            ),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     char = next((c for c in DB["characters"] if c["id"] == chat["character_id"]), None)
     if not char:

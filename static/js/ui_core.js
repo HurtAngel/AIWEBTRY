@@ -277,10 +277,30 @@ function linkifySafeHtml(safeHtml) {
     return out.replace(/\u0001LINK(\d+)\u0001/g, (_, i) => slots[Number(i)] || "");
 }
 
-function formatRpText(text) {
+function formatRpText(text, speakerColors = null) {
     if (!text) return "";
     /* escapeHtml turns user double quotes into &quot;, so HTML class="..." attributes are NEVER matched */
     let safe = escapeHtml(text);
+    if (speakerColors && typeof speakerColors === "object") {
+        const entries = Object.entries(speakerColors)
+            .filter(([name, color]) => name && /^#[0-9a-fA-F]{3,8}$/.test(String(color || "").trim()))
+            .sort((a, b) => b[0].length - a[0].length);
+        if (entries.length) {
+            const colorMap = new Map();
+            const escapedNames = [];
+            for (const [nm, clr] of entries) {
+                const escNm = escapeHtml(nm);
+                colorMap.set(escNm.toLowerCase(), String(clr).trim());
+                escapedNames.push(escNm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+            }
+            const spRegex = new RegExp(`(^|\\n)([ \\t]*)(?:\\*\\*)?(${escapedNames.join("|")})(?:\\*\\*)?(\\s*:)`, "gi");
+            safe = safe.replace(spRegex, (full, lead, indent, matchedName, colon) => {
+                const clr = colorMap.get(matchedName.toLowerCase());
+                if (!clr) return full;
+                return `${lead}${indent}<span class="rp-speaker-name font-semibold" style="color:${clr}">${matchedName}${colon}</span>`;
+            });
+        }
+    }
     safe = safe.replace(/(?:^|\n)[ \t]*(?:\(\(([\s\S]*?)\)\)|\(\s*OOC\s*:\s*([^\n)]+)\)|\[\s*OOC\s*:\s*([^\n\]]+)\]|OOC\s*:\s*([^\n]+))(?=\n|$)/gi, (full, a, b, c, d) => {
         const lead = full.startsWith("\n") ? "\n" : "";
         const body = (a || b || c || d || "").trim();

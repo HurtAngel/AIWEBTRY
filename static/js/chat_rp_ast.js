@@ -41,6 +41,368 @@ function stopRpStream(chatId) {
     updateRpSendButton();
 }
 
+if (typeof STATE !== "undefined") {
+    if (STATE.rpWhisperTo === undefined) STATE.rpWhisperTo = null;
+    if (!Array.isArray(STATE.selectedGroupCharIds)) STATE.selectedGroupCharIds = [];
+}
+
+function _getActiveGroupSpeakerColors() {
+    const ch = STATE.activeRpChat;
+    if (!ch || !ch.is_group || !ch.character_states) return null;
+    const map = {};
+    for (const [cid, st] of Object.entries(ch.character_states)) {
+        if (st && st.name && st.color) {
+            map[st.name] = st.color;
+        }
+    }
+    return Object.keys(map).length ? map : null;
+}
+
+function _getGroupCharName(chat, cid) {
+    if (!chat || !cid) return "";
+    const st = (chat.character_states || {})[cid];
+    if (st && st.name) return st.name;
+    const c = (STATE.characters || []).find(x => x.id === cid);
+    return (c && c.name) || cid;
+}
+
+function openCreateGroupRpModal() {
+    STATE.selectedGroupCharIds = [];
+    const modal = document.getElementById("createGroupRpModal");
+    if (!modal) return;
+    const titleEl = document.getElementById("grpRpTitle");
+    const locEl = document.getElementById("grpRpLocation");
+    const scEl = document.getElementById("grpRpScenario");
+    const opEl = document.getElementById("grpRpOpening");
+    if (titleEl) titleEl.value = "";
+    if (locEl) locEl.value = "Main Room";
+    if (scEl) scEl.value = "";
+    if (opEl) opEl.value = "";
+    renderGroupCharPicker();
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeCreateGroupRpModal() {
+    const modal = document.getElementById("createGroupRpModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function renderGroupCharPicker() {
+    const grid = document.getElementById("grpRpCharPicker");
+    const countEl = document.getElementById("grpRpSelectedCount");
+    if (!grid) return;
+    const chars = Array.isArray(STATE.characters) ? STATE.characters : [];
+    const selected = Array.isArray(STATE.selectedGroupCharIds) ? STATE.selectedGroupCharIds : [];
+    if (countEl) countEl.innerText = `${selected.length} selected`;
+    if (!chars.length) {
+        grid.innerHTML = `<p class="text-xs text-[#9aa0a6] col-span-full py-4 text-center">No characters available yet. Create characters in Studio first.</p>`;
+        return;
+    }
+    grid.innerHTML = chars.map(c => {
+        const isSel = selected.includes(c.id);
+        const safeId = escapeHtml(c.id).replace(/'/g, "\\'");
+        return `
+        <button type="button" onclick="toggleGroupCharSelection('${safeId}')" class="flex items-center gap-2.5 p-2 rounded-2xl border text-left transition cursor-pointer ${isSel ? 'bg-[#1f293a] border-[#a8c7fa]/60 text-white' : 'bg-[#16181c] border-white/[0.08] hover:border-white/20 text-[#d1d5db]'}">
+            <img src="${escapeHtml(c.avatar || '/static/og-image.jpg')}" onerror="this.src='/static/og-image.jpg'" class="w-9 h-9 rounded-full object-cover border border-white/10 shrink-0">
+            <div class="min-w-0 flex-1">
+                <div class="text-xs font-semibold truncate">${escapeHtml(c.name || 'Character')}</div>
+                <div class="text-[10.5px] text-[#9aa0a6] truncate">${escapeHtml(c.title || 'Solo scenario disabled')}</div>
+            </div>
+            <span class="w-5 h-5 rounded-full border flex items-center justify-center shrink-0 text-[11px] font-bold ${isSel ? 'bg-[#a8c7fa] border-[#a8c7fa] text-[#0f1012]' : 'border-white/20 text-transparent'}">✓</span>
+        </button>`;
+    }).join("");
+}
+
+function toggleGroupCharSelection(charId) {
+    if (!Array.isArray(STATE.selectedGroupCharIds)) STATE.selectedGroupCharIds = [];
+    const idx = STATE.selectedGroupCharIds.indexOf(charId);
+    if (idx !== -1) {
+        STATE.selectedGroupCharIds.splice(idx, 1);
+    } else {
+        if (STATE.selectedGroupCharIds.length >= 6) {
+            return alert("You can select up to 6 characters for a Group RP.");
+        }
+        STATE.selectedGroupCharIds.push(charId);
+    }
+    renderGroupCharPicker();
+}
+
+async function createGroupRpChat() {
+    const selected = Array.isArray(STATE.selectedGroupCharIds) ? STATE.selectedGroupCharIds : [];
+    const title = (document.getElementById("grpRpTitle")?.value || "").trim();
+    const initial_location = (document.getElementById("grpRpLocation")?.value || "Main Room").trim() || "Main Room";
+    const group_scenario = (document.getElementById("grpRpScenario")?.value || "").trim();
+    const opening_message = (document.getElementById("grpRpOpening")?.value || "").trim();
+
+    if (selected.length < 2) return alert("Select at least 2 characters for a Group RP.");
+    if (!group_scenario) return alert("Please write a shared Group Scenario.");
+
+    const btn = document.getElementById("grpRpCreateBtn");
+    if (btn) { btn.disabled = true; btn.innerText = "Creating..."; }
+    try {
+        const res = await fetch("/api/rp/group-chats", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                character_ids: selected,
+                title,
+                initial_location,
+                group_scenario,
+                opening_message,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) return alert(data.error || "Could not create Group RP.");
+        if (data.chat) {
+            STATE.chats.unshift(data.chat);
+            closeCreateGroupRpModal();
+            selectRpChat(data.chat.id);
+            renderRpSidebar();
+        }
+    } catch (e) {
+        alert("Could not create Group RP: " + e.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "Create Group RP"; }
+    }
+}
+
+function renderRpWhisperBanner() {
+    const banner = document.getElementById("rpWhisperBanner");
+    if (!banner) return;
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group || !STATE.rpWhisperTo) {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+        return;
+    }
+    const targetName = _getGroupCharName(chat, STATE.rpWhisperTo);
+    const st = (chat.character_states || {})[STATE.rpWhisperTo] || {};
+    const clr = /^#[0-9a-fA-F]{3,8}$/.test(String(st.color || "")) ? st.color : "#c084fc";
+    banner.innerHTML = `
+        <span class="truncate">Whispering privately to <strong style="color:${clr}">${escapeHtml(targetName)}</strong> (Fog-of-War active — others only see you whisper)</span>
+        <button type="button" onclick="setRpWhisperTarget(null)" class="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold cursor-pointer shrink-0">Cancel</button>
+    `;
+    banner.classList.remove("hidden");
+}
+
+function setRpWhisperTarget(charId) {
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group || !charId) {
+        STATE.rpWhisperTo = null;
+    } else if (STATE.rpWhisperTo === charId) {
+        STATE.rpWhisperTo = null;
+    } else {
+        STATE.rpWhisperTo = charId;
+    }
+    renderRpWhisperBanner();
+    renderRpGroupStageBar();
+}
+
+function renderRpGroupStageBar() {
+    const bar = document.getElementById("rpGroupStageBar");
+    if (!bar) return;
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+    }
+    const userLoc = chat.user_location || "Main Room";
+    const locations = Array.isArray(chat.locations) && chat.locations.length ? chat.locations : [userLoc];
+    const states = chat.character_states || {};
+    const charIds = Array.isArray(chat.character_ids) ? chat.character_ids : [];
+
+    const roomOpts = locations.map(l => {
+        const sel = l === userLoc ? "selected" : "";
+        return `<option value="${escapeHtml(l)}" ${sel}>${escapeHtml(l)}</option>`;
+    }).join("");
+
+    let pendingOffscreen = 0;
+    const pills = charIds.map(cid => {
+        const st = states[cid] || {};
+        const nm = st.name || cid;
+        const clr = /^#[0-9a-fA-F]{3,8}$/.test(String(st.color || "")) ? st.color : "#a8c7fa";
+        const isPresent = st.present !== false;
+        const cLoc = st.location || userLoc;
+        const isHere = isPresent && cLoc === userLoc;
+        const offTurns = Number(st.offscreen_turns || 0);
+        if (!isHere && isPresent && offTurns > 0) pendingOffscreen += offTurns;
+        const isWhisper = STATE.rpWhisperTo === cid;
+        const safeId = escapeHtml(cid).replace(/'/g, "\\'");
+        const statusHint = !isPresent ? "away" : (isHere ? "here" : `${cLoc}${offTurns > 0 ? ` · ${offTurns}t` : ""}`);
+        return `
+        <button type="button" ${isHere ? `onclick="setRpWhisperTarget('${safeId}')"` : `onclick="toggleRpGroupDrawer()"`}
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] transition cursor-pointer ${isWhisper ? 'bg-purple-500/20 border-purple-400/50 text-purple-100' : (isHere ? 'bg-[#1b1e24] border-white/[0.1] hover:border-white/25 text-[#eceef1]' : 'bg-[#15171a] border-white/[0.06] text-[#8b9098]')}"
+            title="${isHere ? `Click to whisper privately to ${escapeHtml(nm)}` : `${escapeHtml(nm)} (${escapeHtml(statusHint)})`}">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${clr};${isHere ? '' : 'opacity:0.45'}"></span>
+            <span class="font-medium">${escapeHtml(nm)}</span>
+            ${isHere ? (isWhisper ? '<span class="text-[9.5px] uppercase tracking-wide text-purple-200">whisper</span>' : '') : `<span class="text-[10px] opacity-80">${escapeHtml(statusHint)}</span>`}
+        </button>`;
+    }).join("");
+
+    bar.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <select onchange="updateGroupRpState({ user_location: this.value })" class="rounded-lg px-2 py-1 text-[11px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1] cursor-pointer" title="Your current room">
+                ${roomOpts}
+            </select>
+            ${pills}
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+            ${pendingOffscreen > 0 ? `<span class="text-[10.5px] text-amber-300 font-medium">${pendingOffscreen} off-screen turn${pendingOffscreen === 1 ? '' : 's'}</span>` : ''}
+            <button type="button" onclick="toggleRpGroupDrawer()" class="px-2.5 py-1 rounded-lg bg-[#1d2026] hover:bg-[#272b33] border border-white/[0.09] text-[11px] font-medium text-[#d1d5db] cursor-pointer">Cast &amp; Rooms</button>
+        </div>
+    `;
+    bar.classList.remove("hidden");
+}
+
+function toggleRpGroupDrawer() {
+    const drawer = document.getElementById("rpGroupDrawer");
+    if (!drawer) return;
+    const willOpen = drawer.classList.contains("hidden");
+    document.getElementById("rpSceneDrawer")?.classList.add("hidden");
+    document.getElementById("memoryDrawer")?.classList.add("hidden");
+    document.getElementById("rpParamsDrawer")?.classList.add("hidden");
+    if (willOpen) {
+        renderRpGroupDrawer();
+        drawer.classList.remove("hidden");
+    } else {
+        drawer.classList.add("hidden");
+    }
+}
+
+function renderRpGroupDrawer() {
+    const body = document.getElementById("rpGroupDrawerBody");
+    const chat = STATE.activeRpChat;
+    if (!body || !chat || !chat.is_group) return;
+    const userLoc = chat.user_location || "Main Room";
+    const locations = Array.isArray(chat.locations) && chat.locations.length ? chat.locations : [userLoc];
+    const states = chat.character_states || {};
+    const charIds = Array.isArray(chat.character_ids) ? chat.character_ids : [];
+    const chatModels = (Array.isArray(STATE.models) ? STATE.models : []).filter(m => m.type === "chat" && m.active !== false);
+    const availableToAdd = (Array.isArray(STATE.characters) ? STATE.characters : []).filter(c => !charIds.includes(c.id));
+
+    const castRows = charIds.map(cid => {
+        const st = states[cid] || {};
+        const nm = st.name || cid;
+        const clr = /^#[0-9a-fA-F]{3,8}$/.test(String(st.color || "")) ? st.color : "#a8c7fa";
+        const isPresent = st.present !== false;
+        const cLoc = st.location || userLoc;
+        const offTurns = Number(st.offscreen_turns || 0);
+        const safeId = escapeHtml(cid).replace(/'/g, "\\'");
+        const locOpts = locations.map(l => `<option value="${escapeHtml(l)}" ${l === cLoc ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
+        const modelOpts = `<option value="">Default (Scene Model)</option>` + chatModels.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === (st.model_id || "") ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("");
+        return `
+        <div class="p-2.5 rounded-2xl bg-[#14161a] border border-white/[0.07] flex flex-wrap items-center gap-2 justify-between">
+            <div class="flex items-center gap-2 min-w-[140px]">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${clr}"></span>
+                <span class="font-semibold text-[#eceef1] text-xs">${escapeHtml(nm)}</span>
+                ${offTurns > 0 ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/25 text-amber-200 text-[10px]">${offTurns}t away</span>` : ""}
+                ${st.memory ? `<span class="px-1.5 py-0.5 rounded bg-white/5 text-[#9aa0a6] text-[10px]" title="Private character memory exists (hidden from player)">has memory</span>` : ""}
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="updateGroupRpState({ character_updates: { '${safeId}': { present: ${!isPresent} } } })"
+                    class="px-2 py-1 rounded-lg border text-[10.5px] font-medium cursor-pointer ${isPresent ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200' : 'bg-white/5 border-white/10 text-[#9aa0a6]'}">${isPresent ? 'Present' : 'Away'}</button>
+                <select onchange="updateGroupRpState({ character_updates: { '${safeId}': { location: this.value } } })" class="rounded-lg px-2 py-1 text-[10.5px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1]">${locOpts}</select>
+                <select onchange="updateGroupRpState({ character_updates: { '${safeId}': { model_id: this.value } } })" class="rounded-lg px-2 py-1 text-[10.5px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1] max-w-[165px]" title="Per-character Actor model override">${modelOpts}</select>
+                ${charIds.length > 1 ? `<button type="button" onclick="updateGroupRpState({ remove_character_id: '${safeId}' })" class="px-2 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-400/20 text-red-300 text-[10.5px] cursor-pointer">Remove</button>` : ""}
+            </div>
+        </div>`;
+    }).join("");
+
+    const addCharOpts = availableToAdd.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+
+    body.innerHTML = `
+        <div class="space-y-1">
+            <div class="flex items-center justify-between">
+                <label class="text-[10.5px] text-[#9aa0a6]">Shared Group Scenario (solo scenarios disabled)</label>
+                <button type="button" onclick="updateGroupRpState({ group_scenario: document.getElementById('grpDrawerScenario').value })" class="px-2.5 py-0.5 rounded-lg bg-[#20242c] hover:bg-[#2a2f3a] border border-white/[0.1] text-[10.5px] text-[#a8c7fa] font-medium cursor-pointer">Save Scenario</button>
+            </div>
+            <textarea id="grpDrawerScenario" rows="2" class="w-full rounded-xl px-2.5 py-1.5 text-xs bg-[#121417] border border-white/[0.08] text-[#e3e5e8] resize-y">${escapeHtml(chat.group_scenario || "")}</textarea>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1.5">
+                <input id="grpNewRoomInput" type="text" maxlength="60" placeholder="New room name (e.g. Kitchen)" class="rounded-lg px-2.5 py-1 text-[11px] w-48">
+                <button type="button" onclick="addGroupRpLocation()" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">+ Room</button>
+            </div>
+            ${availableToAdd.length ? `
+            <div class="flex items-center gap-1.5">
+                <select id="grpAddCharSelect" class="rounded-lg px-2 py-1 text-[11px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1]">${addCharOpts}</select>
+                <button type="button" onclick="updateGroupRpState({ add_character_id: document.getElementById('grpAddCharSelect').value })" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">+ Add Character</button>
+            </div>` : ""}
+        </div>
+
+        <div class="space-y-1.5">${castRows}</div>
+        <p class="text-[10.5px] text-[#8b9098]">Private character memories stay hidden from the player to preserve Fog-of-War. Switching into a room with off-screen characters simulates their private catch-up automatically.</p>
+    `;
+}
+
+async function addGroupRpLocation() {
+    const inp = document.getElementById("grpNewRoomInput");
+    const val = (inp?.value || "").trim();
+    if (!val) return;
+    if (inp) inp.value = "";
+    await updateGroupRpState({ add_location: val });
+}
+
+async function updateGroupRpState(patchObj) {
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group) return;
+    try {
+        const res = await fetch(`/api/rp/group-chats/${chat.id}/state`, {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(patchObj || {}),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) return alert(data.error || "Could not update group state.");
+        if (data.chat) {
+            if (STATE.rpWhisperTo && patchObj.user_location) {
+                const st = (data.chat.character_states || {})[STATE.rpWhisperTo];
+                if (!st || st.present === false || (st.location || "Main Room") !== data.chat.user_location) {
+                    STATE.rpWhisperTo = null;
+                }
+            }
+            updateChatInState(data.chat);
+            if (Array.isArray(data.offscreen_rooms) && data.offscreen_rooms.length && typeof showAppToast === "function") {
+                showAppToast(`Off-screen activity simulated (${data.offscreen_rooms.join(", ")})`);
+            }
+        }
+    } catch (e) {
+        alert("Could not update group state: " + e.message);
+    }
+}
+
+async function triggerGroupOffscreenTick() {
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group) return;
+    const btn = document.getElementById("rpGroupOffscreenBtn");
+    if (btn) { btn.disabled = true; btn.innerText = "Simulating..."; }
+    try {
+        const res = await fetch(`/api/rp/group-chats/${chat.id}/offscreen-tick`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ model_id: document.getElementById("rpModelSelect")?.value || "" }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) return alert(data.error || "Could not simulate off-screen characters.");
+        if (data.chat) {
+            updateChatInState(data.chat);
+            if (typeof showAppToast === "function") {
+                const rooms = Array.isArray(data.simulated_rooms) ? data.simulated_rooms : [];
+                showAppToast(rooms.length ? `Simulated off-screen: ${rooms.join(", ")}` : "No off-screen characters in other rooms.");
+            }
+        }
+    } catch (e) {
+        alert("Simulation failed: " + e.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "Simulate Off-Screen"; }
+    }
+}
+
 function renderRpSidebar() {
     if (!STATE.user) return;
     const myChars = STATE.characters.filter(c => c.creator === STATE.user.username);
@@ -51,8 +413,8 @@ function renderRpSidebar() {
         const canManage = isAdmin || c.creator === STATE.user.username;
         const actionsHtml = canManage ? `
             <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
-                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Karakteri Edit" aria-label="Edit">${ICON.pencil}</button>
-                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Karakteri Delete" aria-label="Delete">${ICON.trash}</button>
+                <button onclick="openEditCharacter('${c.id}')" class="icon-btn w-7 h-7" title="Edit Character" aria-label="Edit">${ICON.pencil}</button>
+                <button onclick="deleteCharacter('${c.id}')" class="icon-btn icon-btn-danger w-7 h-7" title="Delete Character" aria-label="Delete">${ICON.trash}</button>
             </div>
         ` : "";
         return `
@@ -71,10 +433,11 @@ function renderRpSidebar() {
     document.getElementById("rpChatList").innerHTML = STATE.chats.map(ch => {
         const isStreaming = RP_ACTIVE_STREAMS.has(ch.id);
         const pulseDot = isStreaming ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0 mr-1.5" title="Generating reply"></span>` : "";
+        const grpBadge = ch.is_group ? `<span class="px-1.5 py-0.5 mr-1.5 rounded bg-[#a8c7fa]/15 border border-[#a8c7fa]/30 text-[#a8c7fa] text-[9px] font-bold tracking-wide shrink-0">GROUP</span>` : "";
         return `
         <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeRpChat && STATE.activeRpChat.id === ch.id ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
-            ${pulseDot}<span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Chati Delete" aria-label="Delete">${ICON.trash}</button>
+            ${pulseDot}${grpBadge}<span onclick="selectRpChat('${ch.id}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
+            <button onclick="deleteRpChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Delete Chat" aria-label="Delete">${ICON.trash}</button>
         </div>`;
     }).join("") || `<p class="text-xs text-[#6c727a] px-1">No saved chats yet.</p>`;
 }
@@ -92,7 +455,7 @@ function openEditCharacter(charId) {
     STATE.editingCharId = c.id;
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
-    document.getElementById("charFormHeading").innerText = `Karakteri Edit: ${c.name}`;
+    document.getElementById("charFormHeading").innerText = `Edit Character: ${c.name}`;
     document.getElementById("saveCharBtn").innerText = "Save Changes";
     document.getElementById("cancelCharEditBtn").classList.remove("hidden");
     document.getElementById("cName").value = c.name || "";
@@ -117,7 +480,7 @@ function resetCharacterForm() {
     STATE.avatarBase64 = "";
     STATE.charRefBase64 = "";
     document.getElementById("charFormHeading").innerText = "Create New Character";
-    document.getElementById("saveCharBtn").innerText = "Karakteri Save";
+    document.getElementById("saveCharBtn").innerText = "Save Character";
     document.getElementById("cancelCharEditBtn").classList.add("hidden");
     document.getElementById("cName").value = "";
     document.getElementById("cTitle").value = "";
@@ -136,7 +499,7 @@ async function deleteCharacter(charId) {
     if (!confirm("Are you sure you want to delete this character?")) return;
     const res = await fetch(`/api/characters/${charId}`, { method: "DELETE" });
     const data = await res.json();
-    if (!res.ok || data.error) return alert(data.error || "Karakter silinemedi.");
+    if (!res.ok || data.error) return alert(data.error || "Could not delete character.");
     await loadInit();
 }
 
@@ -154,9 +517,27 @@ function selectRpChat(chatId) {
     const chat = STATE.chats.find(c => c.id === chatId);
     if (!chat) return;
     STATE.activeRpChat = chat;
+    STATE.rpWhisperTo = null;
     const char = STATE.characters.find(c => c.id === chat.character_id) || {};
     document.getElementById("activeCharName").innerText = chat.character_name;
-    document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Oturumu";
+    if (chat.is_group) {
+        const loc = chat.user_location || "Main Room";
+        const states = chat.character_states || {};
+        const presentHere = (chat.character_ids || []).filter(cid => {
+            const st = states[cid] || {};
+            return st.present !== false && (st.location || loc) === loc;
+        }).length;
+        document.getElementById("activeCharTitle").innerText = `Group RP • ${loc} • ${presentHere} present`;
+        renderRpGroupStageBar();
+        if (!document.getElementById("rpGroupDrawer")?.classList.contains("hidden")) {
+            renderRpGroupDrawer();
+        }
+    } else {
+        document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Session";
+        document.getElementById("rpGroupStageBar")?.classList.add("hidden");
+        document.getElementById("rpGroupDrawer")?.classList.add("hidden");
+    }
+    renderRpWhisperBanner();
     document.getElementById("activeCharAvatar").src = chat.character_avatar || "/static/og-image.jpg";
     document.getElementById("memorySummaryText").innerText = chat.memory_summary || "No long-term memory summary yet.";
     document.getElementById("rpScenePrompt").value = "";
@@ -175,9 +556,10 @@ function renderRpMessages() {
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
                 </div>
                 <h4 class="font-semibold text-base text-[#eceef1]">Start a Chat</h4>
-                <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Select a character from the sidebar or create a new one in Character Studio.</p>
-                <div class="flex justify-center gap-2.5 pt-1">
+                <p class="text-[13.5px] text-[#9aa0a6] leading-relaxed">Select a character from the sidebar, start a Group RP, or create a new character in Studio.</p>
+                <div class="flex justify-center gap-2.5 pt-1 flex-wrap">
                     <button onclick="toggleMobileDrawer()" class="lg:hidden px-4 py-2.5 rounded-full btn-surface text-xs font-medium">Characters</button>
+                    <button onclick="openCreateGroupRpModal()" class="px-4 py-2.5 rounded-full btn-surface text-xs font-semibold text-[#a8c7fa]">+ Group RP</button>
                     <button onclick="openCreateCharacterTab()" class="px-5 py-2.5 rounded-full btn-primary text-xs font-semibold">Create Character</button>
                 </div>
             </div>
@@ -185,15 +567,31 @@ function renderRpMessages() {
         return;
     }
 
-    const activeRpSt = RP_ACTIVE_STREAMS.get(STATE.activeRpChat.id);
-    const charAvatar = STATE.activeRpChat.character_avatar || "/static/og-image.jpg";
-    const msgsToRender = [...(STATE.activeRpChat.messages || [])];
+    const activeChat = STATE.activeRpChat;
+    const isGroup = Boolean(activeChat.is_group);
+    const speakerColors = isGroup ? _getActiveGroupSpeakerColors() : null;
+    const activeRpSt = RP_ACTIVE_STREAMS.get(activeChat.id);
+    const charAvatar = activeChat.character_avatar || "/static/og-image.jpg";
+    const msgsToRender = [...(activeChat.messages || [])];
     if (activeRpSt && !msgsToRender.some(x => x._streamTarget) && activeRpSt.msgObj) {
         msgsToRender.push(activeRpSt.msgObj);
     }
 
+    let prevLocation = null;
     box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + msgsToRender.map(m => {
         const isUser = m.role === "user";
+        let locDivider = "";
+        if (isGroup && m.location && m.location !== prevLocation) {
+            prevLocation = m.location;
+            locDivider = `<div class="flex items-center justify-center py-1"><span class="px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10.5px] text-[#9aa0a6]">Room: <strong class="text-[#d1d5db]">${escapeHtml(m.location)}</strong></span></div>`;
+        }
+        const whisperBadge = (isGroup && m.whisper_to)
+            ? `<span class="px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-400/35 text-purple-200 text-[10px] font-medium">Whisper → ${escapeHtml(_getGroupCharName(activeChat, m.whisper_to))}</span>`
+            : "";
+        const failedBadge = (isGroup && Array.isArray(m.failed_actors) && m.failed_actors.length)
+            ? `<div class="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[10.5px]">Skipped this turn: ${escapeHtml(m.failed_actors.map(f => (f && f.name) || f).join(", "))}</div>`
+            : "";
+
         const swipes = m.swipes || [m.content];
         const swipeNav = (!isUser && swipes.length > 1) ? `
             <div class="inline-flex items-center gap-0.5 bg-[#1b1c20] px-1.5 py-0.5 rounded-full border border-white/[0.08] text-[11px] text-[#9aa0a6]">
@@ -215,11 +613,12 @@ function renderRpMessages() {
         }).join("")}</div>` : "";
 
         if (isUser) {
-            return `
+            return `${locDivider}
             <div class="flex justify-end group">
                 <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="max-w-[85%] lg:max-w-[75%] rounded-[22px] rounded-br-md px-4 py-3 bg-[#23252a] text-[#eceef1] space-y-1.5">
+                    ${whisperBadge ? `<div class="flex justify-end">${whisperBadge}</div>` : ""}
                     ${attHtml}
-                    <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content)}</div>
+                    <div class="text-[14.5px] lg:text-[15px] leading-[1.68]">${formatRpText(m.content, speakerColors)}</div>
                     ${mediaHtml}
                     <div class="flex items-center justify-end gap-0.5 pt-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                         <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
@@ -230,16 +629,24 @@ function renderRpMessages() {
         }
 
         const isLiveEmpty = Boolean(m._streamTarget && !m.content);
+        const liveLabel = (m._statusText || (activeRpSt && activeRpSt.status) || "Typing...");
         const bodyFormatted = isLiveEmpty
-            ? `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span><span>Typing...</span></span>`
-            : (formatRpText(m.content) + (m._streamTarget ? `<span class="stream-cursor-bar"></span>` : ""));
+            ? `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span><span>${escapeHtml(liveLabel)}</span></span>`
+            : (formatRpText(m.content, speakerColors) + (m._streamTarget ? `<span class="stream-cursor-bar"></span>` : ""));
 
-        return `
+        const headerLabel = (isGroup && Array.isArray(m.speakers) && m.speakers.length)
+            ? m.speakers.join(", ")
+            : activeChat.character_name;
+
+        return `${locDivider}
         <div class="flex justify-start gap-3 group">
             <img src="${charAvatar}" onerror="this.src='/static/og-image.jpg'" class="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0 mt-1 hidden sm:block">
             <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-semibold text-[#eceef1]">${escapeHtml(STATE.activeRpChat.character_name)}</span>
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="text-xs font-semibold text-[#eceef1] truncate">${escapeHtml(headerLabel)}</span>
+                        ${whisperBadge}
+                    </div>
                     <div class="flex items-center gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                         ${swipeNav}
                         <button onclick="editRpMsg('${m.id}')" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>
@@ -247,6 +654,7 @@ function renderRpMessages() {
                     </div>
                 </div>
                 <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${bodyFormatted}</div>
+                ${failedBadge}
                 ${mediaHtml}
             </div>
         </div>`;
@@ -458,6 +866,7 @@ async function sendRpMessage() {
         streamId: null,
         abortCtrl: new AbortController(),
         text: "",
+        status: "",
         userStopped: false,
         msgObj: aiMsgObj
     };
@@ -465,16 +874,23 @@ async function sendRpMessage() {
     renderRpSidebar();
     renderRpMessages();
 
-    const box = document.getElementById("rpMessagesBox");
+    const activeWhisperTo = (chatRef && chatRef.is_group && STATE.rpWhisperTo) ? STATE.rpWhisperTo : null;
+    if (activeWhisperTo) {
+        chatRef.messages[chatRef.messages.length - 2].whisper_to = activeWhisperTo;
+        if (chatRef.user_location) chatRef.messages[chatRef.messages.length - 2].location = chatRef.user_location;
+    }
+
     let rafScheduled = false;
     const flushRpStreamDom = () => {
         rafScheduled = false;
         if (!STATE.activeRpChat || STATE.activeRpChat.id !== rpChatId) return;
         const targetEl = document.getElementById("rpStreamTarget");
         if (targetEl) {
+            const spColors = STATE.activeRpChat.is_group ? _getActiveGroupSpeakerColors() : null;
+            const liveLabel = rpStreamState.status || "Typing...";
             targetEl.innerHTML = rpStreamState.text
-                ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
-                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Typing...</span></span>`;
+                ? (formatRpText(rpStreamState.text, spColors) + `<span class="stream-cursor-bar"></span>`)
+                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>${escapeHtml(liveLabel)}</span></span>`;
         }
     };
     const scheduleRpUpdate = () => {
@@ -490,15 +906,17 @@ async function sendRpMessage() {
     const _visWatch = () => { if (document.visibilityState === "hidden") wasBackgrounded = true; };
     document.addEventListener("visibilitychange", _visWatch);
     try {
+        const reqBody = {
+            content,
+            attachments: attsToSend,
+            model_id: document.getElementById("rpModelSelect").value,
+            ...rpOpts
+        };
+        if (activeWhisperTo) reqBody.whisper_to = activeWhisperTo;
         const res = await fetch(`/api/rp/chats/${rpChatId}/message/stream`, {
             method: "POST", headers: {"Content-Type": "application/json"},
             signal: rpStreamState.abortCtrl.signal,
-            body: JSON.stringify({
-                content,
-                attachments: attsToSend,
-                model_id: document.getElementById("rpModelSelect").value,
-                ...rpOpts
-            })
+            body: JSON.stringify(reqBody)
         });
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -514,6 +932,11 @@ async function sendRpMessage() {
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
                 if (evt.stream_id) rpStreamState.streamId = evt.stream_id;
+                if (evt.status) {
+                    rpStreamState.status = evt.status;
+                    aiMsgObj._statusText = evt.status;
+                    scheduleRpUpdate();
+                }
                 if (evt.quota) {
                     STATE.quota = evt.quota;
                     renderHeader();
@@ -608,6 +1031,7 @@ async function regenerateLastRp() {
         streamId: null,
         abortCtrl: new AbortController(),
         text: "",
+        status: "",
         userStopped: false,
         msgObj: aiMsgObj
     };
@@ -621,9 +1045,11 @@ async function regenerateLastRp() {
         if (!STATE.activeRpChat || STATE.activeRpChat.id !== rpChatId) return;
         const targetEl = document.getElementById("rpStreamTarget");
         if (targetEl) {
+            const spColors = STATE.activeRpChat.is_group ? _getActiveGroupSpeakerColors() : null;
+            const liveLabel = rpStreamState.status || "Typing...";
             targetEl.innerHTML = rpStreamState.text
-                ? (formatRpText(rpStreamState.text) + `<span class="stream-cursor-bar"></span>`)
-                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>Typing...</span></span>`;
+                ? (formatRpText(rpStreamState.text, spColors) + `<span class="stream-cursor-bar"></span>`)
+                : `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span>${escapeHtml(liveLabel)}</span></span>`;
         }
     };
     const scheduleRpUpdate = () => {
@@ -659,6 +1085,11 @@ async function regenerateLastRp() {
                 const evt = JSON.parse(trimmed.slice(5).trim());
                 if (evt.error) throw new Error(evt.error);
                 if (evt.stream_id) rpStreamState.streamId = evt.stream_id;
+                if (evt.status) {
+                    rpStreamState.status = evt.status;
+                    aiMsgObj._statusText = evt.status;
+                    scheduleRpUpdate();
+                }
                 if (evt.quota) { STATE.quota = evt.quota; renderHeader(); }
                 if (evt.reset_stream) {
                     rpStreamState.text = "";
@@ -914,6 +1345,26 @@ function updateChatInState(updated) {
         STATE.activeRpChat = updated;
         const memEl = document.getElementById("memorySummaryText");
         if (memEl) memEl.innerText = updated.memory_summary || "No memory summary yet.";
+        const nameEl = document.getElementById("activeCharName");
+        if (nameEl) nameEl.innerText = updated.character_name || updated.title || "";
+        if (updated.is_group) {
+            const loc = updated.user_location || "Main Room";
+            const states = updated.character_states || {};
+            const presentHere = (updated.character_ids || []).filter(cid => {
+                const st = states[cid] || {};
+                return st.present !== false && (st.location || loc) === loc;
+            }).length;
+            const titleEl = document.getElementById("activeCharTitle");
+            if (titleEl) titleEl.innerText = `Group RP • ${loc} • ${presentHere} present`;
+            renderRpGroupStageBar();
+            if (!document.getElementById("rpGroupDrawer")?.classList.contains("hidden")) {
+                renderRpGroupDrawer();
+            }
+        } else {
+            document.getElementById("rpGroupStageBar")?.classList.add("hidden");
+            document.getElementById("rpGroupDrawer")?.classList.add("hidden");
+        }
+        renderRpWhisperBanner();
         renderRpMessages();
     }
     renderRpSidebar();
