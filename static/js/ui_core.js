@@ -293,11 +293,20 @@ function formatRpText(text, speakerColors = null) {
                 colorMap.set(escNm.toLowerCase(), String(clr).trim());
                 escapedNames.push(escNm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
             }
-            const spRegex = new RegExp(`(^|\\n)([ \\t]*)(?:\\*\\*)?(${escapedNames.join("|")})(?:\\*\\*)?(\\s*:)`, "gi");
-            safe = safe.replace(spRegex, (full, lead, indent, matchedName, colon) => {
+            const altNames = escapedNames.join("|");
+            // 1. Line-leading Name: (with optional markdown bold/heading wrappers)
+            const spLineRegex = new RegExp(`(^|\\n)([ \\t]*)(?:#{1,4}\\s*)?(?:\\*\\*|__)?(${altNames})(?:\\*\\*|__)?(\\s*:)(?:\\*\\*|__)?`, "gi");
+            safe = safe.replace(spLineRegex, (full, lead, indent, matchedName, colon) => {
                 const clr = colorMap.get(matchedName.toLowerCase());
                 if (!clr) return full;
                 return `${lead}${indent}<span class="rp-speaker-name font-semibold" style="color:${clr}">${matchedName}${colon}</span>`;
+            });
+            // 2. Mid-line *action* Name: -> break onto a clean line and colorize Name:
+            const spMidRegex = new RegExp(`(\\*[^*\\n]+\\*)[ \\t]+(?:\\*\\*|__)?(${altNames})(?:\\*\\*|__)?(\\s*:)(?:\\*\\*|__)?`, "gi");
+            safe = safe.replace(spMidRegex, (full, actionPart, matchedName, colon) => {
+                const clr = colorMap.get(matchedName.toLowerCase());
+                if (!clr) return full;
+                return `${actionPart}\n<span class="rp-speaker-name font-semibold" style="color:${clr}">${matchedName}${colon}</span>`;
             });
         }
     }

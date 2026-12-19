@@ -201,15 +201,120 @@ function setRpWhisperTarget(charId) {
     renderRpGroupStageBar();
 }
 
-function renderRpGroupStageBar() {
+let _RP_GROUP_STAGE_DRAG_BOUND = false;
+
+function setRpGroupStageCollapsed(collapsed) {
+    STATE.rpGroupStageCollapsed = Boolean(collapsed);
+    const wrap = document.getElementById("rpGroupStageWrap");
     const bar = document.getElementById("rpGroupStageBar");
-    if (!bar) return;
-    const chat = STATE.activeRpChat;
-    if (!chat || !chat.is_group) {
+    const pull = document.getElementById("rpGroupStagePullZone");
+    if (!wrap || !bar || !pull) return;
+    if (!STATE.activeRpChat || !STATE.activeRpChat.is_group) {
+        wrap.classList.add("hidden");
         bar.classList.add("hidden");
-        bar.innerHTML = "";
+        pull.classList.add("hidden");
         return;
     }
+    wrap.classList.remove("hidden");
+    bar.style.transform = "";
+    bar.classList.toggle("hidden", STATE.rpGroupStageCollapsed);
+    pull.classList.toggle("hidden", !STATE.rpGroupStageCollapsed);
+}
+
+function initRpGroupStageDragGestures() {
+    if (_RP_GROUP_STAGE_DRAG_BOUND) return;
+    const bar = document.getElementById("rpGroupStageBar");
+    const handle = document.getElementById("rpGroupStageDragHandle");
+    const pull = document.getElementById("rpGroupStagePullZone");
+    if (!bar || !handle || !pull) return;
+    _RP_GROUP_STAGE_DRAG_BOUND = true;
+
+    const getY = (e) => (e.touches && e.touches[0]) ? e.touches[0].clientY : (e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : e.clientY);
+
+    function bindVerticalDrag(el, { onMove, onEnd, onTap, ignoreInteractive = false }) {
+        let active = false, moved = false, startY = 0, lastDy = 0;
+        const start = (e) => {
+            if (e.type === "mousedown" && e.button !== 0) return;
+            if (ignoreInteractive && e.target && e.target.closest("button, select, input, textarea, a")) return;
+            startY = getY(e);
+            lastDy = 0;
+            moved = false;
+            active = true;
+        };
+        const move = (e) => {
+            if (!active) return;
+            const dy = getY(e) - startY;
+            if (!moved && Math.abs(dy) < 5) return;
+            moved = true;
+            lastDy = dy;
+            if (e.cancelable) e.preventDefault();
+            onMove(dy);
+        };
+        const end = () => {
+            if (!active) return;
+            active = false;
+            if (!moved) {
+                if (onTap) onTap();
+            } else {
+                onEnd(lastDy);
+            }
+        };
+        el.addEventListener("touchstart", start, { passive: true });
+        el.addEventListener("touchmove", move, { passive: false });
+        el.addEventListener("touchend", end, { passive: true });
+        el.addEventListener("touchcancel", end, { passive: true });
+        el.addEventListener("mousedown", start);
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", end);
+    }
+
+    const hideGesture = {
+        onMove: (dy) => {
+            if (dy < 0) {
+                bar.style.transition = "none";
+                bar.style.transform = `translateY(${Math.max(dy, -52)}px)`;
+            }
+        },
+        onEnd: (dy) => {
+            bar.style.transition = "";
+            setRpGroupStageCollapsed(dy < -16);
+        },
+        onTap: () => setRpGroupStageCollapsed(true),
+    };
+    bindVerticalDrag(handle, hideGesture);
+    bindVerticalDrag(bar, { ...hideGesture, onTap: null, ignoreInteractive: true });
+
+    bindVerticalDrag(pull, {
+        onMove: (dy) => {
+            if (dy > 4) {
+                bar.classList.remove("hidden");
+                bar.style.transition = "none";
+                bar.style.transform = `translateY(${Math.min(0, -40 + dy)}px)`;
+            }
+        },
+        onEnd: (dy) => {
+            bar.style.transition = "";
+            setRpGroupStageCollapsed(!(dy > 14));
+        },
+        onTap: () => setRpGroupStageCollapsed(false),
+    });
+}
+
+function renderRpGroupStageBar() {
+    const wrap = document.getElementById("rpGroupStageWrap");
+    const content = document.getElementById("rpGroupStageContent");
+    if (!wrap || !content) return;
+    const chat = STATE.activeRpChat;
+    if (!chat || !chat.is_group) {
+        wrap.classList.add("hidden");
+        content.innerHTML = "";
+        return;
+    }
+    if (STATE.rpGroupStageCollapsed === undefined) {
+        STATE.rpGroupStageCollapsed = true;
+    }
+    initRpGroupStageDragGestures();
+
     const userLoc = chat.user_location || "Main Room";
     const locations = Array.isArray(chat.locations) && chat.locations.length ? chat.locations : [userLoc];
     const states = chat.character_states || {};
@@ -235,7 +340,7 @@ function renderRpGroupStageBar() {
         const statusHint = !isPresent ? "away" : (isHere ? "here" : `${cLoc}${offTurns > 0 ? ` · ${offTurns}t` : ""}`);
         return `
         <button type="button" ${isHere ? `onclick="setRpWhisperTarget('${safeId}')"` : `onclick="toggleRpGroupDrawer()"`}
-            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] transition cursor-pointer ${isWhisper ? 'bg-purple-500/20 border-purple-400/50 text-purple-100' : (isHere ? 'bg-[#1b1e24] border-white/[0.1] hover:border-white/25 text-[#eceef1]' : 'bg-[#15171a] border-white/[0.06] text-[#8b9098]')}"
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] transition cursor-pointer shrink-0 ${isWhisper ? 'bg-purple-500/20 border-purple-400/50 text-purple-100' : (isHere ? 'bg-[#1b1e24] border-white/[0.1] hover:border-white/25 text-[#eceef1]' : 'bg-[#15171a] border-white/[0.06] text-[#8b9098]')}"
             title="${isHere ? `Click to whisper privately to ${escapeHtml(nm)}` : `${escapeHtml(nm)} (${escapeHtml(statusHint)})`}">
             <span class="w-2 h-2 rounded-full shrink-0" style="background:${clr};${isHere ? '' : 'opacity:0.45'}"></span>
             <span class="font-medium">${escapeHtml(nm)}</span>
@@ -243,19 +348,19 @@ function renderRpGroupStageBar() {
         </button>`;
     }).join("");
 
-    bar.innerHTML = `
-        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-            <select onchange="updateGroupRpState({ user_location: this.value })" class="rounded-lg px-2 py-1 text-[11px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1] cursor-pointer" title="Your current room">
+    content.innerHTML = `
+        <div class="flex items-center gap-1.5 min-w-0 shrink-0">
+            <select onchange="updateGroupRpState({ user_location: this.value })" class="rounded-lg px-2 py-0.5 text-[11px] bg-[#1b1e24] border border-white/[0.1] text-[#eceef1] cursor-pointer shrink-0" title="Your current room">
                 ${roomOpts}
             </select>
             ${pills}
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-            ${pendingOffscreen > 0 ? `<span class="text-[10.5px] text-amber-300 font-medium">${pendingOffscreen} off-screen turn${pendingOffscreen === 1 ? '' : 's'}</span>` : ''}
-            <button type="button" onclick="toggleRpGroupDrawer()" class="px-2.5 py-1 rounded-lg bg-[#1d2026] hover:bg-[#272b33] border border-white/[0.09] text-[11px] font-medium text-[#d1d5db] cursor-pointer">Cast &amp; Rooms</button>
+            ${pendingOffscreen > 0 ? `<span class="text-[10.5px] text-amber-300 font-medium">${pendingOffscreen}t away</span>` : ''}
+            <button type="button" onclick="toggleRpGroupDrawer()" class="px-2 py-0.5 rounded-lg bg-[#1d2026] hover:bg-[#272b33] border border-white/[0.09] text-[11px] font-medium text-[#d1d5db] cursor-pointer shrink-0">Cast &amp; Rooms</button>
         </div>
     `;
-    bar.classList.remove("hidden");
+    setRpGroupStageCollapsed(STATE.rpGroupStageCollapsed);
 }
 
 function toggleRpGroupDrawer() {
@@ -1361,7 +1466,7 @@ function updateChatInState(updated) {
                 renderRpGroupDrawer();
             }
         } else {
-            document.getElementById("rpGroupStageBar")?.classList.add("hidden");
+            document.getElementById("rpGroupStageWrap")?.classList.add("hidden");
             document.getElementById("rpGroupDrawer")?.classList.add("hidden");
         }
         renderRpWhisperBanner();

@@ -315,7 +315,17 @@
                     </div>
                 </div>
 
-                <div id="rpGroupStageBar" class="hidden px-3 lg:px-5 py-2 border-b border-white/[0.07] bg-[#131519] shrink-0 z-10 flex flex-wrap items-center justify-between gap-2 text-xs"></div>
+                <div id="rpGroupStageWrap" class="hidden shrink-0 z-10 relative bg-[#131519]">
+                    <div id="rpGroupStageBar" class="hidden relative px-3 lg:px-5 pt-1.5 pb-3 border-b border-white/[0.07] bg-[#131519] text-xs transition-transform duration-200 ease-out">
+                        <div id="rpGroupStageContent" class="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar whitespace-nowrap"></div>
+                        <div id="rpGroupStageDragHandle" class="absolute bottom-0 left-1/2 -translate-x-1/2 w-24 h-3.5 flex items-end justify-center pb-0.5 cursor-grab" style="touch-action: none;" title="Drag up or tap to hide">
+                            <div class="chrome-grab-pill"></div>
+                        </div>
+                    </div>
+                    <div id="rpGroupStagePullZone" class="hidden w-full h-4 flex items-center justify-center border-b border-white/[0.05] bg-[#0f1012]/90 hover:bg-[#16181d] cursor-grab transition" style="touch-action: none;" title="Drag down or tap to show Group controls">
+                        <div class="chrome-grab-pill"></div>
+                    </div>
+                </div>
 
                 <div id="rpGroupDrawer" class="hidden panel-surface border-b p-3.5 text-xs space-y-3 shrink-0 z-10 max-h-[55vh] overflow-y-auto">
                     <div class="flex items-center justify-between gap-2">
@@ -1841,10 +1851,10 @@
         </div>
     </div>
 
-    <script src="/static/js/ui_core.js?v=20261219g"></script>
-    <script src="/static/js/aethel_widgets.js?v=20261219g"></script>
-    <script src="/static/js/local_app_mode.js?v=20261219g"></script>
-    <script src="/static/js/chat_rp_ast.js?v=20261219g"></script>
-    <script src="/static/js/studio_dm.js?v=20261219g"></script>
+    <script src="/static/js/ui_core.js?v=20261219h"></script>
+    <script src="/static/js/aethel_widgets.js?v=20261219h"></script>
+    <script src="/static/js/local_app_mode.js?v=20261219h"></script>
+    <script src="/static/js/chat_rp_ast.js?v=20261219h"></script>
+    <script src="/static/js/studio_dm.js?v=20261219h"></script>
 </body>
 </html>

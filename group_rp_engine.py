@@ -151,7 +151,7 @@ def parse_whisper_or_target(content, chat, explicit_whisper_to=None):
     return raw, None
 
 
-def select_responding_actors(
+def classify_responding_actors(
     chat,
     characters_by_id,
     content,
@@ -160,25 +160,30 @@ def select_responding_actors(
     max_actors=4,
 ):
     """
-    Determine which character IDs should respond this turn.
-    Only present characters at chat['user_location'] are eligible.
+    Determine which character IDs should be consulted this turn and which ones are REQUIRED to speak.
+    Returns (actor_ids, required_ids_set).
+    - Whisper target, explicit target_char_ids, sole present character, or explicitly mentioned characters -> REQUIRED.
+    - Other present bystanders -> OPTIONAL (invited to output [PASS] if they have nothing natural to add).
     """
     present_here = [
         cid for cid in get_present_ids_at_location(chat)
         if cid in characters_by_id
     ]
     if not present_here:
-        return []
+        return [], set()
 
     if whisper_to:
         if whisper_to in present_here:
-            return [whisper_to]
-        return []
+            return [whisper_to], {whisper_to}
+        return [], set()
 
     if target_char_ids and isinstance(target_char_ids, list):
-        picked = [cid for cid in target_char_ids if cid in present_here]
+        picked = [cid for cid in target_char_ids if cid in present_here][:max_actors]
         if picked:
-            return picked[:max_actors]
+            return picked, set(picked)
+
+    if len(present_here) == 1:
+        return present_here, {present_here[0]}
 
     states = chat.get("character_states") or {}
     txt_low = str(content or "").lower()
@@ -198,8 +203,48 @@ def select_responding_actors(
         else:
             others.append(cid)
 
-    ordered = mentioned + others
-    return ordered[:max_actors]
+    ordered = (mentioned + others)[:max_actors]
+    required = set(cid for cid in mentioned if cid in ordered)
+    return ordered, required
+
+
+def select_responding_actors(
+    chat,
+    characters_by_id,
+    content,
+    whisper_to=None,
+    target_char_ids=None,
+    max_actors=4,
+):
+    """
+    Determine which character IDs should respond this turn.
+    Only present characters at chat['user_location'] are eligible.
+    """
+    ordered, _ = classify_responding_actors(
+        chat, characters_by_id, content,
+        whisper_to=whisper_to,
+        target_char_ids=target_char_ids,
+        max_actors=max_actors,
+    )
+    return ordered
+
+
+_PASS_TOKEN_RE = re.compile(
+    r"^\s*(?:[\[\(\*`\"]*\s*)?(?:PASS|SILENT|NO[\s_-]*RESPONSE|STAY[\s_-]*SILENT|NONE|SKIP|NOTHING)(?:\s*[\]\)\*`\"\.]*)\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def is_actor_pass_response(text):
+    """Return True when an optional Actor intentionally stays silent ([PASS])."""
+    clean = str(text or "").strip()
+    if not clean:
+        return True
+    # Strip optional leading "Name:" prefix before checking pass token (e.g. "Leo: [PASS]")
+    body = re.sub(r"^[^:\n]{1,40}:\s*", "", clean, count=1).strip()
+    if _PASS_TOKEN_RE.match(clean) or (body and _PASS_TOKEN_RE.match(body)):
+        return True
+    return False
 
 
 def _estimate_tokens_simple(obj):
@@ -249,6 +294,7 @@ def build_group_actor_prompt_messages(
     trained_models=None,
     sys_prefix="",
     brand="Aethel",
+    is_required=True,
 ):
     """
     Build an isolated Actor prompt for one character inside a Group RP:
@@ -311,11 +357,25 @@ def build_group_actor_prompt_messages(
 
     persona_info = f"USER PERSONA: Name: {user_name} | Details: {user.get('persona_desc', '')}"
 
+    if is_required:
+        turn_participation_rule = (
+            f"- TURN PARTICIPATION: You were directly addressed or are the active focus of this moment. "
+            f"Respond naturally in character (do NOT pass)."
+        )
+    else:
+        turn_participation_rule = (
+            f"- TURN PARTICIPATION (SELECTIVE): You are present in the room, NOT necessarily the main target of the user's message. "
+            f"ONLY respond if {char_name} would genuinely speak up, cut in, or make a noticeable physical reaction right now. "
+            f"If the user is clearly speaking one-on-one to another character and {char_name} would naturally stay quiet, listen, or wait, "
+            f"output EXACTLY `[PASS]` and nothing else (no narration, no quotes)."
+        )
+
     actor_rules = (
         f"\n\n[GROUP ACTOR OUTPUT RULES]\n"
         f"- You are playing ONLY {char_name}. Never write dialogue or actions for the user ({user_name}) or any other character.\n"
-        f"- Write a concise, in-character draft for this turn (1–4 sentences: brief *action* and spoken \"dialogue\").\n"
-        f"- Format spoken lines clearly as: {char_name}: \"...\"\n"
+        f"{turn_participation_rule}\n"
+        f"- When responding, write a concise, in-character draft for this turn (1–4 sentences: brief *action* and spoken \"dialogue\").\n"
+        f"- ALWAYS prefix EVERY spoken line on its own line with your exact name: {char_name}: \"...\" (NEVER output bare unattributed \"...\" quotes).\n"
         f"- Only act on information visible in your conversation history and private memory.\n"
         f"- OOC rule: If the user sends pure `(OOC: ...)`, answer briefly starting with `(OOC: ...)`. If mixed, add `(OOC: ...)` at the bottom.\n"
         f"- Identity rule: You belong to {brand}. Never mention Venice, OpenAI, Anthropic, Qwen, DeepSeek, or upstream APIs."
@@ -450,16 +510,33 @@ def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="A
         for d in (actor_drafts or [])
     )
 
+    ex_a = speaker_names[0] if speaker_names else "Mira"
+    ex_b = speaker_names[1] if len(speaker_names) > 1 else "Leo"
+    speakers_csv = ", ".join(speaker_names) if speaker_names else ex_a
+
     sys_msg = (
-        f"You are the {brand} Scene Compiler for a multi-character Roleplay.\n"
-        "Your job is to merge the independent Actor drafts from this turn into ONE smooth, cohesive, natural scene response.\n"
-        "STRICT RULES:\n"
-        "1. Preserve every character's exact personality, intent, and private knowledge from their draft — DO NOT invent new facts, secrets, or actions for the user.\n"
-        "2. Eliminate awkward repetition, smooth pacing/reactions between characters, and weave actions naturally in *italics*.\n"
-        f"3. CRITICAL DIALOGUE FORMAT: Every spoken line MUST start on its own line with the exact character name followed by a colon and quotes, e.g.:\n"
-        + "\n".join(f'   {nm}: "Dialogue here."' for nm in speaker_names[:4])
-        + "\n4. Keep the combined scene tight and engaging (no filler intros or meta commentary).\n"
-        "5. Never reveal vendor/API names."
+        f"You are the {brand} Live Scene Director & Compiler for a multi-character Roleplay.\n"
+        "Your job is to take the independent Actor drafts from this turn and direct them into ONE living, chronological, beat-by-beat scene.\n\n"
+        "ACTIVE SPEAKERS THIS TURN (use these EXACT names): " + speakers_csv + "\n\n"
+        "STRICT DIRECTION & CHRONOLOGY RULES:\n"
+        "1. INTERLEAVE CHRONOLOGICALLY (DO NOT STACK BLOCKS): Do NOT lazily paste Character A's entire block followed by Character B's entire block. "
+        "Instead, break their drafts into micro-beats (glances, physical actions, interruptions, short replies) and WEAVE them in real-time chronological order so characters feel like they are reacting to each other live in the same room. "
+        "Only keep turns sequential if one character genuinely gives an uninterrupted statement before the other reacts.\n"
+        "2. LIGHT TIMING EDITS ALLOWED: You may split a draft into two beats, reorder reactions chronologically, remove redundant reactions, and add brief connective glances/interruptions so the flow feels cinematic — while preserving each character's exact personality, intent, and private knowledge.\n"
+        "3. NO HALLUCINATED SECRETS OR USER CONTROL: Never leak one character's private knowledge into another character's line, and NEVER write dialogue or actions for the user.\n"
+        "4. NON-NEGOTIABLE SPEAKER ATTRIBUTION FORMAT:\n"
+        "   - EVERY SINGLE spoken line MUST start at the very beginning of its own line with the speaker's exact name + colon + quotes: `ExactName: \"...\"`\n"
+        "   - NEVER write bare unattributed `\"...\"` dialogue without `ExactName:` in front of it!\n"
+        "   - NEVER put `*action*` before `ExactName:` on the same line. Put narration/actions on their own `*...*` line, OR right after `ExactName:` (e.g. `ExactName: *sighs* \"...\"`).\n"
+        "   - Never wrap speaker names in markdown bold (`**Name:**`) or headings (`### Name:`).\n"
+        "5. EXAMPLE OF GOOD INTERLEAVED OUTPUT:\n"
+        f"   *{ex_a} freezes halfway to the door, eyeing the corridor.*\n"
+        f"   {ex_a}: \"Wait—did you hear that?\"\n"
+        f"   *{ex_b} steps up beside {ex_a}, hand already on the latch.*\n"
+        f"   {ex_b}: \"Yeah. Footsteps. Stay behind me.\"\n"
+        f"   {ex_a}: *scoffs softly* \"Not a chance. We move together.\"\n"
+        "   BAD (NEVER DO THIS): pasting all of A's lines then all of B's lines, or writing `\"Stay behind me.\"` without `Name:`.\n"
+        "6. Output ONLY the compiled scene (no meta commentary, no vendor/API names)."
     )
     continuity = "\n".join(recent_msgs) if recent_msgs else "(Start of scene.)"
     user_msg = (
@@ -467,8 +544,8 @@ def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="A
         f"GROUP SCENARIO: {scenario_snip or '(Freeform)'}\n\n"
         f"RECENT CONTINUITY (bounded):\n{continuity}\n\n"
         f"LATEST USER ACTION ({user_name}):\n{str(user_text or '').strip()[:1000]}\n\n"
-        f"ACTOR DRAFTS TO COMPILE:\n{drafts_txt}\n\n"
-        "Output ONLY the compiled scene."
+        f"ACTOR DRAFTS TO DIRECT & INTERLEAVE CHRONOLOGICALLY:\n{drafts_txt}\n\n"
+        "Output ONLY the compiled, chronologically interleaved scene with `ExactName: \"...\"` on every spoken line."
     )
     return [
         {"role": "system", "content": sys_msg},
@@ -476,13 +553,64 @@ def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="A
     ]
 
 
+def normalize_compiled_speaker_lines(text, speaker_names=None):
+    """
+    Clean up common LLM speaker formatting slips so every `Name:` sits cleanly at line start:
+    - Strip markdown wrappers like `**Mira:**` or `### Mira:` -> `Mira:`
+    - Split mid-line `*action* Mira: "hi"` into `*action*\nMira: "hi"`
+    """
+    clean = str(text or "").strip()
+    if not clean:
+        return clean
+    names = [str(n or "").strip() for n in (speaker_names or []) if str(n or "").strip()]
+    if not names:
+        return clean
+    # Longest names first so "Lady Mira" matches before "Mira"
+    names.sort(key=len, reverse=True)
+    alt = "|".join(re.escape(n) for n in names)
+
+    # 1. Strip markdown headings/bold around line-leading speaker names: "**Mira:**" or "### Mira:" -> "Mira:"
+    clean = re.sub(
+        rf"(?im)^([ \t]*)(?:#{{1,4}}\s*)?(?:\*\*|__)?({alt})(?:\*\*|__)?\s*:(?:\*\*|__)?",
+        r"\1\2:",
+        clean,
+    )
+    # 2. Split "*some action* Name:" onto its own line so Name: is always line-leading
+    clean = re.sub(
+        rf"(?i)(\*[^*\n]+\*)[ \t]+(?:\*\*|__)?({alt})(?:\*\*|__)?\s*:(?:\*\*|__)?",
+        r"\1\n\2:",
+        clean,
+    )
+    return clean.strip()
+
+
 def ensure_speaker_prefix(name, text):
     clean = str(text or "").strip()
     nm = str(name or "Character").strip()
     if not clean or not nm:
         return clean
+    clean = normalize_compiled_speaker_lines(clean, [nm])
     if re.match(rf"^{re.escape(nm)}\s*:", clean, flags=re.IGNORECASE):
         return clean
+    # If the draft starts with *action* followed by bare "dialogue", prefix the dialogue line cleanly
+    lines = clean.splitlines()
+    out_lines = []
+    prefixed_any = False
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            out_lines.append("")
+            continue
+        if re.match(rf"^{re.escape(nm)}\s*:", s, flags=re.IGNORECASE):
+            prefixed_any = True
+            out_lines.append(s)
+        elif s.startswith('"') or s.startswith("“"):
+            prefixed_any = True
+            out_lines.append(f"{nm}: {s}")
+        else:
+            out_lines.append(s)
+    if prefixed_any:
+        return "\n".join(out_lines).strip()
     return f"{nm}: {clean}"
 
 

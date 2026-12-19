@@ -3473,7 +3473,7 @@ def _run_group_rp_turn_sse(
     user_loc = chat.get("user_location") or "Main Room"
     visible_to = [whisper_to] if whisper_to else group_rp_engine.get_present_ids_at_location(chat, user_loc)
 
-    actor_ids = group_rp_engine.select_responding_actors(
+    actor_ids, required_ids = group_rp_engine.classify_responding_actors(
         chat, chars_by_id, user_text,
         whisper_to=whisper_to,
         target_char_ids=target_char_ids,
@@ -3506,6 +3506,7 @@ def _run_group_rp_turn_sse(
                 next((m for m in DB.get("models", []) if m.get("id") == per_model_id and m.get("type") == "chat"), None)
                 if per_model_id else None
             ) or model_obj
+            is_req = (cid in required_ids)
             a_msgs = group_rp_engine.build_group_actor_prompt_messages(
                 user, ch, prompt_chat,
                 current_user_payload=(user_payload if not is_regen else None),
@@ -3514,11 +3515,12 @@ def _run_group_rp_turn_sse(
                 trained_models=DB.get("trained_models", []),
                 sys_prefix=sys_prefix,
                 brand=brand,
+                is_required=is_req,
             )
-            actor_jobs.append((cid, str(ch.get("name") or st.get("name") or "Character"), actor_model, a_msgs))
+            actor_jobs.append((cid, str(ch.get("name") or st.get("name") or "Character"), actor_model, a_msgs, is_req))
 
         def _run_one_actor(job):
-            cid_j, cname_j, m_j, msgs_j = job
+            cid_j, cname_j, m_j, msgs_j, is_req_j = job
             try:
                 draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
                     msgs_j, m_j,
@@ -3526,8 +3528,10 @@ def _run_group_rp_turn_sse(
                     max_tokens=260,
                 )
                 clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
-                if clean_d:
-                    return {"ok": True, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or m_j}
+                if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
+                    return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or m_j}
+                if clean_d and not group_rp_engine.is_actor_pass_response(clean_d):
+                    return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or m_j}
             except Exception:
                 pass
             # Fault tolerance: retry once with an alternate active chat model
@@ -3540,14 +3544,17 @@ def _run_group_rp_turn_sse(
                         max_tokens=260,
                     )
                     clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
-                    if clean_d:
-                        return {"ok": True, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or fb_m}
+                    if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
+                        return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or fb_m}
+                    if clean_d and not group_rp_engine.is_actor_pass_response(clean_d):
+                        return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or fb_m}
                 except Exception:
                     pass
-            return {"ok": False, "char_id": cid_j, "name": cname_j}
+            return {"ok": False, "passed": False, "char_id": cid_j, "name": cname_j}
 
         # Execute Actors concurrently while preserving original order
         drafts_by_id = {}
+        passed_actors = []
         failed_actors = []
         total_in = 0
         total_out = 0
@@ -3559,32 +3566,70 @@ def _run_group_rp_turn_sse(
             for fut in as_completed(fut_map):
                 res = fut.result()
                 if res.get("ok"):
-                    drafts_by_id[res["char_id"]] = res
                     u_j = res.get("usage") or {}
                     in_j = int(u_j.get("prompt_tokens") or 1)
-                    out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(res["draft"]))
+                    out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(res.get("draft") or "pass"))
                     total_in += in_j
                     total_out += out_j
                     c_cr, r_usd = pricing_engine.calculate_token_charge(res["model"], in_j, out_j, DB)
                     total_credits += int(c_cr or 0)
                     total_raw_usd += float(r_usd or 0.0)
+                    if res.get("passed"):
+                        passed_actors.append({"id": res["char_id"], "name": res["name"]})
+                    else:
+                        drafts_by_id[res["char_id"]] = res
                 else:
                     failed_actors.append({"id": res["char_id"], "name": res["name"]})
 
         ordered_drafts = [drafts_by_id[cid] for cid in actor_ids if cid in drafts_by_id]
+
+        # Safety net: if every optional actor chose [PASS], force the primary present actor to respond
+        if not ordered_drafts and passed_actors:
+            lead_cid = actor_ids[0]
+            lead_ch = chars_by_id[lead_cid]
+            lead_st = states.get(lead_cid) or {}
+            lead_name = str(lead_ch.get("name") or lead_st.get("name") or "Character")
+            per_mid = str(lead_st.get("model_id") or "").strip()
+            lead_model = (
+                next((m for m in DB.get("models", []) if m.get("id") == per_mid and m.get("type") == "chat"), None)
+                if per_mid else None
+            ) or model_obj
+            forced_msgs = group_rp_engine.build_group_actor_prompt_messages(
+                user, lead_ch, prompt_chat,
+                current_user_payload=(user_payload if not is_regen else None),
+                context_limit=context_limit,
+                memory_keep_recent=memory_keep_recent,
+                trained_models=DB.get("trained_models", []),
+                sys_prefix=sys_prefix,
+                brand=brand,
+                is_required=True,
+            )
+            forced_res = _run_one_actor((lead_cid, lead_name, lead_model, forced_msgs, True))
+            if forced_res.get("ok") and not forced_res.get("passed"):
+                ordered_drafts = [forced_res]
+                u_j = forced_res.get("usage") or {}
+                in_j = int(u_j.get("prompt_tokens") or 1)
+                out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(forced_res["draft"]))
+                total_in += in_j
+                total_out += out_j
+                c_cr, r_usd = pricing_engine.calculate_token_charge(forced_res["model"], in_j, out_j, DB)
+                total_credits += int(c_cr or 0)
+                total_raw_usd += float(r_usd or 0.0)
+
         if not ordered_drafts:
             if pop_user_on_fail and chat.get("messages"):
                 chat["messages"].pop()
             yield f"data: {json.dumps({'error': 'All responding characters failed to reply. No quota was deducted.'}, ensure_ascii=False)}\n\n"
             return
 
+        speakers_list = [d["name"] for d in ordered_drafts]
         final_reply = ""
         if len(ordered_drafts) == 1 or whisper_to:
             single = ordered_drafts[0]
             final_reply = group_rp_engine.ensure_speaker_prefix(single["name"], single["draft"])
             yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
         else:
-            yield f"data: {json.dumps({'status': 'Compiling scene...'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'status': 'Directing & compiling scene...'}, ensure_ascii=False)}\n\n"
             comp_msgs = group_rp_engine.build_compiler_prompt_messages(
                 user, prompt_chat, ordered_drafts, user_text, brand=brand
             )
@@ -3611,7 +3656,8 @@ def _run_group_rp_turn_sse(
                     elif kind == "content" and payload:
                         comp_chunks.append(payload)
                         yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
-                final_reply = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
+                raw_comp = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
+                final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list)
                 if final_reply:
                     c_used = comp_meta.get("used_model") or model_obj
                     c_in = int(comp_usage.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_msgs))
@@ -3629,8 +3675,6 @@ def _run_group_rp_turn_sse(
                 final_reply = group_rp_engine.format_fallback_compiled_reply(ordered_drafts)
                 yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
-
-        speakers_list = [d["name"] for d in ordered_drafts]
         if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
             last_msg = chat["messages"][-1]
             if "swipes" not in last_msg:
