@@ -3538,32 +3538,34 @@ def _run_group_rp_turn_sse(
 
         def _run_one_actor(job):
             cid_j, cname_j, m_j, msgs_j, is_req_j = job
+            actor_temp = min(0.82, max(0.3, float(temperature))) if temperature is not None else 0.78
+            fb_temp = min(0.62, actor_temp)
             try:
                 draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
                     msgs_j, m_j,
-                    temperature=(float(temperature) if temperature is not None else 0.85),
+                    temperature=actor_temp,
                     max_tokens=actor_max_tokens,
                 )
                 clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                 if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
                     return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or m_j}
-                if clean_d and not group_rp_engine.is_actor_pass_response(clean_d):
+                if clean_d and not group_rp_engine.is_actor_pass_response(clean_d) and not group_rp_engine.detect_token_collapse(clean_d, user_text):
                     return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or m_j}
             except Exception:
                 pass
-            # Fault tolerance: retry once with an alternate active chat model
-            fb_m = _pick_group_fallback_model(exclude_model_obj=m_j)
+            # Fault tolerance: retry once with an alternate active chat model at lower temperature
+            fb_m = _pick_group_fallback_model(exclude_model_obj=m_j) or m_j
             if fb_m:
                 try:
                     draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
                         msgs_j, fb_m,
-                        temperature=(float(temperature) if temperature is not None else 0.85),
+                        temperature=fb_temp,
                         max_tokens=actor_max_tokens,
                     )
                     clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                     if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
                         return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or fb_m}
-                    if clean_d and not group_rp_engine.is_actor_pass_response(clean_d):
+                    if clean_d and not group_rp_engine.is_actor_pass_response(clean_d) and not group_rp_engine.detect_token_collapse(clean_d, user_text):
                         return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or fb_m}
                 except Exception:
                     pass
@@ -3650,7 +3652,7 @@ def _run_group_rp_turn_sse(
             comp_msgs = group_rp_engine.build_compiler_prompt_messages(
                 user, prompt_chat, ordered_drafts, user_text, brand=brand, pacing_hint=pacing_note
             )
-            comp_ref_txt = user_text + "\n" + "\n".join(str(d.get("draft") or "") for d in ordered_drafts)
+            comp_ref_txt = user_text
             comp_chunks = []
             comp_usage = {}
             comp_meta = {"used_model": model_obj}
