@@ -3648,19 +3648,27 @@ def _run_group_rp_turn_sse(
         else:
             yield f"data: {json.dumps({'status': 'Directing & compiling scene...'}, ensure_ascii=False)}\n\n"
             comp_msgs = group_rp_engine.build_compiler_prompt_messages(
-                user, prompt_chat, ordered_drafts, user_text, brand=brand
+                user, prompt_chat, ordered_drafts, user_text, brand=brand, pacing_hint=pacing_note
             )
+            comp_ref_txt = user_text + "\n" + "\n".join(str(d.get("draft") or "") for d in ordered_drafts)
             comp_chunks = []
             comp_usage = {}
             comp_meta = {"used_model": model_obj}
             comp_failed = False
             try:
-                comp_max_tokens = min(2200, max(1200, 350 * len(ordered_drafts) + 300))
+                comp_max_tokens = min(2200, max(900, int(compiler_max_tokens)))
+                comp_temp = min(0.65, max(0.35, float(temperature))) if temperature is not None else 0.58
+                if planner_in or planner_out:
+                    total_in += planner_in
+                    total_out += planner_out
+                    p_cr, p_usd = pricing_engine.calculate_token_charge(model_obj, planner_in, planner_out, DB)
+                    total_credits += int(p_cr or 0)
+                    total_raw_usd += float(p_usd or 0.0)
                 for kind, payload in run_drainable_llm_stream(
                     comp_msgs,
                     model_obj,
                     stop_event=stop_event,
-                    temperature=(float(temperature) if temperature is not None else 0.75),
+                    temperature=comp_temp,
                     max_tokens=comp_max_tokens,
                     usage_out=comp_usage,
                     meta_out=comp_meta,
@@ -3673,10 +3681,18 @@ def _run_group_rp_turn_sse(
                         break
                     elif kind == "content" and payload:
                         comp_chunks.append(payload)
+                        if len(comp_chunks) % 12 == 0 and group_rp_engine.detect_token_collapse("".join(comp_chunks), comp_ref_txt):
+                            comp_failed = True
+                            break
                         yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
-                raw_comp = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
-                final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list)
-                if final_reply:
+                if not comp_failed:
+                    raw_comp = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
+                    if group_rp_engine.detect_token_collapse(raw_comp, comp_ref_txt):
+                        comp_failed = True
+                        final_reply = ""
+                    else:
+                        final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list)
+                if not comp_failed and final_reply:
                     c_used = comp_meta.get("used_model") or model_obj
                     c_in = int(comp_usage.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_msgs))
                     c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens(final_reply))
@@ -3689,7 +3705,7 @@ def _run_group_rp_turn_sse(
                 comp_failed = True
 
             if comp_failed or not final_reply:
-                # Deterministic fallback merge — never discard successful actor drafts!
+                # Deterministic fallback merge — never discard successful actor drafts or keep collapsed gibberish!
                 final_reply = group_rp_engine.format_fallback_compiled_reply(ordered_drafts)
                 yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"

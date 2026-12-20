@@ -711,6 +711,43 @@ def ensure_speaker_prefix(name, text):
     return f"{nm}: {clean}"
 
 
+_FOREIGN_SCRIPT_RE = re.compile(r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u4E00-\u9FFF\u3400-\u4DBF\uAC00-\uD7AF]")
+_COLLAPSE_ARTIFACT_RE = re.compile(
+    r"(?:githubusercontent|VARCHAR\b|\.RequestMapping\b|HTTP/\d\.\d|\bprintln\b|∀|⇒|-->|\[object Object\])",
+    flags=re.IGNORECASE,
+)
+
+
+def detect_token_collapse(text, reference_text=""):
+    """
+    Detect LLM logit/sampling degeneration (entropy collapse), e.g. RP prose suddenly
+    devolving into mixed CJK/Cyrillic/Devanagari/Arabic script salad or code/schema tokens
+    that do not appear in the reference input/drafts.
+    """
+    sample = str(text or "")
+    if len(sample) < 60:
+        return False
+    ref = str(reference_text or "")
+
+    # 1. Unexpected foreign script characters absent from reference input
+    ref_foreign = set(_FOREIGN_SCRIPT_RE.findall(ref))
+    unexpected_foreign = [ch for ch in _FOREIGN_SCRIPT_RE.findall(sample) if ch not in ref_foreign]
+    if len(unexpected_foreign) >= 4:
+        return True
+
+    # 2. Code / SQL / URL artifact leakage absent from reference input
+    ref_artifacts = {m.lower() for m in _COLLAPSE_ARTIFACT_RE.findall(ref)}
+    hit_artifacts = {m.lower() for m in _COLLAPSE_ARTIFACT_RE.findall(sample)} - ref_artifacts
+    if len(hit_artifacts) >= 2:
+        return True
+
+    # 3. Single rare foreign artifact + suspicious symbol burst
+    if len(unexpected_foreign) >= 2 and len(hit_artifacts) >= 1:
+        return True
+
+    return False
+
+
 def format_fallback_compiled_reply(actor_drafts):
     """Deterministic fallback merge when the Scene Compiler fails or returns empty."""
     blocks = []
