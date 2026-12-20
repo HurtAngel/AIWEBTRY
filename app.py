@@ -3486,9 +3486,26 @@ def _run_group_rp_turn_sse(
         return
 
     try:
+        is_continue_turn = bool(
+            chat.get("messages") and chat["messages"][-1].get("is_continue")
+        )
+        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': 'Planning scene pacing...'}, ensure_ascii=False)}\n\n"
+        pacing_plan = group_rp_engine.plan_group_reply_budget(
+            user, chat, user_text, len(actor_ids),
+            call_llm_api_with_usage, model_obj,
+            is_continue=is_continue_turn,
+        )
+        actor_max_tokens = int(pacing_plan.get("actor_max_tokens") or 420)
+        compiler_max_tokens = int(pacing_plan.get("compiler_max_tokens") or min(2400, max(1200, 420 * len(actor_ids) + 360)))
+        pacing_note = str(pacing_plan.get("note") or "").strip()
+        p_usage = pacing_plan.get("usage") or {}
+        planner_in = int(p_usage.get("prompt_tokens") or 0)
+        planner_out = int(p_usage.get("completion_tokens") or 0)
+
         actor_names = [str((states.get(cid) or {}).get("name") or chars_by_id[cid].get("name") or cid) for cid in actor_ids]
         actor_label = ", ".join(actor_names)
-        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Actors responding ({actor_label})...'}, ensure_ascii=False)}\n\n"
+        pace_label = str(pacing_plan.get("pace") or "normal")
+        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Actors responding ({actor_label}) • {pace_label} pace...'}, ensure_ascii=False)}\n\n"
 
         # Exclude the old trailing assistant message when regenerating so Actors & Compiler don't see it
         prompt_chat = chat
@@ -3525,7 +3542,7 @@ def _run_group_rp_turn_sse(
                 draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
                     msgs_j, m_j,
                     temperature=(float(temperature) if temperature is not None else 0.85),
-                    max_tokens=260,
+                    max_tokens=actor_max_tokens,
                 )
                 clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                 if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
@@ -3541,7 +3558,7 @@ def _run_group_rp_turn_sse(
                     draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
                         msgs_j, fb_m,
                         temperature=(float(temperature) if temperature is not None else 0.85),
-                        max_tokens=260,
+                        max_tokens=actor_max_tokens,
                     )
                     clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                     if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
@@ -4077,7 +4094,8 @@ def api_send_rp_message_stream(chat_id):
     memory_keep_recent = data.get("memory_keep_recent")
     image_detail = data.get("image_detail") or "auto"
 
-    if not content and not attachments:
+    is_continue = bool(data.get("continue_scene")) or (bool(chat.get("is_group")) and not content and not attachments)
+    if not content and not attachments and not (chat.get("is_group") and is_continue):
         return jsonify({"error": "Mesaj boş olamaz."}), 400
 
     model_obj = (
@@ -4097,15 +4115,21 @@ def api_send_rp_message_stream(chat_id):
         clean_content, whisper_id = group_rp_engine.parse_whisper_or_target(
             content, chat, explicit_whisper_to=raw_whisper_to
         )
-        if not clean_content and not attachments:
+        if not clean_content and not attachments and not is_continue:
             return jsonify({"error": "Message cannot be empty."}), 400
+        is_continue_req = is_continue and not clean_content and not attachments
+        prompt_text_for_actors = (
+            "(Continue the scene naturally on your own — the player stepped back to watch what happens next.)"
+            if is_continue_req
+            else clean_content
+        )
         user_loc = chat.get("user_location") or "Main Room"
         present_here = group_rp_engine.get_present_ids_at_location(chat, user_loc)
         if whisper_id and whisper_id not in present_here:
             return jsonify({"error": "That character is not currently in this room."}), 400
         chars_by_id = _get_group_chat_characters_by_id(chat)
         cand_actors = group_rp_engine.select_responding_actors(
-            chat, chars_by_id, clean_content,
+            chat, chars_by_id, prompt_text_for_actors,
             whisper_to=whisper_id,
             target_char_ids=target_char_ids,
         )
@@ -4113,10 +4137,10 @@ def api_send_rp_message_stream(chat_id):
             return jsonify({"error": "No active characters are currently in this room. Move a character here or switch rooms."}), 400
 
         saved_attachments, user_payload = _prepare_rp_turn_attachments(
-            user, chat, clean_content, attachments, image_detail=image_detail
+            user, chat, prompt_text_for_actors, attachments, image_detail=image_detail
         )
         visible_to = [whisper_id] if whisper_id else list(present_here)
-        stored_text = clean_content or "(Attached Image)"
+        stored_text = clean_content or ("(Continue)" if is_continue_req else "(Attached Image)")
         user_msg = {
             "id": "msg_" + uuid.uuid4().hex[:8],
             "role": "user",
@@ -4127,6 +4151,8 @@ def api_send_rp_message_stream(chat_id):
             "visible_to": visible_to,
             "timestamp": datetime.now().strftime("%H:%M"),
         }
+        if is_continue_req:
+            user_msg["is_continue"] = True
         if whisper_id:
             user_msg["whisper_to"] = whisper_id
         if saved_attachments:

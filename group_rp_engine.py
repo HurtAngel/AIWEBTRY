@@ -474,7 +474,97 @@ def build_group_actor_prompt_messages(
     return [{"role": "system", "content": system_content}] + formatted_history
 
 
-def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="Aethel"):
+def plan_group_reply_budget(
+    user,
+    chat,
+    user_text,
+    actor_count,
+    call_llm_fn,
+    model_obj,
+    is_continue=False,
+):
+    """
+    Lightweight pre-turn AI planner that decides how long the upcoming Group RP
+    reply should be and sets dynamic token budgets for Actors and Scene Compiler.
+    Always returns a safe clamped dict and falls back deterministically on error.
+    """
+    n = max(1, min(4, int(actor_count or 1)))
+    fallback = {
+        "pace": "normal",
+        "actor_max_tokens": 420 if not is_continue else 500,
+        "compiler_max_tokens": min(2400, max(1200, 420 * n + 360)),
+        "note": (
+            "Continue the scene naturally between the characters with momentum."
+            if is_continue
+            else "Match the emotional beat cleanly without rushing or cutting off."
+        ),
+        "usage": {},
+    }
+    if not model_obj or not callable(call_llm_fn):
+        return fallback
+
+    try:
+        loc = _normalize_location(chat.get("user_location"), "Main Room")
+        recent = []
+        for m in (chat.get("messages") or [])[-4:]:
+            if not isinstance(m, dict) or m.get("whisper_to"):
+                continue
+            raw_c = re.sub(r"\s+", " ", str(m.get("content") or "")).strip()[:220]
+            if raw_c:
+                recent.append(f"[{m.get('role', 'user')}]: {raw_c}")
+        recent_block = "\n".join(recent[-3:]) or "(Start of scene.)"
+        act_label = "(User stepped back — characters continue the scene on their own.)" if is_continue else str(user_text or "").strip()[:300]
+
+        sys_p = (
+            "You are a fast RP pacing planner. Decide how long the next multi-character reply should be "
+            "so it feels satisfying and NEVER gets cut off mid-sentence.\n"
+            "Return ONLY valid JSON with these keys:\n"
+            '{"pace":"brief|normal|detailed|climax","actor_max_tokens":int,"compiler_max_tokens":int,"note":"max 14 words"}\n'
+            "Guidelines:\n"
+            "- brief (quick quip/yes-no): actor 220-320, compiler 700-1000\n"
+            "- normal (standard RP turn): actor 380-500, compiler 1200-1650\n"
+            "- detailed (rich dialogue/action/continue): actor 500-650, compiler 1650-2200\n"
+            "- climax (dramatic multi-character turning point): actor 600-750, compiler 2100-2800"
+        )
+        user_p = (
+            f"Room: {loc} | Active actors: {n} | Continue turn: {'yes' if is_continue else 'no'}\n"
+            f"Recent:\n{recent_block}\n\n"
+            f"Current turn:\n{act_label}\n\n"
+            "Respond with JSON only."
+        )
+        raw_out, usage = call_llm_fn(
+            [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
+            model_obj["api_model_id"],
+            endpoint_override=model_obj.get("endpoint_override", ""),
+            temperature=0.2,
+            max_tokens=140,
+        )
+        txt = str(raw_out or "").strip()
+        m_json = re.search(r"\{[\s\S]*\}", txt)
+        if not m_json:
+            return fallback
+        import json as _json
+        data = _json.loads(m_json.group(0))
+        pace = str(data.get("pace") or "normal").strip().lower()
+        if pace not in ("brief", "normal", "detailed", "climax"):
+            pace = "normal"
+        a_tok = int(data.get("actor_max_tokens") or fallback["actor_max_tokens"])
+        c_tok = int(data.get("compiler_max_tokens") or fallback["compiler_max_tokens"])
+        a_tok = max(220, min(750, a_tok))
+        c_tok = max(700, min(2800, c_tok))
+        note = str(data.get("note") or fallback["note"]).strip()[:140]
+        return {
+            "pace": pace,
+            "actor_max_tokens": a_tok,
+            "compiler_max_tokens": c_tok,
+            "note": note,
+            "usage": usage if isinstance(usage, dict) else {},
+        }
+    except Exception:
+        return fallback
+
+
+def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="Aethel", pacing_hint=""):
     """
     Build a strictly bounded, stateless Scene Compiler prompt to prevent context bloat:
     - Compact group scenario (<=1200 chars)
@@ -517,12 +607,14 @@ def build_compiler_prompt_messages(user, chat, actor_drafts, user_text, brand="A
     ex_a = speaker_names[0] if speaker_names else "Mira"
     ex_b = speaker_names[1] if len(speaker_names) > 1 else "Leo"
     speakers_csv = ", ".join(speaker_names) if speaker_names else ex_a
+    pacing_line = f"\nPACING TARGET: {str(pacing_hint).strip()[:160]}\n" if str(pacing_hint or "").strip() else ""
 
     sys_msg = (
         f"You are the {brand} Live Scene Director & Compiler for a multi-character Roleplay.\n"
         "Your job is to take the independent Actor drafts from this turn and direct them into ONE living, chronological, beat-by-beat scene.\n\n"
-        "ACTIVE SPEAKERS THIS TURN (use these EXACT names): " + speakers_csv + "\n\n"
-        "STRICT DIRECTION & CHRONOLOGY RULES:\n"
+        "ACTIVE SPEAKERS THIS TURN (use these EXACT names): " + speakers_csv + "\n"
+        + pacing_line +
+        "\nSTRICT DIRECTION & CHRONOLOGY RULES:\n"
         "1. INTERLEAVE CHRONOLOGICALLY (DO NOT STACK BLOCKS): Do NOT lazily paste Character A's entire block followed by Character B's entire block. "
         "Instead, break their drafts into micro-beats (glances, physical actions, interruptions, short replies) and WEAVE them in real-time chronological order so characters feel like they are reacting to each other live in the same room. "
         "Only keep turns sequential if one character genuinely gives an uninterrupted statement before the other reacts.\n"

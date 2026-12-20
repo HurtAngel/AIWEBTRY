@@ -954,15 +954,17 @@ async function sendRpMessage() {
     const input = document.getElementById("rpInput");
     const content = input.value.trim();
     const attsToSend = Array.isArray(STATE.rpAttachments) ? [...STATE.rpAttachments] : [];
-    if (!content && !attsToSend.length) return;
+    const chatRef = STATE.chats.find(c => c.id === rpChatId) || STATE.activeRpChat;
+    const isGroupContinue = Boolean(chatRef && chatRef.is_group && !content && !attsToSend.length);
+    if (!content && !attsToSend.length && !isGroupContinue) return;
     input.value = ""; input.style.height = '';
     STATE.rpAttachments = [];
     renderRpAttachStrip();
 
-    const chatRef = STATE.chats.find(c => c.id === rpChatId) || STATE.activeRpChat;
     const tempUserId = "tmp_u_" + Date.now();
     const tempAiId = "tmp_a_" + Date.now();
-    chatRef.messages.push({ id: tempUserId, role: "user", content: content || "(Attached Image)", attachments: attsToSend, swipes: [content || "(Attached Image)"], active_swipe: 0 });
+    const displayUserTxt = content || (isGroupContinue ? "(Continue)" : "(Attached Image)");
+    chatRef.messages.push({ id: tempUserId, role: "user", content: displayUserTxt, is_continue: isGroupContinue || undefined, attachments: attsToSend, swipes: [displayUserTxt], active_swipe: 0 });
     const aiMsgObj = { id: tempAiId, role: "assistant", content: "", swipes: [""], active_swipe: 0, _streamTarget: true };
     chatRef.messages.push(aiMsgObj);
 
@@ -1017,6 +1019,7 @@ async function sendRpMessage() {
             model_id: document.getElementById("rpModelSelect").value,
             ...rpOpts
         };
+        if (isGroupContinue) reqBody.continue_scene = true;
         if (activeWhisperTo) reqBody.whisper_to = activeWhisperTo;
         const res = await fetch(`/api/rp/chats/${rpChatId}/message/stream`, {
             method: "POST", headers: {"Content-Type": "application/json"},
