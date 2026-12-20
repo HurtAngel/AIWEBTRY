@@ -3638,12 +3638,13 @@ def _run_group_rp_turn_sse(
             comp_meta = {"used_model": model_obj}
             comp_failed = False
             try:
+                comp_max_tokens = min(2200, max(1200, 350 * len(ordered_drafts) + 300))
                 for kind, payload in run_drainable_llm_stream(
                     comp_msgs,
                     model_obj,
                     stop_event=stop_event,
                     temperature=(float(temperature) if temperature is not None else 0.75),
-                    max_tokens=700,
+                    max_tokens=comp_max_tokens,
                     usage_out=comp_usage,
                     meta_out=comp_meta,
                     reasoning_level=1,
