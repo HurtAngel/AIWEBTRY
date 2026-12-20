@@ -308,6 +308,13 @@ function formatRpText(text, speakerColors = null) {
                 if (!clr) return full;
                 return `${actionPart}\n<span class="rp-speaker-name font-semibold" style="color:${clr}">${matchedName}${colon}</span>`;
             });
+            // 3. After closing quote "..." Name: -> break onto a clean line and colorize Name:
+            const spPostQuoteRegex = new RegExp(`(&quot;)[ \\t]+(?:\\*\\*|__)?(${altNames})(?:\\*\\*|__)?(\\s*:)(?:\\*\\*|__)?`, "gi");
+            safe = safe.replace(spPostQuoteRegex, (full, qPart, matchedName, colon) => {
+                const clr = colorMap.get(matchedName.toLowerCase());
+                if (!clr) return full;
+                return `${qPart}\n<span class="rp-speaker-name font-semibold" style="color:${clr}">${matchedName}${colon}</span>`;
+            });
         }
     }
     safe = safe.replace(/(?:^|\n)[ \t]*(?:\(\(([\s\S]*?)\)\)|\(\s*OOC\s*:\s*([^\n)]+)\)|\[\s*OOC\s*:\s*([^\n\]]+)\]|OOC\s*:\s*([^\n]+))(?=\n|$)/gi, (full, a, b, c, d) => {

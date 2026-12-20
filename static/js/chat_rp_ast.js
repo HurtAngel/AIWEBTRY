@@ -46,13 +46,44 @@ if (typeof STATE !== "undefined") {
     if (!Array.isArray(STATE.selectedGroupCharIds)) STATE.selectedGroupCharIds = [];
 }
 
+function _stripGroupCardTag(name) {
+    const raw = String(name || "").replace(/\s+/g, " ").trim();
+    const stripped = raw.replace(/\s*\((?:[^)]{1,24})\)\s*$/, "").trim();
+    return stripped.length >= 2 ? stripped : raw;
+}
+
+function _getGroupDisplayNames(chat) {
+    const out = {};
+    if (!chat || !chat.character_states) return out;
+    const states = chat.character_states;
+    const ids = Array.isArray(chat.character_ids) ? chat.character_ids : Object.keys(states);
+    const counts = {};
+    const raws = {};
+    for (const cid of ids) {
+        const st = states[cid];
+        if (!st || !st.name) continue;
+        const raw = String(st.name).replace(/\s+/g, " ").trim();
+        raws[cid] = raw;
+        const base = _stripGroupCardTag(raw).toLowerCase();
+        counts[base] = (counts[base] || 0) + 1;
+    }
+    for (const cid of Object.keys(raws)) {
+        const raw = raws[cid];
+        const base = _stripGroupCardTag(raw);
+        out[cid] = (base && counts[base.toLowerCase()] === 1) ? base : raw;
+    }
+    return out;
+}
+
 function _getActiveGroupSpeakerColors() {
     const ch = STATE.activeRpChat;
     if (!ch || !ch.is_group || !ch.character_states) return null;
     const map = {};
+    const dispMap = _getGroupDisplayNames(ch);
     for (const [cid, st] of Object.entries(ch.character_states)) {
         if (st && st.name && st.color) {
             map[st.name] = st.color;
+            if (dispMap[cid]) map[dispMap[cid]] = st.color;
         }
     }
     return Object.keys(map).length ? map : null;
@@ -457,17 +488,22 @@ async function updateGroupRpState(patchObj) {
     const chat = STATE.activeRpChat;
     if (!chat || !chat.is_group) return;
     try {
+        const bodyObj = { ...(patchObj || {}) };
+        if (!bodyObj.model_id) {
+            bodyObj.model_id = document.getElementById("rpModelSelect")?.value || "";
+        }
         const res = await fetch(`/api/rp/group-chats/${chat.id}/state`, {
             method: "PUT",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(patchObj || {}),
+            body: JSON.stringify(bodyObj),
         });
         const data = await res.json();
         if (!res.ok || data.error) return alert(data.error || "Could not update group state.");
         if (data.chat) {
-            if (STATE.rpWhisperTo && patchObj.user_location) {
+            if (STATE.rpWhisperTo) {
                 const st = (data.chat.character_states || {})[STATE.rpWhisperTo];
-                if (!st || st.present === false || (st.location || "Main Room") !== data.chat.user_location) {
+                const uLoc = data.chat.user_location || "Main Room";
+                if (!st || st.present === false || (st.location || "Main Room") !== uLoc) {
                     STATE.rpWhisperTo = null;
                 }
             }
@@ -625,6 +661,7 @@ function selectRpChat(chatId) {
     STATE.rpWhisperTo = null;
     const char = STATE.characters.find(c => c.id === chat.character_id) || {};
     document.getElementById("activeCharName").innerText = chat.character_name;
+    const rpInp = document.getElementById("rpInput");
     if (chat.is_group) {
         const loc = chat.user_location || "Main Room";
         const states = chat.character_states || {};
@@ -633,13 +670,15 @@ function selectRpChat(chatId) {
             return st.present !== false && (st.location || loc) === loc;
         }).length;
         document.getElementById("activeCharTitle").innerText = `Group RP • ${loc} • ${presentHere} present`;
+        if (rpInp) rpInp.placeholder = "Message, /w Name, or blank to continue";
         renderRpGroupStageBar();
         if (!document.getElementById("rpGroupDrawer")?.classList.contains("hidden")) {
             renderRpGroupDrawer();
         }
     } else {
         document.getElementById("activeCharTitle").innerText = char.title || "Active Roleplay Session";
-        document.getElementById("rpGroupStageBar")?.classList.add("hidden");
+        if (rpInp) rpInp.placeholder = "*Action* or \"dialogue...\"";
+        document.getElementById("rpGroupStageWrap")?.classList.add("hidden");
         document.getElementById("rpGroupDrawer")?.classList.add("hidden");
     }
     renderRpWhisperBanner();
@@ -681,10 +720,20 @@ function renderRpMessages() {
     if (activeRpSt && !msgsToRender.some(x => x._streamTarget) && activeRpSt.msgObj) {
         msgsToRender.push(activeRpSt.msgObj);
     }
+    const lastIdx = msgsToRender.length - 1;
 
     let prevLocation = null;
-    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + msgsToRender.map(m => {
+    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + msgsToRender.map((m, mIdx) => {
         const isUser = m.role === "user";
+        const activeSwipeIdx = m.active_swipe || 0;
+        const sMeta = (!isUser && Array.isArray(m.swipe_meta) && m.swipe_meta[activeSwipeIdx] && typeof m.swipe_meta[activeSwipeIdx] === "object")
+            ? m.swipe_meta[activeSwipeIdx]
+            : null;
+        const effSpeakers = (sMeta && Array.isArray(sMeta.speakers)) ? sMeta.speakers : (Array.isArray(m.speakers) ? m.speakers : []);
+        const effFailed = (sMeta && Array.isArray(sMeta.failed_actors)) ? sMeta.failed_actors : (Array.isArray(m.failed_actors) ? m.failed_actors : []);
+        const effPace = (sMeta && sMeta.pace) ? sMeta.pace : (m.pace || "");
+        const effTruncated = (sMeta && sMeta.truncated !== undefined) ? Boolean(sMeta.truncated) : Boolean(m.truncated);
+
         let locDivider = "";
         if (isGroup && m.location && m.location !== prevLocation) {
             prevLocation = m.location;
@@ -693,15 +742,21 @@ function renderRpMessages() {
         const whisperBadge = (isGroup && m.whisper_to)
             ? `<span class="px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-400/35 text-purple-200 text-[10px] font-medium">Whisper → ${escapeHtml(_getGroupCharName(activeChat, m.whisper_to))}</span>`
             : "";
-        const failedBadge = (isGroup && Array.isArray(m.failed_actors) && m.failed_actors.length)
-            ? `<div class="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[10.5px]">Skipped this turn: ${escapeHtml(m.failed_actors.map(f => (f && f.name) || f).join(", "))}</div>`
+        const paceChip = (isGroup && !isUser && effPace && effPace !== "direct")
+            ? `<span class="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#8b9098] capitalize">${escapeHtml(effPace)}</span>`
+            : "";
+        const failedBadge = (isGroup && effFailed.length)
+            ? `<div class="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[10.5px]">Skipped this turn: ${escapeHtml(effFailed.map(f => (f && f.name) || f).join(", "))}</div>`
+            : "";
+        const continueBtn = (isGroup && !isUser && effTruncated && mIdx === lastIdx && !m._streamTarget && !activeRpSt)
+            ? `<div class="mt-1.5"><button type="button" onclick="continueTruncatedRpMsg('${escapeHtml(m.id)}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#a8c7fa]/15 hover:bg-[#a8c7fa]/25 border border-[#a8c7fa]/35 text-[#a8c7fa] text-[11px] font-medium cursor-pointer transition">Continue cut-off reply</button></div>`
             : "";
 
         const swipes = m.swipes || [m.content];
         const swipeNav = (!isUser && swipes.length > 1) ? `
             <div class="inline-flex items-center gap-0.5 bg-[#1b1c20] px-1.5 py-0.5 rounded-full border border-white/[0.08] text-[11px] text-[#9aa0a6]">
                 <button onclick="swipeRpMsg('${m.id}', -1)" class="icon-btn w-5 h-5" title="Previous Reply">${ICON.chevronLeft}</button>
-                <span class="px-1 tabular-nums">${(m.active_swipe || 0) + 1}/${swipes.length}</span>
+                <span class="px-1 tabular-nums">${activeSwipeIdx + 1}/${swipes.length}</span>
                 <button onclick="swipeRpMsg('${m.id}', 1)" class="icon-btn w-5 h-5" title="Next Reply">${ICON.chevronRight}</button>
             </div>` : "";
 
@@ -739,8 +794,8 @@ function renderRpMessages() {
             ? `<span class="inline-flex items-center gap-1.5 text-xs text-[#9aa0a6]"><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce"></span><span class="w-1.5 h-1.5 rounded-full bg-[#a8c7fa] animate-bounce" style="animation-delay:150ms"></span><span>${escapeHtml(liveLabel)}</span></span>`
             : (formatRpText(m.content, speakerColors) + (m._streamTarget ? `<span class="stream-cursor-bar"></span>` : ""));
 
-        const headerLabel = (isGroup && Array.isArray(m.speakers) && m.speakers.length)
-            ? m.speakers.join(", ")
+        const headerLabel = (isGroup && effSpeakers.length)
+            ? effSpeakers.join(", ")
             : activeChat.character_name;
 
         return `${locDivider}
@@ -748,8 +803,9 @@ function renderRpMessages() {
             <img src="${charAvatar}" onerror="this.src='/static/og-image.jpg'" class="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0 mt-1 hidden sm:block">
             <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 space-y-1.5">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <div class="flex items-center gap-1.5 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <span class="text-xs font-semibold text-[#eceef1] truncate">${escapeHtml(headerLabel)}</span>
+                        ${paceChip}
                         ${whisperBadge}
                     </div>
                     <div class="flex items-center gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
@@ -760,6 +816,7 @@ function renderRpMessages() {
                 </div>
                 <div ${m._streamTarget ? 'id="rpStreamTarget"' : ''} class="text-[14.5px] lg:text-[15px] leading-[1.72] text-[#e3e5e8]">${bodyFormatted}</div>
                 ${failedBadge}
+                ${continueBtn}
                 ${mediaHtml}
             </div>
         </div>`;
@@ -1241,7 +1298,7 @@ async function regenerateLastRp() {
                 return;
             }
         }
-        alert("Hata: " + err.message);
+        alert("Error: " + err.message);
     } finally {
         document.removeEventListener("visibilitychange", _visWatch);
         RP_ACTIVE_STREAMS.delete(rpChatId);
@@ -1251,6 +1308,113 @@ async function regenerateLastRp() {
             } else if (chatRef.messages.length) {
                 delete chatRef.messages[chatRef.messages.length - 1]._streamTarget;
             }
+            if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
+        }
+        renderRpSidebar();
+        updateRpSendButton();
+    }
+}
+
+async function continueTruncatedRpMsg(msgId) {
+    const chatRef = STATE.activeRpChat;
+    if (!chatRef || !chatRef.is_group) return;
+    const rpChatId = chatRef.id;
+    if (RP_ACTIVE_STREAMS.has(rpChatId)) return;
+    const targetMsg = (chatRef.messages || []).find(m => m.id === msgId && m.role === "assistant");
+    if (!targetMsg) return;
+
+    const origText = String(targetMsg.content || "");
+    targetMsg._streamTarget = true;
+    const rpStreamState = {
+        chatId: rpChatId,
+        streamId: null,
+        abortCtrl: new AbortController(),
+        text: origText,
+        status: "Continuing...",
+        userStopped: false,
+        msgObj: targetMsg,
+    };
+    RP_ACTIVE_STREAMS.set(rpChatId, rpStreamState);
+    renderRpSidebar();
+    renderRpMessages();
+
+    let rafScheduled = false;
+    const flushDom = () => {
+        rafScheduled = false;
+        if (!STATE.activeRpChat || STATE.activeRpChat.id !== rpChatId) return;
+        const el = document.getElementById("rpStreamTarget");
+        if (el) {
+            const spColors = _getActiveGroupSpeakerColors();
+            el.innerHTML = formatRpText(rpStreamState.text, spColors) + `<span class="stream-cursor-bar"></span>`;
+        }
+    };
+    const scheduleDom = () => {
+        if (!rafScheduled) {
+            rafScheduled = true;
+            requestAnimationFrame(flushDom);
+        }
+    };
+
+    let completed = false;
+    try {
+        const res = await fetch(`/api/rp/group-chats/${rpChatId}/continue-message/stream`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            signal: rpStreamState.abortCtrl.signal,
+            body: JSON.stringify({
+                msg_id: msgId,
+                model_id: document.getElementById("rpModelSelect")?.value || "",
+            }),
+        });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || "Could not continue reply.");
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+            const { value, done } = await reader.read();
+            if (value) buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split("\n\n");
+            buffer = done ? "" : (parts.pop() || "");
+            for (const line of parts) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith("data:")) continue;
+                const evt = JSON.parse(trimmed.slice(5).trim());
+                if (evt.error) throw new Error(evt.error);
+                if (evt.status) {
+                    rpStreamState.status = evt.status;
+                }
+                if (evt.reset_stream) {
+                    rpStreamState.text = "";
+                    targetMsg.content = "";
+                    scheduleDom();
+                }
+                if (evt.delta) {
+                    rpStreamState.text += evt.delta;
+                    targetMsg.content = rpStreamState.text;
+                    scheduleDom();
+                }
+                if (evt.done && evt.chat) {
+                    completed = true;
+                    RP_ACTIVE_STREAMS.delete(rpChatId);
+                    if (evt.credits !== undefined && evt.credits !== null) STATE.user.credits = evt.credits;
+                    if (evt.quota) STATE.quota = evt.quota;
+                    renderHeader();
+                    updateChatInState(evt.chat);
+                }
+            }
+            if (done) break;
+        }
+    } catch (err) {
+        if (!rpStreamState.userStopped) {
+            alert("Could not continue reply: " + err.message);
+        }
+    } finally {
+        RP_ACTIVE_STREAMS.delete(rpChatId);
+        if (!completed) {
+            delete targetMsg._streamTarget;
             if (STATE.activeRpChat && STATE.activeRpChat.id === rpChatId) renderRpMessages();
         }
         renderRpSidebar();

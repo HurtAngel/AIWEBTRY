@@ -309,7 +309,7 @@
                         <button onclick="toggleMemoryDrawer()" class="icon-btn w-8 h-8" title="Memory Summary &amp; Size" aria-label="Memory">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
                         </button>
-                        <button onclick="toggleRpParams()" class="icon-btn w-8 h-8" title="RP Memory Size ve Model Parametreleri" aria-label="RP Parametreleri">
+                        <button onclick="toggleRpParams()" class="icon-btn w-8 h-8" title="RP Memory Size &amp; Model Parameters" aria-label="RP Parameters">
                             <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="1" x2="7" y1="14" y2="14"/><line x1="9" x2="15" y1="8" y2="8"/><line x1="17" x2="23" y1="16" y2="16"/></svg>
                         </button>
                     </div>
@@ -322,7 +322,7 @@
                             <div class="chrome-grab-pill"></div>
                         </div>
                     </div>
-                    <div id="rpGroupStagePullZone" class="hidden w-full h-4 flex items-center justify-center border-b border-white/[0.05] bg-[#0f1012]/90 hover:bg-[#16181d] cursor-grab transition" style="touch-action: none;" title="Drag down or tap to show Group controls">
+                    <div id="rpGroupStagePullZone" class="chrome-pull-zone hidden w-full h-4 flex items-center justify-center border-b border-white/[0.05] bg-[#0f1012]/90 hover:bg-[#16181d] cursor-grab transition" style="touch-action: none;" title="Drag down or tap to show Group controls">
                         <div class="chrome-grab-pill"></div>
                     </div>
                 </div>
@@ -350,7 +350,7 @@
                     <div class="flex flex-col sm:flex-row gap-2">
                         <input id="rpScenePrompt" type="text" placeholder="Describe the scene..." class="flex-1 rounded-xl px-3.5 py-2 text-xs">
                         <div class="flex items-center gap-2.5">
-                            <label class="text-[11px] text-[#9aa0a6]">Sadakat</label>
+                            <label class="text-[11px] text-[#9aa0a6]">Fidelity</label>
                             <input id="rpSceneStrength" type="range" min="0.25" max="0.85" step="0.05" value="0.60" class="w-16 accent-[#a8c7fa]">
                             <button onclick="generateRpSceneImage()" id="rpSceneBtn" class="px-4 py-2 rounded-xl btn-primary font-semibold text-xs whitespace-nowrap">Draw Scene</button>
                         </div>
@@ -380,12 +380,12 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div class="space-y-1">
-                            <label class="text-[11px] text-[#9aa0a6] block">Memory Size (Mesaj Penceresi)</label>
+                            <label class="text-[11px] text-[#9aa0a6] block">Memory Size (Message Window)</label>
                             <select id="rpMemoryKeepRecent" onchange="saveUserPreferences()" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
-                                <option value="6">Son 6 Mesaj (Hafif)</option>
-                                <option value="12" selected>Son 12 Mesaj (Dengeli)</option>
+                                <option value="6">Last 6 Messages (Light)</option>
+                                <option value="12" selected>Last 12 Messages (Balanced)</option>
                                 <option value="24">Last 24 Messages (Wide)</option>
-                                <option value="50">Son 50 Mesaj (Uzun)</option>
+                                <option value="50">Last 50 Messages (Long)</option>
                                 <option value="0">All (Unlimited - Auto-Summary Off)</option>
                             </select>
                         </div>
@@ -397,7 +397,7 @@
                                 <option value="16384" selected>16K Context</option>
                                 <option value="32768">32K Context</option>
                                 <option value="65536">64K Context</option>
-                                <option value="131072">128K Context (Maks)</option>
+                                <option value="131072">128K Context (Max)</option>
                             </select>
                         </div>
                         <div class="space-y-1.5">
@@ -410,7 +410,7 @@
                         <div class="space-y-1">
                             <label class="text-[11px] text-[#9aa0a6] block">Image Detail</label>
                             <select id="rpImageDetail" onchange="saveUserPreferences()" class="w-full rounded-xl px-2.5 py-1.5 text-xs">
-                                <option value="auto" selected>Otomatik</option>
+                                <option value="auto" selected>Auto</option>
                                 <option value="high">High Detail</option>
                                 <option value="low">Fast / Low</option>
                             </select>
@@ -1851,10 +1851,10 @@
         </div>
     </div>
 
-    <script src="/static/js/ui_core.js?v=20261219i"></script>
-    <script src="/static/js/aethel_widgets.js?v=20261219i"></script>
-    <script src="/static/js/local_app_mode.js?v=20261219i"></script>
-    <script src="/static/js/chat_rp_ast.js?v=20261219i"></script>
-    <script src="/static/js/studio_dm.js?v=20261219i"></script>
+    <script src="/static/js/ui_core.js?v=20261220a"></script>
+    <script src="/static/js/aethel_widgets.js?v=20261220a"></script>
+    <script src="/static/js/local_app_mode.js?v=20261220a"></script>
+    <script src="/static/js/chat_rp_ast.js?v=20261220a"></script>
+    <script src="/static/js/studio_dm.js?v=20261220a"></script>
 </body>
 </html>

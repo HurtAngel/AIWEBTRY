@@ -1275,26 +1275,29 @@ def _resolve_vision_fallback_model(primary_model=None):
     return any_gemma
 
 
-def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None):
+def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None, extra_params=None, meta_out=None):
     has_img = _messages_contain_image(messages)
     fb_model = _resolve_vision_fallback_model(model_obj) if has_img else None
     if has_img and model_obj.get("supports_vision") is False and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
         reply, usage = call_llm_api_with_usage(
             messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
-            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override,
+            extra_params=extra_params, meta_out=meta_out,
         )
         return reply, usage, fb_model
     try:
         reply, usage = call_llm_api_with_usage(
             messages, model_obj["api_model_id"], model_obj.get("endpoint_override", ""),
-            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+            temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override,
+            extra_params=extra_params, meta_out=meta_out,
         )
         return reply, usage, model_obj
     except Exception:
         if has_img and model_obj.get("supports_vision") is not True and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
             reply, usage = call_llm_api_with_usage(
                 messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
-                temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override
+                temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override,
+                extra_params=extra_params, meta_out=meta_out,
             )
             return reply, usage, fb_model
         raise
@@ -1303,7 +1306,7 @@ def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_to
 def _stream_llm_with_vision_fallback(
     messages, model_obj, temperature=None, max_tokens=None,
     venice_params_override=None, usage_out=None, meta_out=None,
-    reasoning_level=1, yield_structured=False
+    reasoning_level=1, yield_structured=False, extra_params=None
 ):
     has_img = _messages_contain_image(messages)
     fb_model = _resolve_vision_fallback_model(model_obj) if has_img else None
@@ -1315,7 +1318,8 @@ def _stream_llm_with_vision_fallback(
             messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
             temperature=temperature, max_tokens=max_tokens,
             venice_params_override=venice_params_override, usage_out=usage_out,
-            model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured
+            model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured,
+            extra_params=extra_params, meta_out=meta_out,
         ):
             yield delta
         return
@@ -1328,7 +1332,8 @@ def _stream_llm_with_vision_fallback(
             messages, model_obj["api_model_id"], model_obj.get("endpoint_override", ""),
             temperature=temperature, max_tokens=max_tokens,
             venice_params_override=venice_params_override, usage_out=usage_out,
-            model_obj=model_obj, reasoning_level=reasoning_level, yield_structured=yield_structured
+            model_obj=model_obj, reasoning_level=reasoning_level, yield_structured=yield_structured,
+            extra_params=extra_params, meta_out=meta_out,
         ):
             emitted_any = True
             yield delta
@@ -1344,7 +1349,8 @@ def _stream_llm_with_vision_fallback(
                 messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
                 temperature=temperature, max_tokens=max_tokens,
                 venice_params_override=venice_params_override, usage_out=usage_out,
-                model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured
+                model_obj=fb_model, reasoning_level=reasoning_level, yield_structured=yield_structured,
+                extra_params=extra_params, meta_out=meta_out,
             ):
                 yield delta
             return
@@ -1704,7 +1710,11 @@ def _clean_messages_for_llm(
     return cleaned
 
 
-def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temperature=None, max_tokens=None, venice_params_override=None):
+def call_llm_api_with_usage(
+    messages, model_api_id, endpoint_override="",
+    temperature=None, max_tokens=None, venice_params_override=None,
+    extra_params=None, meta_out=None
+):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
     temp = float(temperature if temperature is not None else DB["settings"].get("default_temperature", 0.85))
@@ -1715,6 +1725,8 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
         if DB["settings"].get("demo_fallback_when_no_key", "false") == "true":
             last_user_msg = next((m["content"] for m in reversed(norm_messages) if m["role"] == "user"), "Hello")
             txt = f"*[Demo Mode]*\n\n\"{str(last_user_msg)[:80]}... Configure `venice_api_key` in Admin Panel.\""
+            if isinstance(meta_out, dict):
+                meta_out["finish_reason"] = "stop"
             return txt, {"prompt_tokens": pricing_engine.estimate_tokens(norm_messages), "completion_tokens": pricing_engine.estimate_tokens(txt)}
         raise Exception("AI Engine API key is not configured!")
 
@@ -1728,14 +1740,19 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json"
     }
+    first_payload = {
+        "model": model_api_id,
+        "messages": norm_messages,
+        "temperature": temp,
+        "max_tokens": mtok,
+        "venice_parameters": v_params,
+    }
+    if isinstance(extra_params, dict):
+        for ek, ev in extra_params.items():
+            if ek not in ("model", "messages", "stream", "venice_parameters", "reasoning", "disable_thinking", "strip_thinking_response") and ev is not None:
+                first_payload[ek] = ev
     attempts = [
-        {
-            "model": model_api_id,
-            "messages": norm_messages,
-            "temperature": temp,
-            "max_tokens": mtok,
-            "venice_parameters": v_params,
-        },
+        first_payload,
         {
             "model": model_api_id,
             "messages": _clean_messages_for_llm(messages, drop_image_detail=True),
@@ -1781,16 +1798,27 @@ def call_llm_api_with_usage(messages, model_api_id, endpoint_override="", temper
             endpoint=url
         ))
     data = resp.json()
-    msg_obj = ((data.get("choices") or [{}])[0].get("message") or {})
+    choice0 = (data.get("choices") or [{}])[0]
+    msg_obj = choice0.get("message") or {}
+    finish_reason = choice0.get("finish_reason")
     raw_content = str(msg_obj.get("content") or "")
     reply = sanitize_model_leak(strip_thinking_tags(raw_content))
     if not reply and msg_obj.get("reasoning_content"):
         reply = sanitize_model_leak(str(msg_obj.get("reasoning_content") or ""))
     usage_raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    cdet = usage_raw.get("completion_tokens_details") if isinstance(usage_raw.get("completion_tokens_details"), dict) else {}
+    r_tokens = int(cdet.get("reasoning_tokens") or 0) if cdet.get("reasoning_tokens") is not None else 0
+    if isinstance(meta_out, dict):
+        if finish_reason:
+            meta_out["finish_reason"] = str(finish_reason)
+        if r_tokens:
+            meta_out["reasoning_tokens"] = r_tokens
     usage = {
         "prompt_tokens": int(usage_raw.get("prompt_tokens") or pricing_engine.estimate_tokens(norm_messages)),
         "completion_tokens": int(usage_raw.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
     }
+    if r_tokens:
+        usage["reasoning_tokens"] = r_tokens
     return reply, usage
 
 
@@ -1808,7 +1836,8 @@ def call_llm_api(messages, model_api_id, endpoint_override="", temperature=None,
 def call_llm_api_stream(
     messages, model_api_id, endpoint_override="",
     temperature=None, max_tokens=None, venice_params_override=None,
-    usage_out=None, model_obj=None, reasoning_level=1, yield_structured=False
+    usage_out=None, model_obj=None, reasoning_level=1, yield_structured=False,
+    extra_params=None, meta_out=None
 ):
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     url = endpoint_override.strip() if endpoint_override else DB["settings"].get("chat_endpoint", "https://api.venice.ai/api/v1/chat/completions")
@@ -1823,6 +1852,10 @@ def call_llm_api_stream(
             if isinstance(usage_out, dict):
                 usage_out["prompt_tokens"] = pricing_engine.estimate_tokens(base_msgs)
                 usage_out["completion_tokens"] = pricing_engine.estimate_tokens(txt)
+            if isinstance(meta_out, dict):
+                meta_out["finish_reason"] = "stop"
+                meta_out["saw_done"] = True
+                meta_out["emitted_any"] = True
             yield ("content", txt) if yield_structured else txt
             return
         raise Exception("AI Engine API key is not configured!")
@@ -1846,6 +1879,10 @@ def call_llm_api_stream(
         "stream_options": {"include_usage": True},
         "venice_parameters": v_params
     }
+    if isinstance(extra_params, dict):
+        for ek, ev in extra_params.items():
+            if ek not in ("model", "messages", "stream", "venice_parameters", "reasoning", "disable_thinking", "strip_thinking_response") and ev is not None:
+                payload[ek] = ev
 
     try:
         r_lvl_int = int(reasoning_level or 1)
@@ -1925,6 +1962,8 @@ def call_llm_api_stream(
         in_think = False
         pending = ""
         emitted_any_chunk = False
+        saw_done = False
+        finish_reason = None
         stream_err_msg = ""
         try:
             with resp:
@@ -1939,6 +1978,7 @@ def call_llm_api_stream(
                     else:
                         continue
                     if data_str == "[DONE]":
+                        saw_done = True
                         break
                     try:
                         chunk = json.loads(data_str)
@@ -1957,18 +1997,26 @@ def call_llm_api_stream(
                             model_id=model_api_id,
                             endpoint=url,
                         ))
-                    if isinstance(usage_out, dict) and isinstance(chunk.get("usage"), dict):
+                    if isinstance(chunk.get("usage"), dict):
                         u = chunk["usage"]
-                        if u.get("prompt_tokens") is not None:
-                            usage_out["prompt_tokens"] = int(u["prompt_tokens"])
-                        if u.get("completion_tokens") is not None:
-                            usage_out["completion_tokens"] = int(u["completion_tokens"])
+                        if isinstance(usage_out, dict):
+                            if u.get("prompt_tokens") is not None:
+                                usage_out["prompt_tokens"] = int(u["prompt_tokens"])
+                            if u.get("completion_tokens") is not None:
+                                usage_out["completion_tokens"] = int(u["completion_tokens"])
                         cdet = u.get("completion_tokens_details")
                         if isinstance(cdet, dict) and cdet.get("reasoning_tokens") is not None:
-                            usage_out["reasoning_tokens"] = int(cdet["reasoning_tokens"])
+                            rt_val = int(cdet["reasoning_tokens"])
+                            if isinstance(usage_out, dict):
+                                usage_out["reasoning_tokens"] = rt_val
+                            if isinstance(meta_out, dict):
+                                meta_out["reasoning_tokens"] = rt_val
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
+                    fr_val = choices[0].get("finish_reason")
+                    if fr_val:
+                        finish_reason = str(fr_val)
                     d_obj = choices[0].get("delta") or choices[0].get("message") or {}
                     r_delta = d_obj.get("reasoning_content")
                     if r_delta:
@@ -2032,11 +2080,21 @@ def call_llm_api_stream(
                     yield ("content", pending) if yield_structured else pending
         except Exception:
             if emitted_any_chunk:
+                if isinstance(meta_out, dict):
+                    meta_out["emitted_any"] = True
+                    meta_out["saw_done"] = saw_done
+                    if finish_reason:
+                        meta_out["finish_reason"] = finish_reason
                 raise
             if idx_a < len(attempts) - 1:
                 continue
             raise
 
+        if isinstance(meta_out, dict):
+            meta_out["emitted_any"] = emitted_any_chunk
+            meta_out["saw_done"] = saw_done
+            if finish_reason:
+                meta_out["finish_reason"] = finish_reason
         if emitted_any_chunk:
             return
         if stream_err_msg:
@@ -2078,7 +2136,7 @@ def run_drainable_llm_stream(
     messages, model_obj, stop_event=None,
     temperature=None, max_tokens=None, venice_params_override=None,
     usage_out=None, meta_out=None, reasoning_level=1,
-    on_stopped_drain=None
+    on_stopped_drain=None, extra_params=None
 ):
     """
     Runs `_stream_llm_with_vision_fallback` on a background worker thread feeding a Queue.
@@ -2104,7 +2162,8 @@ def run_drainable_llm_stream(
                 temperature=temperature, max_tokens=max_tokens,
                 venice_params_override=venice_params_override,
                 usage_out=local_usage, meta_out=local_meta,
-                reasoning_level=reasoning_level, yield_structured=True
+                reasoning_level=reasoning_level, yield_structured=True,
+                extra_params=extra_params,
             ):
                 if local_meta.get("needs_reset") and not seen_needs_reset:
                     seen_needs_reset = True
@@ -2203,22 +2262,43 @@ def compress_chat_memory_if_needed(chat, force=False, keep_recent_override=None,
         return False
 
     to_summarize = msgs[summarized_count:cut_idx]
-    convo_text = "\n".join([f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in to_summarize])
-    existing_summary = chat.get("memory_summary", "")
+    is_group = bool(chat.get("is_group"))
+    if is_group:
+        to_summarize = group_rp_engine.sanitize_group_messages_for_summary(
+            to_summarize, chat.get("character_ids") or []
+        )
+        if not to_summarize:
+            if not force:
+                chat["memory_summarized_count"] = cut_idx
+                save_db()
+            return False
+        convo_text = "\n".join([
+            f"[{m.get('location') or 'Main Room'}] {m.get('role', 'user').upper()}: {m.get('content', '')}"
+            for m in to_summarize
+        ])
+        summarizer_prompt = (
+            "Summarize key public events, decisions, and relationship changes in concise English bullet points. "
+            "Keep room names in brackets when relevant. Do not invent private thoughts or off-screen secrets."
+        )
+        user_sum_content = (
+            f"EXISTING SHARED SUMMARY:\n{chat.get('memory_summary', '') or 'None'}\n\n"
+            f"NEW PUBLIC MESSAGES TO FOLD IN:\n{convo_text}\n\n"
+            "Write the updated merged shared summary in concise English bullet points:"
+        )
+    else:
+        convo_text = "\n".join([f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in to_summarize])
+        existing_summary = chat.get("memory_summary", "")
+        summarizer_prompt = DB["settings"].get("summarizer_prompt", "Önemli olayları Türkçe maddeler halinde özetle.")
+        user_sum_content = (
+            f"MEVCUT HAFIZA ÖZETİ:\n{existing_summary or 'Yok'}\n\n"
+            f"YENİ EKLENEN ESKİ MESAJLAR:\n{convo_text}\n\n"
+            "Lütfen güncellenmiş, birleştirilmiş yeni hafıza özetini yaz:"
+        )
 
-    summarizer_prompt = DB["settings"].get("summarizer_prompt", "Önemli olayları Türkçe maddeler halinde özetle.")
     summarizer_model = DB["settings"].get("summarizer_model_id", "venice-uncensored")
-
     prompt_messages = [
         {"role": "system", "content": summarizer_prompt},
-        {
-            "role": "user",
-            "content": (
-                f"MEVCUT HAFIZA ÖZETİ:\n{existing_summary or 'Yok'}\n\n"
-                f"YENİ EKLENEN ESKİ MESAJLAR:\n{convo_text}\n\n"
-                "Lütfen güncellenmiş, birleştirilmiş yeni hafıza özetini yaz:"
-            )
-        }
+        {"role": "user", "content": user_sum_content},
     ]
 
     try:
@@ -3440,6 +3520,22 @@ def _pick_group_fallback_model(exclude_model_obj=None):
     return cands[0] if cands else None
 
 
+def _model_supports_reasoning(model_obj):
+    """Detect reasoning models purely to add max_tokens headroom (never sends Venice reasoning API params)."""
+    if not isinstance(model_obj, dict):
+        return False
+    caps = model_obj.get("capabilities")
+    if isinstance(caps, dict) and caps.get("supportsReasoning") is True:
+        return True
+    if model_obj.get("supports_reasoning") is True:
+        return True
+    hay = f"{model_obj.get('api_model_id') or ''} {model_obj.get('name') or ''}".lower()
+    return any(tok in hay for tok in (
+        "deepseek-r1", "-r1", "qwq", "reasoning", "thinking", "o1-", "o3-", "o4-",
+        "gemini-2.5-pro", "qwen3", "kimi-k2", "glm-4.6", "glm-5",
+    ))
+
+
 def _run_group_rp_turn_sse(
     user,
     chat,
@@ -3459,10 +3555,11 @@ def _run_group_rp_turn_sse(
 ):
     """
     Shared Map-Reduce SSE generator for Group RP:
-    1) Calls selected present Actors in parallel (with per-actor fallback & error isolation).
-    2) Skips Compiler when only 1 actor responds (or whisper mode).
-    3) Compiles 2+ drafts via a stateless, strictly bounded Compiler prompt (with deterministic fallback).
-    4) Increments offscreen_turns for present characters in other rooms.
+    1) Calls selected present Actors in parallel (with per-actor fallback, anti-repetition penalties & error isolation).
+    2) Skips planner & Compiler when only 1 actor responds (or whisper mode).
+    3) Compiles 2+ drafts via a stateless, strictly bounded, Fog-of-War safe Compiler prompt.
+    4) Seamlessly auto-continues outputs cut off by finish_reason='length' / EOF / heuristic truncation.
+    5) Tracks swipe_meta and turns_since_spoke rotation; respects stop_event without emitting fallback drafts.
     """
     uname_snap = user["username"]
     is_admin_snap = (user.get("role") == "admin")
@@ -3472,12 +3569,31 @@ def _run_group_rp_turn_sse(
     states = chat.get("character_states") or {}
     user_loc = chat.get("user_location") or "Main Room"
     visible_to = [whisper_to] if whisper_to else group_rp_engine.get_present_ids_at_location(chat, user_loc)
+    display_map = group_rp_engine.get_character_display_names(chat, chars_by_id)
+    alias_map = group_rp_engine.get_speaker_alias_map(chat, chars_by_id)
+
+    # Exclude the old trailing assistant message BEFORE checking is_continue_turn or selecting actors during regen
+    prompt_chat = chat
+    if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
+        prompt_chat = dict(chat)
+        prompt_chat["messages"] = chat["messages"][:-1]
+
+    prompt_msgs_list = prompt_chat.get("messages") or []
+    last_prompt_user = next(
+        (m for m in reversed(prompt_msgs_list) if isinstance(m, dict) and m.get("role") == "user"),
+        None,
+    )
+    is_continue_turn = bool(
+        (prompt_msgs_list and isinstance(prompt_msgs_list[-1], dict) and prompt_msgs_list[-1].get("is_continue"))
+        or (last_prompt_user and last_prompt_user.get("is_continue") and (is_regen or not str(user_text or "").strip()))
+    )
 
     actor_ids, required_ids = group_rp_engine.classify_responding_actors(
-        chat, chars_by_id, user_text,
+        prompt_chat, chars_by_id, ("" if is_continue_turn else user_text),
         whisper_to=whisper_to,
         target_char_ids=target_char_ids,
         max_actors=4,
+        is_continue=is_continue_turn,
     )
     if not actor_ids:
         if pop_user_on_fail and chat.get("messages"):
@@ -3486,32 +3602,75 @@ def _run_group_rp_turn_sse(
         return
 
     try:
-        is_continue_turn = bool(
-            chat.get("messages") and chat["messages"][-1].get("is_continue")
-        )
-        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': 'Planning scene pacing...'}, ensure_ascii=False)}\n\n"
-        pacing_plan = group_rp_engine.plan_group_reply_budget(
-            user, chat, user_text, len(actor_ids),
-            call_llm_api_with_usage, model_obj,
-            is_continue=is_continue_turn,
-        )
-        actor_max_tokens = int(pacing_plan.get("actor_max_tokens") or 420)
-        compiler_max_tokens = int(pacing_plan.get("compiler_max_tokens") or min(2400, max(1200, 420 * len(actor_ids) + 360)))
+        model_is_reasoning = _model_supports_reasoning(model_obj)
+        need_planner = (len(actor_ids) >= 2 and not whisper_to)
+        if need_planner:
+            yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': 'Planning scene pacing...'}, ensure_ascii=False)}\n\n"
+            pacing_plan = group_rp_engine.plan_group_reply_budget(
+                user, prompt_chat, user_text, len(actor_ids),
+                call_llm_api_with_usage, model_obj,
+                is_continue=is_continue_turn,
+                supports_reasoning=model_is_reasoning,
+            )
+        else:
+            r_pad = 450 if model_is_reasoning else 0
+            pacing_plan = {
+                "pace": "direct",
+                "actor_max_tokens": min(1450, (540 if is_continue_turn else 480) + r_pad),
+                "compiler_max_tokens": min(4096, 1300 + (850 if model_is_reasoning else 0)),
+                "note": "Keep the moment grounded and finish cleanly.",
+                "usage": {},
+            }
+
+        actor_max_tokens = int(pacing_plan.get("actor_max_tokens") or (900 if model_is_reasoning else 460))
+        compiler_max_tokens = int(pacing_plan.get("compiler_max_tokens") or min(4096, max(1300, 440 * len(actor_ids) + 400 + (850 if model_is_reasoning else 0))))
         pacing_note = str(pacing_plan.get("note") or "").strip()
         p_usage = pacing_plan.get("usage") or {}
         planner_in = int(p_usage.get("prompt_tokens") or 0)
         planner_out = int(p_usage.get("completion_tokens") or 0)
 
-        actor_names = [str((states.get(cid) or {}).get("name") or chars_by_id[cid].get("name") or cid) for cid in actor_ids]
+        total_in = 0
+        total_out = 0
+        total_credits = 0
+        total_raw_usd = 0.0
+        if planner_in or planner_out:
+            total_in += planner_in
+            total_out += planner_out
+            p_cr, p_usd = pricing_engine.calculate_token_charge(model_obj, planner_in, planner_out, DB)
+            total_credits += int(p_cr or 0)
+            total_raw_usd += float(p_usd or 0.0)
+
+        actor_names = [display_map.get(cid) or str((states.get(cid) or {}).get("name") or chars_by_id[cid].get("name") or cid) for cid in actor_ids]
         actor_label = ", ".join(actor_names)
         pace_label = str(pacing_plan.get("pace") or "normal")
         yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Actors responding ({actor_label}) • {pace_label} pace...'}, ensure_ascii=False)}\n\n"
 
-        # Exclude the old trailing assistant message when regenerating so Actors & Compiler don't see it
-        prompt_chat = chat
-        if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
-            prompt_chat = dict(chat)
-            prompt_chat["messages"] = chat["messages"][:-1]
+        # Trusted reference text for collapse detection (never includes raw untrusted drafts)
+        ref_parts = [str(user_text or ""), str(chat.get("group_scenario") or "")]
+        for c_id, c_obj in chars_by_id.items():
+            ref_parts.append(str(c_obj.get("name") or ""))
+            ref_parts.append(str(display_map.get(c_id) or ""))
+            ref_parts.append(str(c_obj.get("lorebook") or "")[:400])
+        trusted_ref_txt = "\n".join(ref_parts)
+
+        actor_extra = {
+            "repetition_penalty": 1.06,
+            "frequency_penalty": 0.14,
+            "presence_penalty": 0.12,
+            "min_p": 0.05,
+        }
+        comp_extra = {
+            "repetition_penalty": 1.05,
+            "frequency_penalty": 0.10,
+            "presence_penalty": 0.10,
+            "min_p": 0.05,
+        }
+        cont_extra = {
+            "repetition_penalty": 1.04,
+            "frequency_penalty": 0.10,
+            "presence_penalty": 0.08,
+            "min_p": 0.05,
+        }
 
         # Build isolated prompts before spawning threads
         actor_jobs = []
@@ -3533,52 +3692,91 @@ def _run_group_rp_turn_sse(
                 sys_prefix=sys_prefix,
                 brand=brand,
                 is_required=is_req,
+                characters_by_id=chars_by_id,
             )
-            actor_jobs.append((cid, str(ch.get("name") or st.get("name") or "Character"), actor_model, a_msgs, is_req))
+            raw_nm = str(ch.get("name") or st.get("name") or "Character").strip()
+            disp_nm = display_map.get(cid) or raw_nm
+            actor_jobs.append((cid, raw_nm, disp_nm, actor_model, a_msgs, is_req))
+
+        def _other_char_names_for(cid_self):
+            out_names = []
+            for ocid, och in chars_by_id.items():
+                if ocid == cid_self:
+                    continue
+                ost = states.get(ocid) or {}
+                on_raw = str(och.get("name") or ost.get("name") or "").strip()
+                on_disp = str(display_map.get(ocid) or on_raw).strip()
+                if on_raw:
+                    out_names.append(on_raw)
+                if on_disp and on_disp.lower() != on_raw.lower():
+                    out_names.append(on_disp)
+            return out_names
 
         def _run_one_actor(job):
-            cid_j, cname_j, m_j, msgs_j, is_req_j = job
+            cid_j, raw_nm_j, disp_nm_j, m_j, msgs_j, is_req_j = job
             actor_temp = min(0.82, max(0.3, float(temperature))) if temperature is not None else 0.78
             fb_temp = min(0.62, actor_temp)
-            try:
+            own_names = [raw_nm_j, disp_nm_j]
+            other_names = _other_char_names_for(cid_j)
+            m_pad = 450 if (_model_supports_reasoning(m_j) and not model_is_reasoning) else 0
+            eff_actor_tok = min(1500, actor_max_tokens + m_pad)
+            best_partial = None
+
+            def _eval_attempt(model_try, temp_try, tok_try):
+                a_meta = {}
                 draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
-                    msgs_j, m_j,
-                    temperature=actor_temp,
-                    max_tokens=actor_max_tokens,
+                    msgs_j, model_try,
+                    temperature=temp_try,
+                    max_tokens=tok_try,
+                    extra_params=actor_extra,
+                    meta_out=a_meta,
                 )
                 clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                 if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
-                    return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or m_j}
-                if clean_d and not group_rp_engine.is_actor_pass_response(clean_d) and not group_rp_engine.detect_token_collapse(clean_d, user_text):
-                    return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or m_j}
+                    return "pass", {"ok": True, "passed": True, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or model_try, "finish_reason": a_meta.get("finish_reason")}
+                if not clean_d or group_rp_engine.is_actor_pass_response(clean_d):
+                    return "retry", None
+                clean_d = group_rp_engine.strip_impersonated_lines(clean_d, own_names, other_names)
+                if group_rp_engine.detect_token_collapse(clean_d, trusted_ref_txt):
+                    return "retry", None
+                res_obj = {
+                    "ok": True, "passed": False, "char_id": cid_j,
+                    "name": disp_nm_j, "display_name": disp_nm_j,
+                    "draft": clean_d, "usage": usage_j or {},
+                    "model": used_m_j or model_try,
+                    "finish_reason": a_meta.get("finish_reason"),
+                }
+                if a_meta.get("finish_reason") == "length":
+                    return "length", res_obj
+                return "ok", res_obj
+
+            try:
+                status_a, res_a = _eval_attempt(m_j, actor_temp, eff_actor_tok)
+                if status_a in ("ok", "pass"):
+                    return res_a
+                if status_a == "length" and res_a:
+                    best_partial = res_a
             except Exception:
                 pass
-            # Fault tolerance: retry once with an alternate active chat model at lower temperature
-            fb_m = _pick_group_fallback_model(exclude_model_obj=m_j) or m_j
+
+            # Fault tolerance: retry once with alternate active chat model (or same model with boosted tokens on length)
+            retry_tok = min(1500, int(eff_actor_tok * 1.6))
+            fb_m = m_j if best_partial is not None else (_pick_group_fallback_model(exclude_model_obj=m_j) or m_j)
             if fb_m:
                 try:
-                    draft_txt, usage_j, used_m_j = _call_llm_with_vision_fallback(
-                        msgs_j, fb_m,
-                        temperature=fb_temp,
-                        max_tokens=actor_max_tokens,
-                    )
-                    clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
-                    if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
-                        return {"ok": True, "passed": True, "char_id": cid_j, "name": cname_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or fb_m}
-                    if clean_d and not group_rp_engine.is_actor_pass_response(clean_d) and not group_rp_engine.detect_token_collapse(clean_d, user_text):
-                        return {"ok": True, "passed": False, "char_id": cid_j, "name": cname_j, "draft": clean_d, "usage": usage_j or {}, "model": used_m_j or fb_m}
+                    status_b, res_b = _eval_attempt(fb_m, fb_temp, retry_tok)
+                    if status_b in ("ok", "pass", "length") and res_b:
+                        return res_b
                 except Exception:
                     pass
-            return {"ok": False, "passed": False, "char_id": cid_j, "name": cname_j}
+            if best_partial is not None:
+                return best_partial
+            return {"ok": False, "passed": False, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j}
 
         # Execute Actors concurrently while preserving original order
         drafts_by_id = {}
         passed_actors = []
         failed_actors = []
-        total_in = 0
-        total_out = 0
-        total_credits = 0
-        total_raw_usd = 0.0
 
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(actor_jobs)))) as ex:
             fut_map = {ex.submit(_run_one_actor, job): job[0] for job in actor_jobs}
@@ -3594,11 +3792,11 @@ def _run_group_rp_turn_sse(
                     total_credits += int(c_cr or 0)
                     total_raw_usd += float(r_usd or 0.0)
                     if res.get("passed"):
-                        passed_actors.append({"id": res["char_id"], "name": res["name"]})
+                        passed_actors.append({"id": res["char_id"], "name": res["display_name"]})
                     else:
                         drafts_by_id[res["char_id"]] = res
                 else:
-                    failed_actors.append({"id": res["char_id"], "name": res["name"]})
+                    failed_actors.append({"id": res["char_id"], "name": res["display_name"]})
 
         ordered_drafts = [drafts_by_id[cid] for cid in actor_ids if cid in drafts_by_id]
 
@@ -3607,7 +3805,8 @@ def _run_group_rp_turn_sse(
             lead_cid = actor_ids[0]
             lead_ch = chars_by_id[lead_cid]
             lead_st = states.get(lead_cid) or {}
-            lead_name = str(lead_ch.get("name") or lead_st.get("name") or "Character")
+            lead_raw_nm = str(lead_ch.get("name") or lead_st.get("name") or "Character").strip()
+            lead_disp_nm = display_map.get(lead_cid) or lead_raw_nm
             per_mid = str(lead_st.get("model_id") or "").strip()
             lead_model = (
                 next((m for m in DB.get("models", []) if m.get("id") == per_mid and m.get("type") == "chat"), None)
@@ -3622,8 +3821,9 @@ def _run_group_rp_turn_sse(
                 sys_prefix=sys_prefix,
                 brand=brand,
                 is_required=True,
+                characters_by_id=chars_by_id,
             )
-            forced_res = _run_one_actor((lead_cid, lead_name, lead_model, forced_msgs, True))
+            forced_res = _run_one_actor((lead_cid, lead_raw_nm, lead_disp_nm, lead_model, forced_msgs, True))
             if forced_res.get("ok") and not forced_res.get("passed"):
                 ordered_drafts = [forced_res]
                 u_j = forced_res.get("usage") or {}
@@ -3641,32 +3841,32 @@ def _run_group_rp_turn_sse(
             yield f"data: {json.dumps({'error': 'All responding characters failed to reply. No quota was deducted.'}, ensure_ascii=False)}\n\n"
             return
 
-        speakers_list = [d["name"] for d in ordered_drafts]
+        speakers_list = [d["display_name"] for d in ordered_drafts]
         final_reply = ""
+        comp_stopped = False
+        comp_failed = False
+        need_cont = False
+
         if len(ordered_drafts) == 1 or whisper_to:
             single = ordered_drafts[0]
-            final_reply = group_rp_engine.ensure_speaker_prefix(single["name"], single["draft"])
+            final_reply = group_rp_engine.ensure_speaker_prefix(single["display_name"], single["draft"], alias_map=alias_map)
             yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
+            need_cont = (single.get("finish_reason") == "length") or group_rp_engine.looks_truncated(final_reply)
         else:
             yield f"data: {json.dumps({'status': 'Directing & compiling scene...'}, ensure_ascii=False)}\n\n"
             comp_msgs = group_rp_engine.build_compiler_prompt_messages(
-                user, prompt_chat, ordered_drafts, user_text, brand=brand, pacing_hint=pacing_note
+                user, prompt_chat, ordered_drafts, user_text,
+                brand=brand, pacing_hint=pacing_note,
+                active_actor_ids=[d["char_id"] for d in ordered_drafts],
             )
-            comp_ref_txt = user_text
             comp_chunks = []
             comp_usage = {}
             comp_meta = {"used_model": model_obj}
-            comp_failed = False
+            comp_gen = None
             try:
-                comp_max_tokens = min(2200, max(900, int(compiler_max_tokens)))
+                comp_max_tokens = min(4096, max(1000, int(compiler_max_tokens)))
                 comp_temp = min(0.65, max(0.35, float(temperature))) if temperature is not None else 0.58
-                if planner_in or planner_out:
-                    total_in += planner_in
-                    total_out += planner_out
-                    p_cr, p_usd = pricing_engine.calculate_token_charge(model_obj, planner_in, planner_out, DB)
-                    total_credits += int(p_cr or 0)
-                    total_raw_usd += float(p_usd or 0.0)
-                for kind, payload in run_drainable_llm_stream(
+                comp_gen = run_drainable_llm_stream(
                     comp_msgs,
                     model_obj,
                     stop_event=stop_event,
@@ -3675,78 +3875,175 @@ def _run_group_rp_turn_sse(
                     usage_out=comp_usage,
                     meta_out=comp_meta,
                     reasoning_level=1,
-                ):
+                    extra_params=comp_extra,
+                )
+                for kind, payload in comp_gen:
                     if kind == "reset_stream":
                         comp_chunks.clear()
                         yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                     elif kind == "stopped":
+                        comp_stopped = True
                         break
                     elif kind == "content" and payload:
                         comp_chunks.append(payload)
-                        if len(comp_chunks) % 12 == 0 and group_rp_engine.detect_token_collapse("".join(comp_chunks), comp_ref_txt):
+                        if len(comp_chunks) % 12 == 0 and group_rp_engine.detect_token_collapse("".join(comp_chunks), trusted_ref_txt):
                             comp_failed = True
                             break
                         yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+
                 if not comp_failed:
                     raw_comp = sanitize_model_leak(strip_thinking_tags("".join(comp_chunks))).strip()
-                    if group_rp_engine.detect_token_collapse(raw_comp, comp_ref_txt):
+                    if comp_stopped:
+                        final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list, alias_map=alias_map) if raw_comp else ""
+                    elif group_rp_engine.detect_token_collapse(raw_comp, trusted_ref_txt):
                         comp_failed = True
                         final_reply = ""
                     else:
-                        final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list)
-                if not comp_failed and final_reply:
+                        final_reply = group_rp_engine.normalize_compiled_speaker_lines(raw_comp, speakers_list, alias_map=alias_map)
+                        need_cont = bool(
+                            comp_meta.get("finish_reason") == "length"
+                            or (comp_chunks and not comp_meta.get("saw_done"))
+                            or group_rp_engine.looks_truncated(final_reply)
+                        )
+
+                if (not comp_failed) and (final_reply or comp_usage):
                     c_used = comp_meta.get("used_model") or model_obj
                     c_in = int(comp_usage.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_msgs))
-                    c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens(final_reply))
+                    c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens(final_reply or ""))
                     total_in += c_in
                     total_out += c_out
                     c_cr, r_usd = pricing_engine.calculate_token_charge(c_used, c_in, c_out, DB)
                     total_credits += int(c_cr or 0)
                     total_raw_usd += float(r_usd or 0.0)
             except Exception:
-                comp_failed = True
+                if not comp_stopped:
+                    comp_failed = True
+            finally:
+                if comp_gen is not None:
+                    try:
+                        comp_gen.close()
+                    except Exception:
+                        pass
 
-            if comp_failed or not final_reply:
+            if not comp_stopped and (comp_failed or not final_reply):
                 # Deterministic fallback merge — never discard successful actor drafts or keep collapsed gibberish!
-                final_reply = group_rp_engine.format_fallback_compiled_reply(ordered_drafts)
+                final_reply = group_rp_engine.format_fallback_compiled_reply(ordered_drafts, alias_map=alias_map)
                 yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
-        if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
-            last_msg = chat["messages"][-1]
-            if "swipes" not in last_msg:
-                last_msg["swipes"] = [last_msg.get("content", "")]
-            last_msg["swipes"].append(final_reply)
-            last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
-            last_msg["content"] = final_reply
-            last_msg["speakers"] = speakers_list
-            last_msg["failed_actors"] = failed_actors
-            last_msg["visible_to"] = list(visible_to)
-            last_msg["location"] = user_loc
-            if whisper_to:
-                last_msg["whisper_to"] = whisper_to
-        else:
-            ai_msg = {
-                "id": "msg_" + uuid.uuid4().hex[:8],
-                "role": "assistant",
-                "content": final_reply,
-                "swipes": [final_reply],
-                "active_swipe": 0,
-                "location": user_loc,
-                "visible_to": list(visible_to),
-                "speakers": speakers_list,
-                "failed_actors": failed_actors,
-                "timestamp": datetime.now().strftime("%H:%M"),
-            }
-            if whisper_to:
-                ai_msg["whisper_to"] = whisper_to
-            chat["messages"].append(ai_msg)
+                need_cont = group_rp_engine.looks_truncated(final_reply)
 
-        # Increment off-screen counters for present characters located in other rooms (lazy simulation)
-        if not is_regen:
+        # Seamless auto-continuation (1 pass) when stopped=False and output hit length/EOF/truncation heuristic
+        if (not comp_stopped) and final_reply and need_cont and not (stop_event and stop_event.is_set()):
+            yield f"data: {json.dumps({'status': 'Finishing scene smoothly...'}, ensure_ascii=False)}\n\n"
+            try:
+                cont_msgs = group_rp_engine.build_continuation_messages(
+                    user, prompt_chat, final_reply, speaker_names=speakers_list, brand=brand
+                )
+                cont_tok = 1400 if model_is_reasoning else 900
+                cont_txt, cont_usage, cont_model = _call_llm_with_vision_fallback(
+                    cont_msgs, model_obj,
+                    temperature=0.52,
+                    max_tokens=cont_tok,
+                    extra_params=cont_extra,
+                )
+                clean_cont = sanitize_model_leak(strip_thinking_tags(cont_txt or ""))
+                if clean_cont.strip() and not group_rp_engine.detect_token_collapse(clean_cont, trusted_ref_txt):
+                    merged = group_rp_engine.merge_continuation(final_reply, clean_cont)
+                    merged = group_rp_engine.normalize_compiled_speaker_lines(merged, speakers_list, alias_map=alias_map)
+                    if merged and len(merged) > len(final_reply):
+                        if merged.startswith(final_reply):
+                            tail_delta = merged[len(final_reply):]
+                            if tail_delta:
+                                yield f"data: {json.dumps({'delta': tail_delta}, ensure_ascii=False)}\n\n"
+                        else:
+                            yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                            yield f"data: {json.dumps({'delta': merged}, ensure_ascii=False)}\n\n"
+                        final_reply = merged
+                    cu_in = int((cont_usage or {}).get("prompt_tokens") or pricing_engine.estimate_tokens(cont_msgs))
+                    cu_out = int((cont_usage or {}).get("completion_tokens") or pricing_engine.estimate_tokens(clean_cont))
+                    total_in += cu_in
+                    total_out += cu_out
+                    ccr, cusd = pricing_engine.calculate_token_charge(cont_model or model_obj, cu_in, cu_out, DB)
+                    total_credits += int(ccr or 0)
+                    total_raw_usd += float(cusd or 0.0)
+            except Exception:
+                pass
+
+        is_truncated = bool((not comp_stopped) and final_reply and group_rp_engine.looks_truncated(final_reply))
+        swipe_meta_entry = {
+            "speakers": list(speakers_list),
+            "failed_actors": list(failed_actors),
+            "pace": pace_label,
+            "truncated": is_truncated,
+        }
+        if comp_stopped:
+            swipe_meta_entry["stopped"] = True
+
+        if final_reply:
+            if is_regen and has_trailing_ai and chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
+                last_msg = chat["messages"][-1]
+                if "swipes" not in last_msg or not isinstance(last_msg["swipes"], list):
+                    last_msg["swipes"] = [last_msg.get("content", "")]
+                if "swipe_meta" not in last_msg or not isinstance(last_msg["swipe_meta"], list):
+                    last_msg["swipe_meta"] = [{
+                        "speakers": list(last_msg.get("speakers") or []),
+                        "failed_actors": list(last_msg.get("failed_actors") or []),
+                        "pace": last_msg.get("pace") or "",
+                        "truncated": bool(last_msg.get("truncated")),
+                    } for _ in last_msg["swipes"]]
+                while len(last_msg["swipe_meta"]) < len(last_msg["swipes"]):
+                    last_msg["swipe_meta"].append({})
+                last_msg["swipes"].append(final_reply)
+                last_msg["swipe_meta"].append(swipe_meta_entry)
+                last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
+                last_msg["content"] = final_reply
+                last_msg["speakers"] = speakers_list
+                last_msg["failed_actors"] = failed_actors
+                last_msg["pace"] = pace_label
+                last_msg["truncated"] = is_truncated
+                last_msg["visible_to"] = list(visible_to)
+                last_msg["location"] = user_loc
+                if comp_stopped:
+                    last_msg["stopped"] = True
+                else:
+                    last_msg.pop("stopped", None)
+                if whisper_to:
+                    last_msg["whisper_to"] = whisper_to
+            else:
+                ai_msg = {
+                    "id": "msg_" + uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": final_reply,
+                    "swipes": [final_reply],
+                    "swipe_meta": [swipe_meta_entry],
+                    "active_swipe": 0,
+                    "location": user_loc,
+                    "visible_to": list(visible_to),
+                    "speakers": speakers_list,
+                    "failed_actors": failed_actors,
+                    "pace": pace_label,
+                    "truncated": is_truncated,
+                    "timestamp": datetime.now().strftime("%H:%M"),
+                }
+                if comp_stopped:
+                    ai_msg["stopped"] = True
+                if whisper_to:
+                    ai_msg["whisper_to"] = whisper_to
+                chat["messages"].append(ai_msg)
+
+        # Update rotation & off-screen counters (never on regen or aborted turns)
+        if not is_regen and not comp_stopped:
+            spoke_ids = {d["char_id"] for d in ordered_drafts}
+            present_here = set(group_rp_engine.get_present_ids_at_location(chat, user_loc))
             for ocid, ost in states.items():
                 if not isinstance(ost, dict):
                     continue
-                if ost.get("present", True) and str(ost.get("location") or user_loc) != user_loc:
+                if ocid in present_here:
+                    if ocid in spoke_ids:
+                        ost["turns_since_spoke"] = 0
+                    else:
+                        ost["turns_since_spoke"] = int(ost.get("turns_since_spoke") or 0) + 1
+                elif ost.get("present", True) and str(ost.get("location") or user_loc) != user_loc:
                     ost["offscreen_turns"] = int(ost.get("offscreen_turns") or 0) + 1
 
         chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -3754,14 +4051,16 @@ def _run_group_rp_turn_sse(
         _, _, new_bal = atomic_charge_credits(uname_snap, max(1, total_credits), log_entry={
             "model": model_obj["name"],
             "api_model_id": model_obj["api_model_id"],
-            "action": "rp_group_chat" if not is_regen else "rp_group_regen",
+            "action": ("rp_group_stopped" if comp_stopped else ("rp_group_chat" if not is_regen else "rp_group_regen")),
             "input_tokens": total_in,
             "output_tokens": total_out,
             "raw_usd_cost": round(total_raw_usd, 6),
         })
         u_now = DB["users"].get(uname_snap)
         quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
-        yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
+        done_evt = {"stopped": True} if comp_stopped else {"done": True}
+        done_evt.update({"chat": chat, "quota": quota_now, "credits": new_bal if is_admin_snap else None})
+        yield f"data: {json.dumps(done_evt, ensure_ascii=False)}\n\n"
     except Exception as e:
         if pop_user_on_fail and chat.get("messages") and chat["messages"][-1].get("role") == "user":
             chat["messages"].pop()
@@ -3769,6 +4068,96 @@ def _run_group_rp_turn_sse(
     finally:
         if stream_id:
             unregister_active_stream(stream_id)
+
+
+@app.route("/api/rp/group-chats/<chat_id>/continue-message/stream", methods=["POST"])
+@login_required
+def api_continue_group_message_stream(chat_id):
+    user = get_current_user()
+    chat = DB["chats"].get(chat_id)
+    if not chat or not chat.get("is_group") or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Group chat not found."}), 404
+    msgs = chat.get("messages") or []
+    data = request.json or {}
+    msg_id = str(data.get("msg_id") or "").strip()
+    target_msg = next((m for m in reversed(msgs) if isinstance(m, dict) and m.get("role") == "assistant" and (not msg_id or m.get("id") == msg_id)), None)
+    if not target_msg:
+        return jsonify({"error": "No assistant message found to continue."}), 404
+    partial_text = str(target_msg.get("content") or "")
+    if not partial_text.strip():
+        return jsonify({"error": "Message is empty."}), 400
+
+    model_id = data.get("model_id")
+    model_obj = (
+        next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
+        or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
+    )
+    if not model_obj:
+        return jsonify({"error": "No active chat model found."}), 400
+    ok, err = preflight_check_credit(user, model_obj, min_credits=1)
+    if not ok:
+        return jsonify({"error": err}), 403
+
+    uname_snap = user["username"]
+    is_admin_snap = (user.get("role") == "admin")
+    brand = _platform_brand_name()
+    chars_by_id = _get_group_chat_characters_by_id(chat)
+    alias_map = group_rp_engine.get_speaker_alias_map(chat, chars_by_id)
+    speakers_list = list(target_msg.get("speakers") or [])
+    ref_parts = [partial_text, str(chat.get("group_scenario") or "")]
+    for c_obj in chars_by_id.values():
+        ref_parts.append(str(c_obj.get("name") or ""))
+    trusted_ref = "\n".join(ref_parts)
+    cont_max_tok = 1400 if _model_supports_reasoning(model_obj) else 900
+    cont_extra = {"repetition_penalty": 1.04, "frequency_penalty": 0.10, "presence_penalty": 0.08, "min_p": 0.05}
+    cont_msgs = group_rp_engine.build_continuation_messages(user, chat, partial_text, speaker_names=speakers_list, brand=brand)
+
+    def generate():
+        try:
+            yield f"data: {json.dumps({'status': 'Continuing interrupted scene...'}, ensure_ascii=False)}\n\n"
+            cont_txt, usage, used_m = _call_llm_with_vision_fallback(
+                cont_msgs, model_obj, temperature=0.52, max_tokens=cont_max_tok, extra_params=cont_extra
+            )
+            clean_cont = sanitize_model_leak(strip_thinking_tags(cont_txt or ""))
+            if not clean_cont.strip() or group_rp_engine.detect_token_collapse(clean_cont, trusted_ref):
+                yield f"data: {json.dumps({'error': 'Could not generate a clean continuation. No quota was deducted.'}, ensure_ascii=False)}\n\n"
+                return
+            merged = group_rp_engine.merge_continuation(partial_text, clean_cont)
+            merged = group_rp_engine.normalize_compiled_speaker_lines(merged, speakers_list, alias_map=alias_map)
+            is_trunc = group_rp_engine.looks_truncated(merged)
+            target_msg["content"] = merged
+            target_msg["truncated"] = is_trunc
+            idx = int(target_msg.get("active_swipe") or 0)
+            if isinstance(target_msg.get("swipes"), list) and 0 <= idx < len(target_msg["swipes"]):
+                target_msg["swipes"][idx] = merged
+            if isinstance(target_msg.get("swipe_meta"), list) and 0 <= idx < len(target_msg["swipe_meta"]):
+                if isinstance(target_msg["swipe_meta"][idx], dict):
+                    target_msg["swipe_meta"][idx]["truncated"] = is_trunc
+            chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            save_db()
+            in_tok = int((usage or {}).get("prompt_tokens") or pricing_engine.estimate_tokens(cont_msgs))
+            out_tok = int((usage or {}).get("completion_tokens") or pricing_engine.estimate_tokens(clean_cont))
+            charge_cr, raw_usd = pricing_engine.calculate_token_charge(used_m or model_obj, in_tok, out_tok, DB)
+            _, _, new_bal = atomic_charge_credits(uname_snap, max(1, int(charge_cr or 0)), log_entry={
+                "model": (used_m or model_obj)["name"],
+                "api_model_id": (used_m or model_obj)["api_model_id"],
+                "action": "rp_group_continue",
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "raw_usd_cost": round(float(raw_usd or 0.0), 6),
+            })
+            u_now = DB["users"].get(uname_snap)
+            quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
+            if merged.startswith(partial_text):
+                yield f"data: {json.dumps({'delta': merged[len(partial_text):]}, ensure_ascii=False)}\n\n"
+            else:
+                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'delta': merged}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
+
+    return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.route("/api/rp/group-chats", methods=["POST"])
@@ -3887,8 +4276,13 @@ def api_update_group_rp_state(chat_id):
         old_loc = group_rp_engine._normalize_location(chat.get("user_location"), "Main Room")
         if new_loc != old_loc:
             # Trigger lazy off-screen simulation for target room BEFORE user enters!
-            model_obj = next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
+            req_model_id = str(data.get("model_id") or "").strip()
+            model_obj = (
+                next((m for m in DB.get("models", []) if m.get("id") == req_model_id and m.get("type") == "chat"), None)
+                if req_model_id else None
+            ) or next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
             if model_obj:
+                off_usage = {}
                 offscreen_rooms = group_rp_engine.run_offscreen_simulation_tick(
                     chat,
                     _get_group_chat_characters_by_id(chat),
@@ -3896,7 +4290,21 @@ def api_update_group_rp_state(chat_id):
                     model_obj,
                     target_location=new_loc,
                     force=False,
+                    usage_out=off_usage,
+                    sanitize_fn=sanitize_model_leak,
                 )
+                o_in = int(off_usage.get("prompt_tokens") or 0)
+                o_out = int(off_usage.get("completion_tokens") or 0)
+                if o_in or o_out:
+                    o_cr, o_usd = pricing_engine.calculate_token_charge(model_obj, o_in, o_out, DB)
+                    atomic_charge_credits(user["username"], max(1, int(o_cr or 0)), log_entry={
+                        "model": model_obj["name"],
+                        "api_model_id": model_obj["api_model_id"],
+                        "action": "rp_group_offscreen",
+                        "input_tokens": o_in,
+                        "output_tokens": o_out,
+                        "raw_usd_cost": round(float(o_usd or 0.0), 6),
+                    })
             chat["user_location"] = new_loc
 
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -3919,13 +4327,28 @@ def api_trigger_group_offscreen_tick(chat_id):
     )
     if not model_obj:
         return jsonify({"error": "No active chat model found."}), 400
+    off_usage = {}
     simulated_rooms = group_rp_engine.run_offscreen_simulation_tick(
         chat,
         _get_group_chat_characters_by_id(chat),
         call_llm_api_with_usage,
         model_obj,
         force=True,
+        usage_out=off_usage,
+        sanitize_fn=sanitize_model_leak,
     )
+    o_in = int(off_usage.get("prompt_tokens") or 0)
+    o_out = int(off_usage.get("completion_tokens") or 0)
+    if o_in or o_out:
+        o_cr, o_usd = pricing_engine.calculate_token_charge(model_obj, o_in, o_out, DB)
+        atomic_charge_credits(user["username"], max(1, int(o_cr or 0)), log_entry={
+            "model": model_obj["name"],
+            "api_model_id": model_obj["api_model_id"],
+            "action": "rp_group_offscreen",
+            "input_tokens": o_in,
+            "output_tokens": o_out,
+            "raw_usd_cost": round(float(o_usd or 0.0), 6),
+        })
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
     return jsonify({"success": True, "chat": chat, "simulated_rooms": simulated_rooms})
@@ -4147,9 +4570,10 @@ def api_send_rp_message_stream(chat_id):
             return jsonify({"error": "That character is not currently in this room."}), 400
         chars_by_id = _get_group_chat_characters_by_id(chat)
         cand_actors = group_rp_engine.select_responding_actors(
-            chat, chars_by_id, prompt_text_for_actors,
+            chat, chars_by_id, ("" if is_continue_req else prompt_text_for_actors),
             whisper_to=whisper_id,
             target_char_ids=target_char_ids,
+            is_continue=is_continue_req,
         )
         if not cand_actors:
             return jsonify({"error": "No active characters are currently in this room. Move a character here or switch rooms."}), 400
@@ -4442,11 +4866,24 @@ def api_rp_generate_scene_image(chat_id):
     aspect_ratio = data.get("aspect_ratio", "16:9")
     img_model_id = data.get("model_id")
 
-    if not scene_prompt:
-        last_m = chat["messages"][-1]["content"] if chat.get("messages") else char.get("scenario", "")
-        scene_prompt = f"{char['name']}, {char.get('personality', '')[:60]}, scene: {last_m[:180]}"
+    if chat.get("is_group"):
+        user_loc = chat.get("user_location") or "Main Room"
+        chars_by_id = _get_group_chat_characters_by_id(chat)
+        disp_map = group_rp_engine.get_character_display_names(chat, chars_by_id)
+        present_ids = group_rp_engine.get_present_ids_at_location(chat, user_loc)
+        present_names = [disp_map.get(cid) or chars_by_id[cid].get("name", "") for cid in present_ids if cid in chars_by_id]
+        cast_str = ", ".join([n for n in present_names if n]) or char["name"]
+        if not scene_prompt:
+            last_m = chat["messages"][-1]["content"] if chat.get("messages") else chat.get("group_scenario", "")
+            scene_prompt = f"{cast_str} in {user_loc}, scene: {str(last_m)[:180]}"
+        else:
+            scene_prompt = f"{cast_str} in {user_loc}, {scene_prompt}"
     else:
-        scene_prompt = f"{char['name']}, {scene_prompt}"
+        if not scene_prompt:
+            last_m = chat["messages"][-1]["content"] if chat.get("messages") else char.get("scenario", "")
+            scene_prompt = f"{char['name']}, {char.get('personality', '')[:60]}, scene: {last_m[:180]}"
+        else:
+            scene_prompt = f"{char['name']}, {scene_prompt}"
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == img_model_id and m["type"] == "image"), None)
@@ -4564,7 +5001,12 @@ def api_regenerate_rp_message_stream(chat_id):
         has_trailing_ai = (chat["messages"][-1].get("role") == "assistant")
         prior_msgs = chat["messages"][:-1] if has_trailing_ai else list(chat["messages"])
         last_user_msg = next((m for m in reversed(prior_msgs) if isinstance(m, dict) and m.get("role") == "user"), None)
-        last_user_text = str((last_user_msg or {}).get("content") or "").strip()
+        last_is_continue = bool((last_user_msg or {}).get("is_continue"))
+        last_user_text = (
+            "(Continue the scene naturally on your own — the player stepped back to watch what happens next.)"
+            if last_is_continue
+            else str((last_user_msg or {}).get("content") or "").strip()
+        )
         last_whisper_to = (last_user_msg or {}).get("whisper_to") or None
         stream_id, stop_event = register_active_stream(user["username"], chat_id=chat_id)
         return Response(
@@ -4757,10 +5199,25 @@ def api_swipe_rp_message(chat_id):
             idx = (m.get("active_swipe", 0) + direction) % len(m["swipes"])
             m["active_swipe"] = idx
             m["content"] = m["swipes"][idx]
+            if isinstance(m.get("swipe_meta"), list) and 0 <= idx < len(m["swipe_meta"]):
+                meta = m["swipe_meta"][idx]
+                if isinstance(meta, dict):
+                    if "speakers" in meta:
+                        m["speakers"] = list(meta["speakers"])
+                    if "failed_actors" in meta:
+                        m["failed_actors"] = list(meta["failed_actors"])
+                    if "pace" in meta:
+                        m["pace"] = meta["pace"]
+                    if "truncated" in meta:
+                        m["truncated"] = bool(meta["truncated"])
+                    if meta.get("stopped"):
+                        m["stopped"] = True
+                    else:
+                        m.pop("stopped", None)
             save_db()
             return jsonify({"success": True, "chat": chat})
 
-    return jsonify({"error": "Alternatif yanıt bulunamadı."}), 400
+    return jsonify({"error": "No alternate reply found."}), 400
 
 
 @app.route("/api/rp/chats/<chat_id>/message/<msg_id>", methods=["PUT", "DELETE"])
@@ -4769,7 +5226,7 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     if request.method == "DELETE":
         chat["messages"] = [m for m in chat["messages"] if m["id"] != msg_id]
@@ -4785,13 +5242,22 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
             m["content"] = new_content
             m["swipes"] = [new_content]
             m["active_swipe"] = 0
+            m["truncated"] = False
+            m.pop("stopped", None)
+            if isinstance(m.get("swipe_meta"), list):
+                m["swipe_meta"] = [{
+                    "speakers": list(m.get("speakers") or []),
+                    "failed_actors": list(m.get("failed_actors") or []),
+                    "pace": m.get("pace") or "",
+                    "truncated": False,
+                }]
             if trim_after:
                 chat["messages"] = chat["messages"][:i + 1]
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
             return jsonify({"success": True, "chat": chat})
 
-    return jsonify({"error": "Mesaj bulunamadı."}), 404
+    return jsonify({"error": "Message not found."}), 404
 
 
 def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None, user=None):

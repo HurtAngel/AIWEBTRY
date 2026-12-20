@@ -275,6 +275,13 @@ select option {
     background-color: rgba(255, 255, 255, 0.5);
     width: 44px;
 }
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
 
 /* Code Cards */
 .code-card {
