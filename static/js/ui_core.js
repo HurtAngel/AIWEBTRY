@@ -743,6 +743,7 @@ function switchAuthMode(mode) {
     const loginBtn = document.getElementById("authModeLoginBtn");
     const regBtn = document.getElementById("authModeRegisterBtn");
     const notice = document.getElementById("authRegisterNotice");
+    const acceptWrap = document.getElementById("authRegisterAcceptWrap");
     const submitBtn = document.getElementById("authSubmitBtn");
     const footer = document.getElementById("authLoginFooter");
     const errEl = document.getElementById("authError");
@@ -750,6 +751,7 @@ function switchAuthMode(mode) {
     if (loginBtn) loginBtn.className = `py-2 rounded-xl text-xs transition ${!isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
     if (regBtn) regBtn.className = `py-2 rounded-xl text-xs transition ${isReg ? 'font-semibold bg-[#23262d] text-white shadow-sm' : 'font-medium text-[#9aa0a6] hover:text-white'}`;
     if (notice) notice.classList.toggle("hidden", !isReg);
+    if (acceptWrap) acceptWrap.classList.toggle("hidden", !isReg);
     if (footer) footer.classList.toggle("hidden", isReg);
     if (submitBtn) submitBtn.innerText = isReg ? "Create Account" : "Sign In";
 }
@@ -1132,11 +1134,17 @@ async function submitAuth(mode) {
     const username = document.getElementById("authUser").value;
     const password = document.getElementById("authPass").value;
     const access_key = (document.getElementById("authAccessKey")?.value || "").trim();
+    const accepted_terms = Boolean(document.getElementById("authAcceptTerms")?.checked);
     const errEl = document.getElementById("authError"); errEl.classList.add("hidden");
+    if (mode === "register" && !accepted_terms) {
+        errEl.innerText = "Please confirm that you are 18+ and accept the Terms, Safety Policy, and Privacy Notice.";
+        errEl.classList.remove("hidden");
+        return;
+    }
     const res = await fetch(`/api/auth/${mode}`, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ username, password, access_key, device_id: getDeviceId() })
+        body: JSON.stringify({ username, password, access_key, accepted_terms, device_id: getDeviceId() })
     });
     const data = await res.json();
     if (data.need_access_key) {
@@ -1150,6 +1158,60 @@ async function submitAuth(mode) {
     await loadInit();
     if (regRecoveryKey) {
         openRecoveryKeyModal(regRecoveryKey, "Sign Up Complete — Save Your Recovery Key");
+    }
+}
+
+let _LEGAL_POLICIES_CACHE = null;
+
+async function openLegalPolicyModal(tab = "terms") {
+    const modal = document.getElementById("legalPolicyModal");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    if (!_LEGAL_POLICIES_CACHE) {
+        const body = document.getElementById("legalPolicyBody");
+        if (body) body.innerHTML = `<div class="text-center text-[#9aa0a6] py-6">Loading policy document...</div>`;
+        try {
+            const res = await fetch("/api/legal/policies");
+            if (res.ok) _LEGAL_POLICIES_CACHE = await res.json();
+        } catch (e) {}
+    }
+    switchLegalPolicyTab(tab);
+}
+
+function closeLegalPolicyModal() {
+    const modal = document.getElementById("legalPolicyModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function switchLegalPolicyTab(tab) {
+    const activeTab = ["terms", "safety", "privacy"].includes(tab) ? tab : "terms";
+    ["terms", "safety", "privacy"].forEach(k => {
+        const btn = document.getElementById("legalTab_" + k);
+        if (!btn) return;
+        btn.className = (k === activeTab)
+            ? "flex-1 py-1.5 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white cursor-pointer"
+            : "flex-1 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer";
+    });
+    const body = document.getElementById("legalPolicyBody");
+    const titleEl = document.getElementById("legalPolicyTitle");
+    const metaEl = document.getElementById("legalPolicyMeta");
+    if (!_LEGAL_POLICIES_CACHE || !_LEGAL_POLICIES_CACHE.documents) {
+        if (body) body.innerHTML = `<div class="text-center text-[#f28b82] py-6">Could not load policy documents right now. Please try again.</div>`;
+        return;
+    }
+    const doc = _LEGAL_POLICIES_CACHE.documents[activeTab];
+    if (titleEl && doc) titleEl.innerText = doc.title || "Policies";
+    if (metaEl) metaEl.innerText = `Version ${_LEGAL_POLICIES_CACHE.version || ""} · Updated ${_LEGAL_POLICIES_CACHE.updated_at || ""}`;
+    if (body && doc && Array.isArray(doc.sections)) {
+        body.innerHTML = doc.sections.map(s => `
+            <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.06] space-y-1.5">
+                <h4 class="text-xs font-semibold text-[#eceef1]">${escapeHtml(s.heading || "")}</h4>
+                <p class="text-[11.5px] text-[#c4c7c5] leading-relaxed">${escapeHtml(s.body || "")}</p>
+            </div>
+        `).join("");
     }
 }
 async function logout() {

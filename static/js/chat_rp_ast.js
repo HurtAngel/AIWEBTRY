@@ -797,11 +797,15 @@ function renderRpMessages() {
         const headerLabel = (isGroup && effSpeakers.length)
             ? effSpeakers.join(", ")
             : activeChat.character_name;
+        const safetyWarnHtml = m.safety_warning
+            ? `<div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11.5px] text-amber-200 leading-relaxed">${escapeHtml(m.safety_warning)}</div>`
+            : "";
 
         return `${locDivider}
         <div class="flex justify-start gap-3 group">
             <img src="${charAvatar}" onerror="this.src='/static/og-image.jpg'" class="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0 mt-1 hidden sm:block">
             <div oncontextmenu="event.preventDefault(); openMsgContextMenu('rp', '${m.id}')" ontouchstart="startMsgLongPress(event, 'rp', '${m.id}')" ontouchmove="moveMsgLongPress(event)" ontouchend="cancelMsgLongPress()" ontouchcancel="cancelMsgLongPress()" class="flex-1 min-w-0 space-y-1.5">
+                ${safetyWarnHtml}
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <span class="text-xs font-semibold text-[#eceef1] truncate">${escapeHtml(headerLabel)}</span>
@@ -1105,6 +1109,9 @@ async function sendRpMessage() {
                 if (evt.quota) {
                     STATE.quota = evt.quota;
                     renderHeader();
+                }
+                if (evt.safety_warning && typeof showAppToast === "function") {
+                    showAppToast(evt.safety_warning);
                 }
                 if (evt.reset_stream) {
                     rpStreamState.text = "";
@@ -3417,9 +3424,13 @@ function renderAssistantMessages() {
             ? `<div id="astLiveReasoningBox">${renderReasoningBoxHtml(m.reasoning_content || "", "ast_reason_live", true)}</div>`
             : renderReasoningBoxHtml(m.reasoning_content || "", `ast_reason_${idx}`, false);
 
+        const astSafetyWarnHtml = (!isUser && m.safety_warning)
+            ? `<div class="mb-2.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11.5px] text-amber-200 leading-relaxed">${escapeHtml(m.safety_warning)}</div>`
+            : "";
+
         const bodyHtml = m._streamTarget
-            ? `${reasonHtml}${traceHtml}<div id="astStreamTarget" class="space-y-1.5 leading-[1.74]">${m.content ? formatAssistantContent(m.content, true) : ""}<span class="stream-cursor-bar"></span></div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
-            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : `${reasonHtml}${traceHtml}${formatAssistantContent(m.content, false)}`);
+            ? `${astSafetyWarnHtml}${reasonHtml}${traceHtml}<div id="astStreamTarget" class="space-y-1.5 leading-[1.74]">${m.content ? formatAssistantContent(m.content, true) : ""}<span class="stream-cursor-bar"></span></div><div id="astStreamStatus" class="hidden items-center gap-2 text-xs text-[#a8c7fa] pt-2"></div>`
+            : (isUser ? `<div class="whitespace-pre-wrap leading-[1.68]">${escapeHtml(m.content)}</div>` : `${astSafetyWarnHtml}${reasonHtml}${traceHtml}${formatAssistantContent(m.content, false)}`);
 
         const projExpHtml = (!isUser && !m._streamTarget && typeof renderProjectExplorerCard === "function")
             ? renderProjectExplorerCard(m.content, idx)
@@ -3758,6 +3769,9 @@ async function runAstStreamFetch(url, bodyObj, targetChat, aiMsgObj, initialKey)
 
                     if (evt.memory_warning && typeof showAppToast === "function") {
                         showAppToast(evt.memory_warning);
+                    }
+                    if (evt.safety_warning && typeof showAppToast === "function") {
+                        showAppToast(evt.safety_warning);
                     }
 
                     if (viewingNow) {

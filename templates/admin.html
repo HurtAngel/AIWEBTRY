@@ -428,34 +428,99 @@
             </section>
         </div>
 
-        <!-- SECTION 2: USAGE & API ERROR LOGS -->
+        <!-- SECTION 2: USAGE, API ERROR & SAFETY VIOLATION LOGS -->
         <div id="admSec_logs" class="hidden space-y-5">
-            <section class="panel-surface rounded-3xl p-5 space-y-4">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                        <h2 class="font-semibold text-[15px] text-rose-300">Upstream API Error Logs (Hidden from Users)</h2>
-                        <p class="text-xs text-[#9aa0a6] mt-0.5">Full raw provider errors, HTTP status codes, and failing endpoints. Users only see clean Aethel messages.</p>
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <button type="button" onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium cursor-pointer">Refresh</button>
-                        <button type="button" onclick="clearApiErrorLogs()" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-semibold cursor-pointer">Clear Errors</button>
-                    </div>
-                </div>
-                <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
-                    <table class="w-full text-left text-xs border-collapse">
-                        <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
-                            <tr>
-                                <th class="py-2.5 px-3 font-medium">Time</th>
-                                <th class="py-2.5 px-3 font-medium">Source / Status</th>
-                                <th class="py-2.5 px-3 font-medium">User / Model</th>
-                                <th class="py-2.5 px-3 font-medium">Raw Provider Error</th>
-                            </tr>
-                        </thead>
-                        <tbody id="apiErrorLogsBody" class="divide-y divide-white/[0.05]"></tbody>
-                    </table>
-                </div>
-            </section>
+            <!-- Sub-navigation under Logs -->
+            <div class="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-[#131417] border border-white/[0.07] w-fit">
+                <button type="button" id="logSubBtn_errors" onclick="switchLogSubPage('errors')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white cursor-pointer">API Error Logs</button>
+                <button type="button" id="logSubBtn_safety" onclick="switchLogSubPage('safety')" class="px-3.5 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer">Safety Violation Logs</button>
+                <button type="button" id="logSubBtn_usage" onclick="switchLogSubPage('usage')" class="px-3.5 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer">Token &amp; Media Usage</button>
+            </div>
 
+            <div id="logSubPage_errors" class="space-y-5">
+                <section class="panel-surface rounded-3xl p-5 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h2 class="font-semibold text-[15px] text-rose-300">Upstream API Error Logs (Hidden from Users)</h2>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Full raw provider errors, HTTP status codes, and failing endpoints. Users only see clean Aethel messages.</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium cursor-pointer">Refresh</button>
+                            <button type="button" onclick="clearApiErrorLogs()" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-xs font-semibold cursor-pointer">Clear Errors</button>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
+                                <tr>
+                                    <th class="py-2.5 px-3 font-medium">Time</th>
+                                    <th class="py-2.5 px-3 font-medium">Source / Status</th>
+                                    <th class="py-2.5 px-3 font-medium">User / Model</th>
+                                    <th class="py-2.5 px-3 font-medium">Raw Provider Error</th>
+                                </tr>
+                            </thead>
+                            <tbody id="apiErrorLogsBody" class="divide-y divide-white/[0.05]"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Dedicated Safety & Policy Violation Audit Log Sub-page -->
+            <div id="logSubPage_safety" class="hidden space-y-5">
+                <section class="panel-surface rounded-3xl p-5 space-y-4">
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div>
+                            <h2 class="font-semibold text-[15px] text-amber-300">Safety &amp; Policy Violation Logs</h2>
+                            <p class="text-xs text-[#9aa0a6] mt-0.5">Context-aware moderation audit trail by username. Admin accounts are always exempt to avoid false positives.</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input id="modLogFilter" type="text" placeholder="Filter username or category..." oninput="renderModerationLogs()" class="rounded-xl px-3 py-2 text-xs w-52">
+                            <button type="button" onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-medium cursor-pointer">Refresh</button>
+                            <button type="button" onclick="clearModerationLogs()" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-semibold cursor-pointer">Clear Violations</button>
+                        </div>
+                    </div>
+
+                    <!-- Moderation Settings Bar -->
+                    <div class="p-3.5 rounded-2xl bg-[#131417] border border-white/[0.07] grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                        <label class="md:col-span-3 flex items-center gap-2.5 h-9 px-3 rounded-xl bg-[#181a1f] border border-white/[0.07] cursor-pointer">
+                            <input id="cfgSafetyEnabled" type="checkbox" class="w-4 h-4 accent-amber-400">
+                            <span class="text-xs font-medium text-[#eceef1]">Safety Screening Enabled</span>
+                        </label>
+                        <div class="md:col-span-4 space-y-1">
+                            <label class="text-[11px] text-[#9aa0a6] block">Vision/Context Moderator Model ID</label>
+                            <input id="cfgSafetyModelId" type="text" placeholder="glm-5-3-flash-uncensored" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                        </div>
+                        <div class="md:col-span-3 space-y-1">
+                            <label class="text-[11px] text-[#9aa0a6] block">Compressed Context (2000-4000 chars)</label>
+                            <input id="cfgSafetyCtxChars" type="number" min="2000" max="4000" step="200" value="3200" class="w-full rounded-xl px-3 py-2 text-xs font-mono tabular-nums">
+                        </div>
+                        <div class="md:col-span-2">
+                            <button type="button" onclick="saveSafetyConfig()" class="w-full py-2 px-3 rounded-xl btn-primary text-xs font-semibold cursor-pointer">Save</button>
+                        </div>
+                    </div>
+
+                    <!-- Per-user summary badges -->
+                    <div id="modUserSummaryBar" class="flex flex-wrap gap-2"></div>
+
+                    <div class="overflow-x-auto rounded-2xl border border-white/[0.07]">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead class="bg-[#141518] text-[#9aa0a6] border-b border-white/[0.07]">
+                                <tr>
+                                    <th class="py-2.5 px-3 font-medium">Time</th>
+                                    <th class="py-2.5 px-3 font-medium">User</th>
+                                    <th class="py-2.5 px-3 font-medium">Action / Tier</th>
+                                    <th class="py-2.5 px-3 font-medium">Surface / Stage</th>
+                                    <th class="py-2.5 px-3 font-medium">Category &amp; Flags</th>
+                                    <th class="py-2.5 px-3 font-medium">Reason &amp; Excerpt</th>
+                                </tr>
+                            </thead>
+                            <tbody id="modLogsBody" class="divide-y divide-white/[0.05]"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+
+            <div id="logSubPage_usage" class="hidden space-y-5">
             <section class="panel-surface rounded-3xl p-5 space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
@@ -484,6 +549,7 @@
                     </table>
                 </div>
             </section>
+            </div>
         </div>
 
         <!-- SECTION 3: USERS & ACCESS KEYS (MODULE 2 + EXISTING) -->
@@ -1020,6 +1086,7 @@
                 renderAdminBilling();
                 renderUsageLogs();
                 renderApiErrorLogs();
+                renderModerationLogs();
                 renderUsers();
                 renderAccessKeysAndDevices();
                 renderRamItems();
@@ -1594,13 +1661,39 @@
             }).join("");
         }
 
+        function switchLogSubPage(page) {
+            ["errors", "safety", "usage"].forEach(p => {
+                const el = document.getElementById("logSubPage_" + p);
+                const btn = document.getElementById("logSubBtn_" + p);
+                if (el) el.classList.toggle("hidden", p !== page);
+                if (btn) {
+                    btn.className = (p === page)
+                        ? "px-3.5 py-1.5 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white cursor-pointer"
+                        : "px-3.5 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer";
+                }
+            });
+        }
+
+        function updateLogsMainTabBadge() {
+            const tabBtn = document.getElementById("admTab_logs");
+            const errs = (ADMIN_DATA && ADMIN_DATA.api_error_logs) || [];
+            const mods = (ADMIN_DATA && ADMIN_DATA.moderation_logs) || [];
+            const errBtn = document.getElementById("logSubBtn_errors");
+            const modBtn = document.getElementById("logSubBtn_safety");
+            if (errBtn) errBtn.innerText = errs.length ? `API Error Logs (${errs.length})` : "API Error Logs";
+            if (modBtn) modBtn.innerText = mods.length ? `Safety Violation Logs (${mods.length})` : "Safety Violation Logs";
+            if (tabBtn) {
+                const parts = [];
+                if (errs.length) parts.push(`${errs.length} Err`);
+                if (mods.length) parts.push(`${mods.length} Mod`);
+                tabBtn.innerText = parts.length ? `Logs (${parts.join(" · ")})` : "Usage & Logs";
+            }
+        }
+
         function renderApiErrorLogs() {
             const tbody = document.getElementById("apiErrorLogsBody");
             const errs = (ADMIN_DATA && ADMIN_DATA.api_error_logs) || [];
-            const tabBtn = document.getElementById("admTab_logs");
-            if (tabBtn) {
-                tabBtn.innerText = errs.length ? `Logs (${errs.length} Errors)` : "Usage & Error Logs";
-            }
+            updateLogsMainTabBadge();
             if (!tbody) return;
             if (!errs.length) {
                 tbody.innerHTML = `<tr><td colspan="4" class="py-5 text-center text-[#6c727a]">No upstream API errors logged.</td></tr>`;
@@ -1619,6 +1712,100 @@
                     <td class="py-2.5 px-3 font-mono text-[11px] text-rose-200 whitespace-pre-wrap break-words max-w-xl">${escapeHtml(e.raw_error || "")}</td>
                 </tr>
             `).join("");
+        }
+
+        function renderModerationLogs() {
+            updateLogsMainTabBadge();
+            const cfg = (ADMIN_DATA && ADMIN_DATA.safety_config) || {};
+            const enEl = document.getElementById("cfgSafetyEnabled");
+            const midEl = document.getElementById("cfgSafetyModelId");
+            const ctxEl = document.getElementById("cfgSafetyCtxChars");
+            if (enEl && document.activeElement !== enEl) enEl.checked = cfg.enabled !== false;
+            if (midEl && document.activeElement !== midEl) midEl.value = cfg.model_id || "glm-5-3-flash-uncensored";
+            if (ctxEl && document.activeElement !== ctxEl) ctxEl.value = cfg.context_max_chars || 3200;
+
+            const sumBar = document.getElementById("modUserSummaryBar");
+            const summary = (ADMIN_DATA && ADMIN_DATA.moderation_summary) || {};
+            const sumKeys = Object.keys(summary).sort((a, b) => (summary[b].tier1_blocked - summary[a].tier1_blocked) || (summary[b].blocked - summary[a].blocked));
+            if (sumBar) {
+                sumBar.innerHTML = sumKeys.map(uname => {
+                    const s = summary[uname];
+                    const cls = s.tier1_blocked > 0
+                        ? "bg-rose-500/15 border-rose-400/35 text-rose-200"
+                        : "bg-amber-500/10 border-amber-400/30 text-amber-200";
+                    return `<button type="button" onclick="const f=document.getElementById('modLogFilter'); if(f){f.value='${escapeHtml(uname).replace(/'/g, "\\'")}'; renderModerationLogs();}" class="px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer hover:opacity-90 ${cls}">@${escapeHtml(uname)} · ${s.blocked} blocked${s.tier1_blocked ? ` (${s.tier1_blocked} T1)` : ""} · ${s.warned} warn</button>`;
+                }).join("");
+            }
+
+            const tbody = document.getElementById("modLogsBody");
+            if (!tbody) return;
+            const filter = (document.getElementById("modLogFilter")?.value || "").trim().toLowerCase();
+            let logs = (ADMIN_DATA && ADMIN_DATA.moderation_logs) || [];
+            if (filter) {
+                logs = logs.filter(r =>
+                    String(r.username || "").toLowerCase().includes(filter)
+                    || String(r.category || "").toLowerCase().includes(filter)
+                    || String(r.action || "").toLowerCase().includes(filter)
+                    || String(r.surface || "").toLowerCase().includes(filter)
+                );
+            }
+            if (!logs.length) {
+                tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-[#6c727a]">No safety violations or warnings logged.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = logs.map(r => {
+                const isBlock = r.action === "blocked" || r.action === "error_fail_closed";
+                const isWarn = r.action === "warned";
+                const badgeCls = isBlock
+                    ? "bg-rose-500/15 border-rose-400/35 text-rose-300"
+                    : (isWarn ? "bg-amber-500/15 border-amber-400/35 text-amber-200" : "bg-white/[0.06] border-white/[0.12] text-[#c4c7c5]");
+                const flags = [];
+                if (r.contains_real_person) flags.push("Real Person");
+                if (r.is_nsfw) flags.push("NSFW");
+                return `
+                <tr class="hover:bg-white/[0.02] align-top">
+                    <td class="py-2.5 px-3 font-mono text-[11px] text-[#9aa0a6] whitespace-nowrap">${escapeHtml(r.timestamp || "")}</td>
+                    <td class="py-2.5 px-3 font-semibold text-[#eceef1] whitespace-nowrap">@${escapeHtml(r.username || "unknown")}</td>
+                    <td class="py-2.5 px-3 whitespace-nowrap">
+                        <span class="px-2 py-0.5 rounded-full border font-mono text-[10.5px] ${badgeCls}">${escapeHtml(r.action || "")} · T${escapeHtml(String(r.tier || 3))}</span>
+                    </td>
+                    <td class="py-2.5 px-3 text-[11px] text-[#c4c7c5] whitespace-nowrap">${escapeHtml(r.surface || "")}<div class="text-[10px] text-[#9aa0a6] font-mono">${escapeHtml(r.stage || "")}</div></td>
+                    <td class="py-2.5 px-3 text-[11px] text-[#eceef1]">
+                        <div class="font-mono text-[10.5px]">${escapeHtml(r.category || "none")}</div>
+                        ${flags.length ? `<div class="text-[10px] text-amber-300 mt-0.5">${escapeHtml(flags.join(" · "))}</div>` : ""}
+                    </td>
+                    <td class="py-2.5 px-3 text-[11px] max-w-md">
+                        <div class="text-[#eceef1]">${escapeHtml(r.reason || "")}</div>
+                        ${r.snippet ? `<div class="text-[#9aa0a6] font-mono text-[10px] mt-1 break-words">${escapeHtml(r.snippet)}</div>` : ""}
+                        <div class="text-[10px] text-[#6c727a] font-mono mt-0.5">${escapeHtml(r.model_id || "")}${r.raw_usd_cost ? ` · $${Number(r.raw_usd_cost).toFixed(6)}` : ""}</div>
+                    </td>
+                </tr>`;
+            }).join("");
+        }
+
+        async function clearModerationLogs() {
+            if (!confirm("Clear all safety violation logs?")) return;
+            const res = await fetch("/api/admin/moderation-logs/clear", { method: "POST" });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Could not clear violation logs.");
+            await loadAdmin();
+        }
+
+        async function saveSafetyConfig() {
+            const payload = {
+                enabled: Boolean(document.getElementById("cfgSafetyEnabled")?.checked),
+                model_id: (document.getElementById("cfgSafetyModelId")?.value || "glm-5-3-flash-uncensored").trim(),
+                context_max_chars: parseInt(document.getElementById("cfgSafetyCtxChars")?.value || "3200", 10),
+            };
+            const res = await fetch("/api/admin/safety/config", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) return alert(data.error || "Could not save safety settings.");
+            alert("Safety settings saved.");
+            await loadAdmin();
         }
 
         async function clearApiErrorLogs() {

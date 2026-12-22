@@ -100,12 +100,30 @@
                     </p>
                 </div>
 
+                <label id="authRegisterAcceptWrap" class="hidden flex items-start gap-2.5 p-3 rounded-2xl bg-[#111317] border border-white/[0.08] cursor-pointer">
+                    <input id="authAcceptTerms" type="checkbox" class="mt-0.5 w-4 h-4 accent-[#a8c7fa] shrink-0">
+                    <span class="text-[11px] text-[#c4c7c5] leading-relaxed">
+                        I confirm that I am <strong class="text-white">18+</strong> and agree to the
+                        <button type="button" onclick="event.preventDefault(); openLegalPolicyModal('terms')" class="text-[#a8c7fa] hover:underline font-medium">Terms of Service</button>,
+                        <button type="button" onclick="event.preventDefault(); openLegalPolicyModal('safety')" class="text-[#a8c7fa] hover:underline font-medium">Safety &amp; Acceptable Use Policy</button>, and
+                        <button type="button" onclick="event.preventDefault(); openLegalPolicyModal('privacy')" class="text-[#a8c7fa] hover:underline font-medium">Privacy Notice</button>.
+                        <span class="block text-[10.5px] text-[#9aa0a6] mt-1">Adult fictional NSFW is permitted. CSAM and real-person NSFW/deepfakes are strictly prohibited. Inputs, outputs, and uploaded images undergo automated safety screening.</span>
+                    </span>
+                </label>
+
                 <p id="authError" class="text-xs text-[#f28b82] hidden text-center"></p>
 
                 <button type="button" id="authSubmitBtn" onclick="submitAuth(STATE.authMode || 'login')" class="w-full py-3 rounded-2xl btn-primary font-semibold text-sm">Sign In</button>
 
-                <div id="authLoginFooter" class="pt-0.5 text-center">
+                <div id="authLoginFooter" class="pt-0.5 text-center space-y-2">
                     <button type="button" onclick="toggleAuthResetMode(true)" class="text-xs text-[#9aa0a6] hover:text-[#a8c7fa] transition">Forgot your password? Reset with Recovery Key</button>
+                    <div class="flex items-center justify-center gap-3 text-[10.5px] text-[#6c727a]">
+                        <button type="button" onclick="openLegalPolicyModal('terms')" class="hover:text-[#c4c7c5] transition">Terms</button>
+                        <span>&middot;</span>
+                        <button type="button" onclick="openLegalPolicyModal('safety')" class="hover:text-[#c4c7c5] transition">Safety Policy</button>
+                        <span>&middot;</span>
+                        <button type="button" onclick="openLegalPolicyModal('privacy')" class="hover:text-[#c4c7c5] transition">Privacy</button>
+                    </div>
                 </div>
             </div>
 
@@ -1650,6 +1668,18 @@
                         </div>
                         <button type="button" onclick="clearUserActivityNow()" class="px-4 py-2 rounded-xl btn-danger-soft text-xs font-semibold">Delete All Activity Now</button>
                     </div>
+
+                    <div class="p-4 rounded-2xl bg-[#131417] border border-white/[0.07] space-y-2.5">
+                        <div>
+                            <div class="text-xs font-semibold text-[#eceef1]">Policies &amp; Safety Notice</div>
+                            <div class="text-[11px] text-[#9aa0a6]">Review Aethel's Terms of Service, Acceptable Use &amp; Safety Policy, and Privacy Notice anytime.</div>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="openLegalPolicyModal('terms')" class="px-3 py-1.5 rounded-xl btn-surface text-[11.5px] font-medium cursor-pointer">Terms of Service</button>
+                            <button type="button" onclick="openLegalPolicyModal('safety')" class="px-3 py-1.5 rounded-xl btn-surface text-[11.5px] font-medium cursor-pointer">Safety Policy</button>
+                            <button type="button" onclick="openLegalPolicyModal('privacy')" class="px-3 py-1.5 rounded-xl btn-surface text-[11.5px] font-medium cursor-pointer">Privacy Notice</button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- TAB 3: EXPERIENCE / PREFERENCES -->
@@ -1851,10 +1881,34 @@
         </div>
     </div>
 
-    <script src="/static/js/ui_core.js?v=20261220a"></script>
-    <script src="/static/js/aethel_widgets.js?v=20261220a"></script>
-    <script src="/static/js/local_app_mode.js?v=20261220a"></script>
-    <script src="/static/js/chat_rp_ast.js?v=20261220a"></script>
-    <script src="/static/js/studio_dm.js?v=20261220a"></script>
+    <!-- LEGAL & SAFETY POLICIES MODAL -->
+    <div id="legalPolicyModal" onclick="if(event.target===this) closeLegalPolicyModal()" class="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="panel-surface border-t sm:border border-white/[0.1] w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-5 flex flex-col max-h-[88vh] shadow-[0_24px_80px_rgba(0,0,0,0.85)] space-y-4">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0">
+                <div>
+                    <h3 id="legalPolicyTitle" class="font-semibold text-[15px] text-[#eceef1]">Policies &amp; Safety Notice</h3>
+                    <p id="legalPolicyMeta" class="text-[11px] text-[#9aa0a6]">Aethel Platform Guidelines</p>
+                </div>
+                <button type="button" onclick="closeLegalPolicyModal()" class="w-8 h-8 rounded-full hover:bg-white/10 text-[#9aa0a6] hover:text-white flex items-center justify-center cursor-pointer" title="Close">&times;</button>
+            </div>
+            <div class="flex items-center gap-1.5 p-1 rounded-2xl bg-[#121317] border border-white/[0.07] shrink-0">
+                <button type="button" id="legalTab_terms" onclick="switchLegalPolicyTab('terms')" class="flex-1 py-1.5 rounded-xl text-xs font-semibold transition bg-[#23262d] text-white cursor-pointer">Terms of Service</button>
+                <button type="button" id="legalTab_safety" onclick="switchLegalPolicyTab('safety')" class="flex-1 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer">Safety Policy</button>
+                <button type="button" id="legalTab_privacy" onclick="switchLegalPolicyTab('privacy')" class="flex-1 py-1.5 rounded-xl text-xs font-medium transition text-[#9aa0a6] hover:text-white cursor-pointer">Privacy Notice</button>
+            </div>
+            <div id="legalPolicyBody" class="overflow-y-auto space-y-3.5 pr-1 text-xs leading-relaxed text-[#c4c7c5]">
+                <div class="text-center text-[#9aa0a6] py-6">Loading policy document...</div>
+            </div>
+            <div class="flex justify-end pt-2 border-t border-white/[0.08] shrink-0">
+                <button type="button" onclick="closeLegalPolicyModal()" class="px-5 py-2 rounded-2xl btn-primary text-xs font-semibold cursor-pointer">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/ui_core.js?v=20261222a"></script>
+    <script src="/static/js/aethel_widgets.js?v=20261222a"></script>
+    <script src="/static/js/local_app_mode.js?v=20261222a"></script>
+    <script src="/static/js/chat_rp_ast.js?v=20261222a"></script>
+    <script src="/static/js/studio_dm.js?v=20261222a"></script>
 </body>
 </html>
