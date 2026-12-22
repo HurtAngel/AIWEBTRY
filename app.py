@@ -1503,23 +1503,52 @@ def _messages_contain_image(messages):
 def _resolve_vision_fallback_model(primary_model=None):
     models = DB.get("models", []) or []
     p_id = (primary_model or {}).get("id")
-    p_api = (primary_model or {}).get("api_model_id")
+    p_api = str((primary_model or {}).get("api_model_id") or "")
     active_vision = [
         m for m in models
         if m.get("type") == "chat"
         and m.get("active", True)
         and m.get("supports_vision")
         and m.get("id") != p_id
-        and m.get("api_model_id") != p_api
+        and str(m.get("api_model_id") or "") != p_api
     ]
     if active_vision:
-        preferred = next((m for m in active_vision if "gemma-4" in str(m.get("api_model_id", "")).lower()), None)
+        preferred = next(
+            (m for m in active_vision if "glm-5-3-flash" in str(m.get("api_model_id", "")).lower()),
+            None,
+        )
         return preferred or active_vision[0]
-    any_gemma = next(
-        (m for m in models if m.get("type") == "chat" and m.get("api_model_id") == "gemma-4-uncensored" and m.get("api_model_id") != p_api),
-        None
+    any_glm53 = next(
+        (
+            m for m in models
+            if m.get("type") == "chat"
+            and "glm-5-3-flash" in str(m.get("api_model_id") or "").lower()
+            and str(m.get("api_model_id") or "") != p_api
+        ),
+        None,
     )
-    return any_gemma
+    if any_glm53:
+        return any_glm53
+    # Virtual fallback so image attachments still work even if DB has no vision model toggled on
+    fallback_id = "glm-5-3-flash-uncensored"
+    if p_api == fallback_id:
+        fallback_id = "z-ai-glm-5-3-flash"
+    return {
+        "id": f"_virtual_{fallback_id}",
+        "name": "Aethel Vision",
+        "api_model_id": fallback_id,
+        "type": "chat",
+        "active": True,
+        "supports_vision": True,
+        "endpoint_override": "",
+        "input_cost_per_m": 0.17,
+        "output_cost_per_m": 0.55,
+    }
+
+
+def _is_vision_unsupported_error(err):
+    low = str(err or "").lower()
+    return any(tok in low for tok in ("vision", "image_url", "multimodal", "does not support image", "cannot process image"))
 
 
 def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_tokens=None, venice_params_override=None, extra_params=None, meta_out=None):
@@ -1539,8 +1568,10 @@ def _call_llm_with_vision_fallback(messages, model_obj, temperature=None, max_to
             extra_params=extra_params, meta_out=meta_out,
         )
         return reply, usage, model_obj
-    except Exception:
-        if has_img and model_obj.get("supports_vision") is not True and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+    except Exception as exc:
+        if has_img and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id") and (
+            model_obj.get("supports_vision") is not True or _is_vision_unsupported_error(exc)
+        ):
             reply, usage = call_llm_api_with_usage(
                 messages, fb_model["api_model_id"], fb_model.get("endpoint_override", ""),
                 temperature=temperature, max_tokens=max_tokens, venice_params_override=venice_params_override,
@@ -1584,8 +1615,10 @@ def _stream_llm_with_vision_fallback(
         ):
             emitted_any = True
             yield delta
-    except Exception:
-        if has_img and model_obj.get("supports_vision") is not True and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id"):
+    except Exception as exc:
+        if has_img and fb_model and model_obj.get("api_model_id") != fb_model.get("api_model_id") and (
+            model_obj.get("supports_vision") is not True or _is_vision_unsupported_error(exc)
+        ):
             if isinstance(usage_out, dict):
                 usage_out.clear()
             if isinstance(meta_out, dict):
@@ -8999,6 +9032,15 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"} if api_key else {}
 
     def _run_one_image(model_obj, prompt_txt, aspect_ratio="1:1", source_media=None, strength=0.65):
+        in_chk = _run_safety_check(
+            user,
+            surface=("assistant_img2img" if source_media else "media_image"),
+            stage="media_input",
+            text=prompt_txt,
+            image_refs=[source_media] if source_media else None,
+        )
+        if not in_chk.get("allowed", True):
+            return None, in_chk.get("user_message") or "This image request violates our safety guidelines."
         endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
         data_url, api_err = smart_generate_image(
             endpoint, headers, model_obj["api_model_id"],
@@ -9007,6 +9049,15 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         )
         if api_err or not data_url:
             return None, api_err or "Image generation failed"
+        out_chk = _run_safety_check(
+            user,
+            surface=("assistant_img2img" if source_media else "media_image"),
+            stage="media_output",
+            text=prompt_txt,
+            image_refs=[data_url],
+        )
+        if not out_chk.get("allowed", True):
+            return None, out_chk.get("user_message") or "The generated image violated our safety guidelines."
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
         raw_bytes = _read_media_bytes_by_url(public_url)
         return {
@@ -9438,6 +9489,15 @@ def process_assistant_auto_media(user, chat, reply, discovered_image_urls=None, 
         ok_pf, err_pf = preflight_check_credit(user, vid_model, min_credits=est_cr)
         if not ok_pf:
             clean_reply = clean_reply.replace(m.group(0), f"\n[Video skipped: {err_pf}]\n", 1)
+            continue
+        vid_chk = _run_safety_check(
+            user,
+            surface="media_video",
+            stage="media_input",
+            text=prompt,
+        )
+        if not vid_chk.get("allowed", True):
+            clean_reply = clean_reply.replace(m.group(0), f"\n[Video blocked: {vid_chk.get('user_message') or 'Safety policy violation.'}]\n", 1)
             continue
         yield ("status", "Generating video...")
         try:
@@ -12617,11 +12677,23 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
         est_cr, raw_u = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=True)
         ok, _ = preflight_check_credit(user, model_obj, min_credits=est_cr)
         if ok:
+            in_dm_i2i = _run_safety_check(
+                user, surface="assistant_img2img", stage="media_input",
+                text=prompt, image_refs=[src_url],
+            )
+            if not in_dm_i2i.get("allowed", True):
+                return True
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
             try:
                 data_url, _ = smart_generate_image(endpoint, headers, model_obj["api_model_id"], prompt, "", "1:1", source_media=src_url, strength=0.65)
                 if data_url:
+                    out_dm_i2i = _run_safety_check(
+                        user, surface="assistant_img2img", stage="media_output",
+                        text=prompt, image_refs=[data_url],
+                    )
+                    if not out_dm_i2i.get("allowed", True):
+                        return True
                     m_id, public_url, size = save_media_file_helper(data_url, "image")
                     DB.setdefault("media", {})[m_id] = {
                         "id": m_id, "user": user["username"], "type": "image", "mode": "dm_img2img",
@@ -12653,11 +12725,22 @@ def process_ai_commands_for_chat(content, room_list, user, room_type="dm", targe
         est_cr, raw_u = pricing_engine.calculate_media_charge(model_obj, 1, DB, is_edit=False)
         ok, _ = preflight_check_credit(user, model_obj, min_credits=est_cr)
         if ok:
+            in_dm_img = _run_safety_check(
+                user, surface="media_image", stage="media_input", text=prompt,
+            )
+            if not in_dm_img.get("allowed", True):
+                return True
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             endpoint = model_obj.get("endpoint_override") or DB["settings"].get("image_endpoint", "https://api.venice.ai/api/v1/image/generate")
             try:
                 data_url, _ = smart_generate_image(endpoint, headers, model_obj["api_model_id"], prompt, "", "1:1")
                 if data_url:
+                    out_dm_img = _run_safety_check(
+                        user, surface="media_image", stage="media_output",
+                        text=prompt, image_refs=[data_url],
+                    )
+                    if not out_dm_img.get("allowed", True):
+                        return True
                     m_id, public_url, size = save_media_file_helper(data_url, "image")
                     DB.setdefault("media", {})[m_id] = {
                         "id": m_id, "user": user["username"], "type": "image", "mode": "chat_ai",
@@ -12762,6 +12845,13 @@ def api_dm_img2img():
     if not ok_pf:
         return jsonify({"error": err_pf}), 403
 
+    dm_in_chk = _run_safety_check(
+        user, surface="assistant_img2img", stage="media_input",
+        text=prompt, image_refs=[source_url],
+    )
+    if not dm_in_chk.get("allowed", True):
+        return jsonify({"error": dm_in_chk.get("user_message") or "This image edit violates our safety guidelines."}), 403
+
     api_key = (DB["settings"].get("venice_api_key") or os.getenv("VENICE_API_KEY", "")).strip()
     if not api_key:
         return jsonify({"error": "AI Engine API key is not configured."}), 400
@@ -12775,6 +12865,12 @@ def api_dm_img2img():
         )
         if api_err or not data_url:
             return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
+        dm_out_chk = _run_safety_check(
+            user, surface="assistant_img2img", stage="media_output",
+            text=prompt, image_refs=[data_url],
+        )
+        if not dm_out_chk.get("allowed", True):
+            return jsonify({"error": dm_out_chk.get("user_message") or "The generated image violated our safety guidelines."}), 403
         m_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
         return jsonify({"error": sanitize_user_error(e)}), 500
@@ -13506,26 +13602,38 @@ def api_admin_state():
         _ADMIN_VENICE_BAL_CACHE["val"] = get_venice_api_balance()
         _ADMIN_VENICE_BAL_CACHE["ts"] = now
 
-    pg_connected = False
-    pg_host = ""
-    if DATABASE_URL:
+    pg_targets_status = []
+    connected_hosts = []
+    for t_name, t_dsn in _pg_targets():
+        t_host = ""
         try:
-            pg_host = (urlparse(DATABASE_URL).hostname or "")[:48]
+            t_host = (urlparse(t_dsn).hostname or "")[:48]
         except Exception:
-            pg_host = ""
-        c_chk = get_pg_conn(retries=0)
+            t_host = ""
+        t_ok = False
+        c_chk = get_pg_conn(retries=0, dsn_override=t_dsn, target_name=t_name)
         if c_chk is not None:
-            pg_connected = True
+            t_ok = True
+            if t_host:
+                connected_hosts.append(t_host)
             try:
                 c_chk.close()
             except Exception:
                 pass
+        pg_targets_status.append({
+            "name": t_name,
+            "host": t_host,
+            "connected": t_ok,
+        })
+    pg_connected = any(t["connected"] for t in pg_targets_status)
+    pg_host = ", ".join(connected_hosts) if connected_hosts else (pg_targets_status[0]["host"] if pg_targets_status else "")
 
     return jsonify({
         "ram_usage_mb": get_ram_usage_mb(),
         "ram_limit_mb": 512,
         "pg_connected": pg_connected,
         "pg_host": pg_host,
+        "pg_targets": pg_targets_status,
         "db": safe_db,
         "subscription_plans": DB.get("subscription_plans", []),
         "bank_config": {

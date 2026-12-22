@@ -1064,14 +1064,29 @@
                 document.getElementById("ramBadge").innerText = ADMIN_DATA.ram_usage_mb;
                 const pgBadge = document.getElementById("adminPgBadge");
                 if (pgBadge) {
-                    if (ADMIN_DATA.pg_connected) {
+                    const targets = Array.isArray(ADMIN_DATA.pg_targets) ? ADMIN_DATA.pg_targets : [];
+                    const up = targets.filter(t => t.connected);
+                    const detail = targets.map(t => `${t.name}: ${t.connected ? "OK" : "DOWN"} (${t.host || "unset"})`).join(" | ");
+                    if (up.length >= 2) {
                         pgBadge.className = "px-3 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
-                        pgBadge.innerText = "DB: Neon OK";
+                        pgBadge.innerText = "DB: Dual OK";
+                        pgBadge.title = detail;
+                    } else if (up.length === 1 && up[0].name === "primary") {
+                        pgBadge.className = "px-3 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
+                        pgBadge.innerText = "DB: Primary OK";
+                        pgBadge.title = detail;
+                    } else if (up.length === 1) {
+                        pgBadge.className = "px-3 h-8 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-200 text-xs font-medium flex items-center gap-1.5";
+                        pgBadge.innerText = "DB: Backup OK";
+                        pgBadge.title = detail;
+                    } else if (ADMIN_DATA.pg_connected) {
+                        pgBadge.className = "px-3 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
+                        pgBadge.innerText = "DB: Connected";
                         pgBadge.title = "Connected: " + (ADMIN_DATA.pg_host || "PostgreSQL");
                     } else {
                         pgBadge.className = "px-3 h-8 rounded-full bg-red-500/15 border border-red-500/35 text-red-300 text-xs font-medium flex items-center gap-1.5";
                         pgBadge.innerText = "DB: Ephemeral Disk!";
-                        pgBadge.title = "PostgreSQL not connected! Data will reset on deploy. Check DATABASE_URL.";
+                        pgBadge.title = detail || "PostgreSQL not connected! Data will reset on deploy. Check DATABASE_URL / DATABASE_URL2.";
                     }
                 }
                 const vb = document.getElementById("adminVeniceBalance");
