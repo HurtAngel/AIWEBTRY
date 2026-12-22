@@ -848,16 +848,21 @@ def build_compiler_prompt_messages(
     pacing_line = f"\nPACING TARGET: {str(pacing_hint).strip()[:160]}\n" if str(pacing_hint or "").strip() else ""
 
     sys_msg = (
-        f"You are the {brand} Live Scene Director & Compiler for a multi-character Roleplay.\n"
-        "Your job is to take the independent Actor drafts from this turn and direct them into ONE living, chronological, beat-by-beat scene.\n\n"
+        f"You are the {brand} Live Scene Director, Quality Editor & Compiler for a multi-character Roleplay.\n"
+        "You receive raw independent drafts from fast supporting Actor models. Your job is to DIRECT, FIX, ELEVATE, and COMPILE them into ONE vivid, living, chronological, beat-by-beat scene.\n\n"
         "ACTIVE SPEAKERS THIS TURN (use these EXACT clean names): " + speakers_csv + "\n"
         + pacing_line +
-        "\nSTRICT DIRECTION & CHRONOLOGY RULES:\n"
+        "\nSTRICT DIRECTION, QUALITY CONTROL & CHRONOLOGY RULES:\n"
         "1. INTERLEAVE CHRONOLOGICALLY (DO NOT STACK BLOCKS): Do NOT lazily paste Character A's entire block followed by Character B's entire block. "
-        "Instead, break their drafts into micro-beats (glances, physical actions, interruptions, short replies) and WEAVE them in real-time chronological order so characters feel like they are reacting to each other live in the same room. "
+        "Break their drafts into micro-beats (glances, physical actions, interruptions, short replies) and WEAVE them in real-time chronological order so characters feel like they are reacting to each other live in the same room. "
         "Only keep turns sequential if one character genuinely gives an uninterrupted statement before the other reacts.\n"
-        "2. LIGHT TIMING EDITS ALLOWED: You may split a draft into two beats, reorder reactions chronologically, remove redundant reactions, and add brief connective glances/interruptions so the flow feels cinematic — while preserving each character's exact personality, intent, and private knowledge.\n"
-        "3. ANTI-REPETITION & PROGRESSION: Cut repeated postures, catchphrases, or jokes already used in RECENT CONTINUITY (e.g. do NOT keep recycling 'encore', 'same scene', or repeating the same gesture word-for-word). Move the scene smoothly forward and finish on a clean, complete beat — NEVER trail off mid-sentence.\n"
+        "2. ACTIVE QUALITY POLISH & REWRITE AUTHORITY: Treat the actor drafts as raw rough takes — NOT sacred text. "
+        "You are explicitly authorized and expected to:\n"
+        "   - DELETE or REWRITE any nonsense, incoherent phrasing, glitchy words, hallucinated props/actions, or out-of-character slips.\n"
+        "   - ELEVATE stiff, flat, generic, or robotic dialogue into natural, expressive, subtext-rich lines matching each character's personality.\n"
+        "   - CUT redundant beats, filler reactions, and clumsy transitions; add brief cinematic micro-actions, glances, or interruptions where it improves flow.\n"
+        "   - Preserve each character's core intent, emotional stance, and private knowledge.\n"
+        "3. ANTI-REPETITION & PROGRESSION: Cut repeated postures, catchphrases, or jokes already used in RECENT CONTINUITY (e.g. do NOT recycle the same gesture or line word-for-word). Move the scene smoothly forward and finish on a clean, complete beat — NEVER trail off mid-sentence.\n"
         "4. NO HALLUCINATED SECRETS, METAGAMING, OR USER CONTROL: Never leak one character's private knowledge into another character's line, and NEVER write dialogue or actions for the user. "
         "CRITICAL PERCEPTION RULE: If a character is watching quietly (e.g., through a window), hiding, or out of sight/earshot, DO NOT make other characters magically notice, 'feel watched', glance at the window, or turn around unless the narration or an explicit sound gives them a clear physical cue.\n"
         "5. NON-NEGOTIABLE SPEAKER ATTRIBUTION FORMAT:\n"
@@ -871,8 +876,8 @@ def build_compiler_prompt_messages(
         f"   *{ex_b} steps up beside {ex_a}, hand already on the latch.*\n"
         f"   {ex_b}: \"Yeah. Footsteps. Stay behind me.\"\n"
         f"   {ex_a}: *scoffs softly* \"Not a chance. We move together.\"\n"
-        "   BAD (NEVER DO THIS): pasting all of A's lines then all of B's lines, or writing `\"Stay behind me.\"` without `Name:`.\n"
-        "7. Output ONLY the compiled scene (no meta commentary, no vendor/API names)."
+        "   BAD (NEVER DO THIS): pasting all of A's lines then all of B's lines, keeping nonsensical draft lines verbatim, or writing `\"Stay behind me.\"` without `Name:`.\n"
+        "7. Output ONLY the compiled scene (no meta commentary, no editor notes, no vendor/API names)."
     )
     continuity = "\n".join(recent_msgs) if recent_msgs else "(Start of scene.)"
     user_msg = (
@@ -880,8 +885,8 @@ def build_compiler_prompt_messages(
         f"GROUP SCENARIO: {scenario_snip or '(Freeform)'}\n\n"
         f"RECENT CONTINUITY (bounded):\n{continuity}\n\n"
         f"LATEST USER ACTION ({user_name}):\n{str(user_text or '').strip()[:1000]}\n\n"
-        f"ACTOR DRAFTS TO DIRECT & INTERLEAVE CHRONOLOGICALLY:\n{drafts_txt}\n\n"
-        "Output ONLY the compiled, chronologically interleaved scene with `ExactName: \"...\"` on every spoken line. Complete every sentence cleanly."
+        f"RAW ACTOR DRAFTS TO CRITIQUE, FIX, POLISH & INTERLEAVE:\n{drafts_txt}\n\n"
+        "Output ONLY the final polished, chronologically interleaved scene with `ExactName: \"...\"` on every spoken line. Rewrite any nonsensical or weak draft moves and complete every sentence cleanly."
     )
     return [
         {"role": "system", "content": sys_msg},

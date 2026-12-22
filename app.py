@@ -51,6 +51,7 @@ DB_FILE = os.getenv("AETHEL_DB_FILE", "").strip() or os.path.join(BASE_DIR, "db.
 LEGACY_MEDIA_DIR = os.path.join(BASE_DIR, "static", "media")
 MEDIA_DIR = os.path.join(BASE_DIR, "private_media")
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_URL2 = os.getenv("DATABASE_URL2", "").strip()
 os.makedirs(MEDIA_DIR, exist_ok=True)
 if os.path.exists(LEGACY_MEDIA_DIR):
     for _fn in os.listdir(LEGACY_MEDIA_DIR):
@@ -324,10 +325,45 @@ def sync_disk_media_to_db():
 
 
 _pg_initialized = False
+_pg_initialized_map = {}
 _pg_last_updated_at = None
 _pg_last_sync_check_at = 0.0
 _pg_effective_dsn = None
+_pg_effective_dsn_map = {}
 _PG_SYNC_MIN_INTERVAL = 5.0
+
+
+def _normalize_pg_dsn(dsn):
+    raw = str(dsn or "").strip()
+    if not raw:
+        return ""
+    try:
+        p = urlparse(raw)
+        host = (p.hostname or "").lower()
+        if host and host not in ("localhost", "127.0.0.1", "::1"):
+            qs = parse_qs(p.query, keep_blank_values=True)
+            if "sslmode" not in qs:
+                qs["sslmode"] = ["require"]
+                return urlunparse((p.scheme, p.netloc, p.path, p.params, urlencode(qs, doseq=True), p.fragment))
+    except Exception:
+        pass
+    return raw
+
+
+def _pg_targets():
+    """Return ordered list of (target_name, dsn) for all unique configured Postgres URLs."""
+    out = []
+    seen = set()
+    for name, raw in (("primary", DATABASE_URL), ("secondary", DATABASE_URL2)):
+        norm = _normalize_pg_dsn(raw)
+        if not norm:
+            continue
+        key = _strip_channel_binding(norm)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((name, norm))
+    return out
 
 
 def _strip_channel_binding(dsn):
@@ -368,34 +404,49 @@ def _decode_pg_state(raw_text):
     return json.loads(txt)
 
 
-def get_pg_conn(retries=2):
-    global _pg_initialized, _pg_effective_dsn
-    if not DATABASE_URL or psycopg2 is None:
+def _init_pg_schema(conn, target_name):
+    global _pg_initialized
+    if _pg_initialized_map.get(target_name):
+        return
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS app_state (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS media_blobs (
+                filename TEXT PRIMARY KEY,
+                mime_type TEXT NOT NULL,
+                data BYTEA NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+    conn.commit()
+    _pg_initialized_map[target_name] = True
+    if target_name == "primary":
+        _pg_initialized = True
+
+
+def get_pg_conn(retries=2, dsn_override=None, target_name="primary"):
+    global _pg_effective_dsn
+    if psycopg2 is None:
         return None
-    dsn = _pg_effective_dsn or DATABASE_URL
+    base_dsn = _normalize_pg_dsn(dsn_override if dsn_override is not None else DATABASE_URL)
+    if not base_dsn:
+        return None
+    dsn = _pg_effective_dsn_map.get(target_name) or (
+        _pg_effective_dsn if target_name == "primary" else None
+    ) or base_dsn
     for attempt in range(retries + 1):
         try:
             conn = psycopg2.connect(dsn, connect_timeout=10)
-            _pg_effective_dsn = dsn
-            if not _pg_initialized:
-                with conn.cursor() as cur:
-                    cur.execute("""
-                        CREATE TABLE IF NOT EXISTS app_state (
-                            id TEXT PRIMARY KEY,
-                            data TEXT NOT NULL,
-                            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                        );
-                    """)
-                    cur.execute("""
-                        CREATE TABLE IF NOT EXISTS media_blobs (
-                            filename TEXT PRIMARY KEY,
-                            mime_type TEXT NOT NULL,
-                            data BYTEA NOT NULL,
-                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                        );
-                    """)
-                conn.commit()
-                _pg_initialized = True
+            _pg_effective_dsn_map[target_name] = dsn
+            if target_name == "primary":
+                _pg_effective_dsn = dsn
+            _init_pg_schema(conn, target_name)
             return conn
         except Exception as e:
             err_low = str(e).lower()
@@ -403,74 +454,103 @@ def get_pg_conn(retries=2):
             if stripped != dsn and ("channel_binding" in err_low or "channel binding" in err_low or "scram" in err_low):
                 try:
                     conn = psycopg2.connect(stripped, connect_timeout=10)
-                    _pg_effective_dsn = stripped
+                    _pg_effective_dsn_map[target_name] = stripped
+                    if target_name == "primary":
+                        _pg_effective_dsn = stripped
                     dsn = stripped
-                    if not _pg_initialized:
-                        with conn.cursor() as cur:
-                            cur.execute("""
-                                CREATE TABLE IF NOT EXISTS app_state (
-                                    id TEXT PRIMARY KEY,
-                                    data TEXT NOT NULL,
-                                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                                );
-                            """)
-                            cur.execute("""
-                                CREATE TABLE IF NOT EXISTS media_blobs (
-                                    filename TEXT PRIMARY KEY,
-                                    mime_type TEXT NOT NULL,
-                                    data BYTEA NOT NULL,
-                                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                                );
-                            """)
-                        conn.commit()
-                        _pg_initialized = True
+                    _init_pg_schema(conn, target_name)
                     return conn
                 except Exception as e2:
-                    print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e2}")
+                    print(f"[PG:{target_name} BAĞLANTI HATASI ({attempt+1})]: {e2}")
             else:
-                print(f"[PG BAĞLANTI HATASI ({attempt+1})]: {e}")
+                print(f"[PG:{target_name} BAĞLANTI HATASI ({attempt+1})]: {e}")
             if attempt < retries:
                 time.sleep(1.0)
     return None
 
 
-def save_media_blob_to_pg(filename, mime_type, raw_bytes):
-    conn = get_pg_conn(retries=1)
+def _write_app_state_to_target(target_name, dsn, pg_payload, retries=1):
+    conn = get_pg_conn(retries=retries, dsn_override=dsn, target_name=target_name)
     if not conn:
-        return
+        return False, None
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO media_blobs (filename, mime_type, data)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (filename) DO UPDATE SET
-                    mime_type = EXCLUDED.mime_type,
-                    data = EXCLUDED.data;
+                INSERT INTO app_state (id, data, updated_at)
+                VALUES ('main', %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (id) DO UPDATE SET
+                    data = EXCLUDED.data,
+                    updated_at = CURRENT_TIMESTAMP
+                RETURNING updated_at;
                 """,
-                (filename, mime_type, psycopg2.Binary(raw_bytes))
+                (pg_payload,)
             )
+            r = cur.fetchone()
+            ts = r[0] if r else None
         conn.commit()
+        return True, ts
     except Exception as e:
-        print(f"[PG MEDIA KAYIT HATASI]: {e}")
+        print(f"[PG:{target_name} DB KAYIT HATASI]: {e}")
+        return False, None
     finally:
         conn.close()
+
+
+def _mirror_app_state_to_secondary(pg_payload):
+    if not DATABASE_URL2 or psycopg2 is None:
+        return False
+    targets = dict(_pg_targets())
+    sec_dsn = targets.get("secondary")
+    if not sec_dsn:
+        return False
+    ok, _ = _write_app_state_to_target("secondary", sec_dsn, pg_payload, retries=1)
+    return ok
+
+
+def save_media_blob_to_pg(filename, mime_type, raw_bytes):
+    targets = _pg_targets()
+    if not targets:
+        return
+    for target_name, dsn in targets:
+        conn = get_pg_conn(retries=1, dsn_override=dsn, target_name=target_name)
+        if not conn:
+            continue
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO media_blobs (filename, mime_type, data)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (filename) DO UPDATE SET
+                        mime_type = EXCLUDED.mime_type,
+                        data = EXCLUDED.data;
+                    """,
+                    (filename, mime_type, psycopg2.Binary(raw_bytes))
+                )
+            conn.commit()
+        except Exception as e:
+            print(f"[PG:{target_name} MEDIA KAYIT HATASI]: {e}")
+        finally:
+            conn.close()
 
 
 def get_media_blob_from_pg(filename):
-    conn = get_pg_conn(retries=1)
-    if not conn:
-        return None, None
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT mime_type, data FROM media_blobs WHERE filename = %s;", (filename,))
-            row = cur.fetchone()
-            if row:
-                return row[0], bytes(row[1])
-    except Exception as e:
-        print(f"[PG MEDIA OKUMA HATASI]: {e}")
-    finally:
-        conn.close()
+    targets = _pg_targets()
+    for target_name, dsn in targets:
+        conn = get_pg_conn(retries=1, dsn_override=dsn, target_name=target_name)
+        if not conn:
+            continue
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT mime_type, data FROM media_blobs WHERE filename = %s;", (filename,))
+                row = cur.fetchone()
+                if row:
+                    return row[0], bytes(row[1])
+        except Exception as e:
+            print(f"[PG:{target_name} MEDIA OKUMA HATASI]: {e}")
+        finally:
+            conn.close()
     return None, None
 
 
@@ -485,31 +565,15 @@ def save_db_unlocked():
     except Exception as e:
         print(f"[DB KAYIT HATASI]: {e}")
 
-    conn = get_pg_conn(retries=1)
-    if conn:
-        try:
-            pg_payload = _encode_pg_state(compact_str)
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO app_state (id, data, updated_at)
-                    VALUES ('main', %s, CURRENT_TIMESTAMP)
-                    ON CONFLICT (id) DO UPDATE SET
-                        data = EXCLUDED.data,
-                        updated_at = CURRENT_TIMESTAMP
-                    RETURNING updated_at;
-                    """,
-                    (pg_payload,)
-                )
-                r = cur.fetchone()
-                if r:
-                    _pg_last_updated_at = r[0]
-                    _pg_last_sync_check_at = time.time()
-            conn.commit()
-        except Exception as e:
-            print(f"[PG DB KAYIT HATASI]: {e}")
-        finally:
-            conn.close()
+    targets = _pg_targets()
+    if not targets:
+        return
+    pg_payload = _encode_pg_state(compact_str)
+    for target_name, dsn in targets:
+        ok, ts = _write_app_state_to_target(target_name, dsn, pg_payload, retries=1)
+        if ok and target_name == "primary" and ts is not None:
+            _pg_last_updated_at = ts
+            _pg_last_sync_check_at = time.time()
 
 
 def save_db():
@@ -519,31 +583,34 @@ def save_db():
 
 def sync_db_from_pg_if_stale(force=False):
     global DB, _pg_last_updated_at, _pg_last_sync_check_at
-    if not DATABASE_URL or psycopg2 is None:
+    targets = _pg_targets()
+    if not targets or psycopg2 is None:
         return
     now = time.time()
     if not force and (now - _pg_last_sync_check_at) < _PG_SYNC_MIN_INTERVAL:
         return
     _pg_last_sync_check_at = now
-    conn = get_pg_conn(retries=0)
-    if not conn:
-        return
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT updated_at FROM app_state WHERE id = 'main';")
-            row = cur.fetchone()
-            if row and row[0] and (_pg_last_updated_at is None or row[0] > _pg_last_updated_at):
-                cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
-                full_row = cur.fetchone()
-                if full_row and full_row[0]:
-                    decoded = _decode_pg_state(full_row[0])
-                    with db_lock:
-                        DB = ensure_db_compatibility(decoded)
-                        _pg_last_updated_at = full_row[1]
-    except Exception as e:
-        print(f"[PG SYNC HATASI]: {e}")
-    finally:
-        conn.close()
+    for target_name, dsn in targets:
+        conn = get_pg_conn(retries=0, dsn_override=dsn, target_name=target_name)
+        if not conn:
+            continue
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT updated_at FROM app_state WHERE id = 'main';")
+                row = cur.fetchone()
+                if row and row[0] and (_pg_last_updated_at is None or row[0] > _pg_last_updated_at):
+                    cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
+                    full_row = cur.fetchone()
+                    if full_row and full_row[0]:
+                        decoded = _decode_pg_state(full_row[0])
+                        with db_lock:
+                            DB = ensure_db_compatibility(decoded)
+                            _pg_last_updated_at = full_row[1]
+            return
+        except Exception as e:
+            print(f"[PG:{target_name} SYNC HATASI]: {e}")
+        finally:
+            conn.close()
 
 
 @app.before_request
@@ -552,13 +619,107 @@ def before_request_sync_pg():
         sync_db_from_pg_if_stale()
 
 
+def _backfill_secondary_db_worker():
+    """
+    One-time startup migration helper (runs in background thread when both DATABASE_URL and DATABASE_URL2 are configured):
+    - Copies app_state['main'] from primary -> secondary if secondary doesn't have it yet.
+    - Copies any media_blobs rows missing from secondary, one blob at a time to stay within 512MB RAM.
+    """
+    targets = dict(_pg_targets())
+    p_dsn = targets.get("primary")
+    s_dsn = targets.get("secondary")
+    if not p_dsn or not s_dsn or psycopg2 is None:
+        return
+
+    p_conn = get_pg_conn(retries=1, dsn_override=p_dsn, target_name="primary")
+    s_conn = get_pg_conn(retries=1, dsn_override=s_dsn, target_name="secondary")
+    if not p_conn or not s_conn:
+        if p_conn:
+            p_conn.close()
+        if s_conn:
+            s_conn.close()
+        return
+
+    try:
+        # 1. Ensure app_state['main'] exists in secondary
+        with s_conn.cursor() as s_cur:
+            s_cur.execute("SELECT 1 FROM app_state WHERE id = 'main';")
+            sec_has_state = s_cur.fetchone() is not None
+        if not sec_has_state:
+            with p_conn.cursor() as p_cur:
+                p_cur.execute("SELECT data FROM app_state WHERE id = 'main';")
+                p_row = p_cur.fetchone()
+            if p_row and p_row[0]:
+                with s_conn.cursor() as s_cur:
+                    s_cur.execute(
+                        """
+                        INSERT INTO app_state (id, data, updated_at)
+                        VALUES ('main', %s, CURRENT_TIMESTAMP)
+                        ON CONFLICT (id) DO NOTHING;
+                        """,
+                        (p_row[0],)
+                    )
+                s_conn.commit()
+                print("[PG BACKFILL] app_state copied primary -> secondary")
+
+        # 2. Copy missing media_blobs from primary -> secondary
+        with p_conn.cursor() as p_cur:
+            p_cur.execute("SELECT filename FROM media_blobs;")
+            p_files = {r[0] for r in (p_cur.fetchall() or []) if r and r[0]}
+        with s_conn.cursor() as s_cur:
+            s_cur.execute("SELECT filename FROM media_blobs;")
+            s_files = {r[0] for r in (s_cur.fetchall() or []) if r and r[0]}
+        missing = sorted(p_files - s_files)
+        if missing:
+            copied = 0
+            for fname in missing:
+                try:
+                    with p_conn.cursor() as p_cur:
+                        p_cur.execute("SELECT mime_type, data FROM media_blobs WHERE filename = %s;", (fname,))
+                        blob = p_cur.fetchone()
+                    if not blob:
+                        continue
+                    with s_conn.cursor() as s_cur:
+                        s_cur.execute(
+                            """
+                            INSERT INTO media_blobs (filename, mime_type, data)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (filename) DO NOTHING;
+                            """,
+                            (fname, blob[0], psycopg2.Binary(bytes(blob[1])))
+                        )
+                    s_conn.commit()
+                    copied += 1
+                except Exception as e_blob:
+                    try:
+                        s_conn.rollback()
+                    except Exception:
+                        pass
+                    print(f"[PG BACKFILL BLOB HATA] {fname}: {e_blob}")
+            print(f"[PG BACKFILL] media_blobs synced primary -> secondary: {copied}/{len(missing)}")
+    except Exception as e:
+        print(f"[PG BACKFILL HATA]: {e}")
+    finally:
+        try:
+            p_conn.close()
+        except Exception:
+            pass
+        try:
+            s_conn.close()
+        except Exception:
+            pass
+
+
 def load_db():
     global DB, _pg_last_updated_at, _pg_last_sync_check_at
     with db_lock:
         loaded_from_pg = False
         pg_row_missing = False
-        conn = get_pg_conn(retries=2)
-        if conn:
+        targets = _pg_targets()
+        for target_name, dsn in targets:
+            conn = get_pg_conn(retries=2, dsn_override=dsn, target_name=target_name)
+            if not conn:
+                continue
             try:
                 with conn.cursor() as cur:
                     cur.execute("SELECT data, updated_at FROM app_state WHERE id = 'main';")
@@ -569,10 +730,11 @@ def load_db():
                         _pg_last_updated_at = row[1]
                         _pg_last_sync_check_at = time.time()
                         loaded_from_pg = True
+                        break
                     else:
                         pg_row_missing = True
             except Exception as e:
-                print(f"[PG DB YÜKLEME HATASI]: {e}")
+                print(f"[PG:{target_name} DB YÜKLEME HATASI]: {e}")
             finally:
                 conn.close()
 
@@ -585,8 +747,11 @@ def load_db():
                 print(f"[DB YÜKLEME HATASI]: {e}")
 
         recovered = sync_disk_media_to_db()
-        if recovered or pg_row_missing or (not DATABASE_URL and not os.path.exists(DB_FILE)):
+        if recovered or pg_row_missing or (not targets and not os.path.exists(DB_FILE)):
             save_db_unlocked()
+
+    if len(_pg_targets()) >= 2:
+        threading.Thread(target=_backfill_secondary_db_worker, daemon=True).start()
 
 
 load_db()
@@ -672,6 +837,8 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
             "credits_charged": amount,
             "raw_usd_cost": round(raw_usd_val, 6)
         }
+        if isinstance(log_entry.get("breakdown"), dict):
+            entry["breakdown"] = log_entry["breakdown"]
 
     def _apply_user_charge(u):
         is_admin = (u.get("role") == "admin")
@@ -699,9 +866,12 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
         return True, None, actual_charged, new_bal
 
     with db_lock:
-        # Attempt PostgreSQL row-level transaction (SELECT ... FOR UPDATE)
-        conn = get_pg_conn(retries=1)
-        if conn:
+        # Attempt PostgreSQL row-level transaction (SELECT ... FOR UPDATE) with dual-write & failover
+        targets = _pg_targets()
+        for target_name, dsn in targets:
+            conn = get_pg_conn(retries=1, dsn_override=dsn, target_name=target_name)
+            if not conn:
+                continue
             try:
                 with conn.cursor() as cur:
                     cur.execute("SELECT data FROM app_state WHERE id = 'main' FOR UPDATE;")
@@ -747,9 +917,13 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                         (pg_payload,)
                     )
                     r = cur.fetchone()
-                    if r:
+                    if r and target_name == "primary":
                         _pg_last_updated_at = r[0]
                 conn.commit()
+                # Dual-write committed state to every other configured DB target (e.g. DATABASE_URL2)
+                for other_name, other_dsn in targets:
+                    if other_name != target_name:
+                        _write_app_state_to_target(other_name, other_dsn, pg_payload, retries=1)
                 try:
                     tmp_file = DB_FILE + ".tmp"
                     with open(tmp_file, "w", encoding="utf-8") as f:
@@ -763,7 +937,7 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
                     conn.rollback()
                 except Exception:
                     pass
-                print(f"[ATOMIC PG CHARGE FALLBACK]: {e}")
+                print(f"[ATOMIC PG:{target_name} CHARGE FALLBACK]: {e}")
             finally:
                 conn.close()
 
@@ -2295,14 +2469,41 @@ def compress_chat_memory_if_needed(chat, force=False, keep_recent_override=None,
             "Lütfen güncellenmiş, birleştirilmiş yeni hafıza özetini yaz:"
         )
 
-    summarizer_model = DB["settings"].get("summarizer_model_id", "venice-uncensored")
+    if is_group:
+        draft_m = _resolve_group_rp_draft_model()
+        summarizer_model_id = draft_m["api_model_id"] if draft_m else DB["settings"].get("summarizer_model_id", "venice-uncensored")
+        sum_endpoint = draft_m.get("endpoint_override", "") if draft_m else ""
+        sum_max_tok = 1100 if _model_supports_reasoning(draft_m) else 600
+    else:
+        draft_m = None
+        summarizer_model_id = DB["settings"].get("summarizer_model_id", "venice-uncensored")
+        sum_endpoint = ""
+        sum_max_tok = 600
     prompt_messages = [
         {"role": "system", "content": summarizer_prompt},
         {"role": "user", "content": user_sum_content},
     ]
 
     try:
-        new_summary = call_llm_api(prompt_messages, summarizer_model, temperature=0.4, max_tokens=600)
+        new_summary, sum_usage = call_llm_api_with_usage(
+            prompt_messages, summarizer_model_id,
+            endpoint_override=sum_endpoint,
+            temperature=0.4,
+            max_tokens=sum_max_tok,
+        )
+        if is_group and chat.get("user") and (sum_usage or draft_m):
+            bill_m = draft_m or {"name": summarizer_model_id, "api_model_id": summarizer_model_id, "cost": 1}
+            s_in = int((sum_usage or {}).get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_messages))
+            s_out = int((sum_usage or {}).get("completion_tokens") or pricing_engine.estimate_tokens(new_summary or ""))
+            s_cr, s_usd = pricing_engine.calculate_token_charge(bill_m, s_in, s_out, DB)
+            atomic_charge_credits(chat["user"], max(1, int(s_cr or 0)), log_entry={
+                "model": bill_m.get("name") or summarizer_model_id,
+                "api_model_id": bill_m.get("api_model_id") or summarizer_model_id,
+                "action": "rp_group_memory",
+                "input_tokens": s_in,
+                "output_tokens": s_out,
+                "raw_usd_cost": round(float(s_usd or 0.0), 6),
+            })
         if (new_summary or "").strip():
             chat["memory_summary"] = new_summary.strip()
             chat["memory_summarized_count"] = cut_idx
@@ -3520,6 +3721,49 @@ def _pick_group_fallback_model(exclude_model_obj=None):
     return cands[0] if cands else None
 
 
+GROUP_RP_DRAFT_MODEL_ID = "olafangensan-glm-4.7-flash-heretic"
+
+
+def _resolve_group_rp_draft_model(fallback_model_obj=None):
+    """
+    Resolve the automatic low-cost draft/control model for Group RP
+    (`olafangensan-glm-4.7-flash-heretic` — Actors, Planner, Off-screen sim, Group memory summary).
+    The user's selected model in `rpModelSelect` remains the Scene Compiler & Continuation polisher.
+    """
+    models = [m for m in DB.get("models", []) if isinstance(m, dict) and m.get("type") == "chat"]
+    target_low = GROUP_RP_DRAFT_MODEL_ID.lower()
+    # 1. Exact api_model_id match (prefer active)
+    exact_active = next((m for m in models if str(m.get("api_model_id") or "").strip().lower() == target_low and m.get("active", True)), None)
+    if exact_active:
+        return exact_active
+    exact_any = next((m for m in models if str(m.get("api_model_id") or "").strip().lower() == target_low), None)
+    if exact_any:
+        return exact_any
+    # 2. Substring match on api_model_id / name (prefer active)
+    sub_active = next((
+        m for m in models
+        if m.get("active", True) and (
+            "glm-4.7-flash" in str(m.get("api_model_id") or "").lower()
+            or "glm-4.7 flash" in str(m.get("name") or "").lower()
+            or "glm 4.7 flash" in str(m.get("name") or "").lower()
+        )
+    ), None)
+    if sub_active:
+        return sub_active
+    sub_any = next((
+        m for m in models
+        if (
+            "glm-4.7-flash" in str(m.get("api_model_id") or "").lower()
+            or "glm-4.7 flash" in str(m.get("name") or "").lower()
+            or "glm 4.7 flash" in str(m.get("name") or "").lower()
+        )
+    ), None)
+    if sub_any:
+        return sub_any
+    # 3. Safe fallback to the user's selected model so turns never break if DB has not synced GLM yet
+    return fallback_model_obj
+
+
 def _model_supports_reasoning(model_obj):
     """Detect reasoning models purely to add max_tokens headroom (never sends Venice reasoning API params)."""
     if not isinstance(model_obj, dict):
@@ -3532,7 +3776,7 @@ def _model_supports_reasoning(model_obj):
     hay = f"{model_obj.get('api_model_id') or ''} {model_obj.get('name') or ''}".lower()
     return any(tok in hay for tok in (
         "deepseek-r1", "-r1", "qwq", "reasoning", "thinking", "o1-", "o3-", "o4-",
-        "gemini-2.5-pro", "qwen3", "kimi-k2", "glm-4.6", "glm-5",
+        "gemini-2.5-pro", "qwen3", "kimi-k2", "glm-4.6", "glm-4.7", "glm-5",
     ))
 
 
@@ -3554,12 +3798,12 @@ def _run_group_rp_turn_sse(
     pop_user_on_fail=False,
 ):
     """
-    Shared Map-Reduce SSE generator for Group RP:
-    1) Calls selected present Actors in parallel (with per-actor fallback, anti-repetition penalties & error isolation).
-    2) Skips planner & Compiler when only 1 actor responds (or whisper mode).
-    3) Compiles 2+ drafts via a stateless, strictly bounded, Fog-of-War safe Compiler prompt.
+    Shared Hybrid Map-Reduce SSE generator for Group RP:
+    1) Automatically routes Planner & Actors to `olafangensan-glm-4.7-flash-heretic` (cheap & fast).
+    2) Uses the user's selected model (`model_obj`) as the Scene Compiler / Quality Editor & Continuation polisher.
+    3) Rewrites/elevates weak or nonsensical draft lines via the upgraded Compiler prompt.
     4) Seamlessly auto-continues outputs cut off by finish_reason='length' / EOF / heuristic truncation.
-    5) Tracks swipe_meta and turns_since_spoke rotation; respects stop_event without emitting fallback drafts.
+    5) Tracks EVERY attempt's token usage (including retries & mid-stream collapse) and bills each call at its actual model rate.
     """
     uname_snap = user["username"]
     is_admin_snap = (user.get("role") == "admin")
@@ -3571,6 +3815,12 @@ def _run_group_rp_turn_sse(
     visible_to = [whisper_to] if whisper_to else group_rp_engine.get_present_ids_at_location(chat, user_loc)
     display_map = group_rp_engine.get_character_display_names(chat, chars_by_id)
     alias_map = group_rp_engine.get_speaker_alias_map(chat, chars_by_id)
+
+    draft_model = _resolve_group_rp_draft_model(fallback_model_obj=model_obj) or model_obj
+    draft_is_distinct = (
+        str(draft_model.get("api_model_id") or "").strip().lower()
+        != str(model_obj.get("api_model_id") or "").strip().lower()
+    )
 
     # Exclude the old trailing assistant message BEFORE checking is_continue_turn or selecting actors during regen
     prompt_chat = chat
@@ -3603,17 +3853,18 @@ def _run_group_rp_turn_sse(
 
     try:
         model_is_reasoning = _model_supports_reasoning(model_obj)
+        draft_is_reasoning = _model_supports_reasoning(draft_model)
         need_planner = (len(actor_ids) >= 2 and not whisper_to)
         if need_planner:
             yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': 'Planning scene pacing...'}, ensure_ascii=False)}\n\n"
             pacing_plan = group_rp_engine.plan_group_reply_budget(
                 user, prompt_chat, user_text, len(actor_ids),
-                call_llm_api_with_usage, model_obj,
+                call_llm_api_with_usage, draft_model,
                 is_continue=is_continue_turn,
-                supports_reasoning=model_is_reasoning,
+                supports_reasoning=draft_is_reasoning,
             )
         else:
-            r_pad = 450 if model_is_reasoning else 0
+            r_pad = 450 if draft_is_reasoning else 0
             pacing_plan = {
                 "pace": "direct",
                 "actor_max_tokens": min(1450, (540 if is_continue_turn else 480) + r_pad),
@@ -3622,8 +3873,11 @@ def _run_group_rp_turn_sse(
                 "usage": {},
             }
 
-        actor_max_tokens = int(pacing_plan.get("actor_max_tokens") or (900 if model_is_reasoning else 460))
-        compiler_max_tokens = int(pacing_plan.get("compiler_max_tokens") or min(4096, max(1300, 440 * len(actor_ids) + 400 + (850 if model_is_reasoning else 0))))
+        actor_max_tokens = int(pacing_plan.get("actor_max_tokens") or (910 if draft_is_reasoning else 460))
+        comp_base_tok = int(pacing_plan.get("compiler_max_tokens") or max(1300, 440 * len(actor_ids) + 400))
+        if model_is_reasoning and not draft_is_reasoning:
+            comp_base_tok += 850
+        compiler_max_tokens = min(4096, max(1000, comp_base_tok))
         pacing_note = str(pacing_plan.get("note") or "").strip()
         p_usage = pacing_plan.get("usage") or {}
         planner_in = int(p_usage.get("prompt_tokens") or 0)
@@ -3633,17 +3887,41 @@ def _run_group_rp_turn_sse(
         total_out = 0
         total_credits = 0
         total_raw_usd = 0.0
+        breakdown = {
+            "draft_model": str(draft_model.get("api_model_id") or ""),
+            "compiler_model": str(model_obj.get("api_model_id") or ""),
+            "planner": {"in": 0, "out": 0, "usd": 0.0, "credits": 0},
+            "actors": {"in": 0, "out": 0, "usd": 0.0, "credits": 0},
+            "compiler": {"in": 0, "out": 0, "usd": 0.0, "credits": 0},
+            "continue": {"in": 0, "out": 0, "usd": 0.0, "credits": 0},
+        }
+
+        def _charge_bucket(bucket_name, m_used, in_tok, out_tok):
+            nonlocal total_in, total_out, total_credits, total_raw_usd
+            in_v = max(0, int(in_tok or 0))
+            out_v = max(0, int(out_tok or 0))
+            if not (in_v or out_v):
+                return
+            c_cr, r_usd = pricing_engine.calculate_token_charge(m_used or model_obj, in_v, out_v, DB)
+            c_cr = int(c_cr or 0)
+            r_usd = float(r_usd or 0.0)
+            total_in += in_v
+            total_out += out_v
+            total_credits += c_cr
+            total_raw_usd += r_usd
+            b = breakdown[bucket_name]
+            b["in"] += in_v
+            b["out"] += out_v
+            b["usd"] = round(b["usd"] + r_usd, 6)
+            b["credits"] += c_cr
+
         if planner_in or planner_out:
-            total_in += planner_in
-            total_out += planner_out
-            p_cr, p_usd = pricing_engine.calculate_token_charge(model_obj, planner_in, planner_out, DB)
-            total_credits += int(p_cr or 0)
-            total_raw_usd += float(p_usd or 0.0)
+            _charge_bucket("planner", draft_model, planner_in, planner_out)
 
         actor_names = [display_map.get(cid) or str((states.get(cid) or {}).get("name") or chars_by_id[cid].get("name") or cid) for cid in actor_ids]
         actor_label = ", ".join(actor_names)
         pace_label = str(pacing_plan.get("pace") or "normal")
-        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Actors responding ({actor_label}) • {pace_label} pace...'}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat['id'], 'status': f'Drafting ({actor_label}) • {pace_label} pace...'}, ensure_ascii=False)}\n\n"
 
         # Trusted reference text for collapse detection (never includes raw untrusted drafts)
         ref_parts = [str(user_text or ""), str(chat.get("group_scenario") or "")]
@@ -3672,7 +3950,7 @@ def _run_group_rp_turn_sse(
             "min_p": 0.05,
         }
 
-        # Build isolated prompts before spawning threads
+        # Build isolated prompts before spawning threads; Actors default automatically to draft_model (GLM 4.7 Flash)
         actor_jobs = []
         for cid in actor_ids:
             ch = chars_by_id[cid]
@@ -3681,7 +3959,7 @@ def _run_group_rp_turn_sse(
             actor_model = (
                 next((m for m in DB.get("models", []) if m.get("id") == per_model_id and m.get("type") == "chat"), None)
                 if per_model_id else None
-            ) or model_obj
+            ) or draft_model
             is_req = (cid in required_ids)
             a_msgs = group_rp_engine.build_group_actor_prompt_messages(
                 user, ch, prompt_chat,
@@ -3718,9 +3996,14 @@ def _run_group_rp_turn_sse(
             fb_temp = min(0.62, actor_temp)
             own_names = [raw_nm_j, disp_nm_j]
             other_names = _other_char_names_for(cid_j)
-            m_pad = 450 if (_model_supports_reasoning(m_j) and not model_is_reasoning) else 0
+            m_pad = 450 if (_model_supports_reasoning(m_j) and not draft_is_reasoning) else 0
             eff_actor_tok = min(1500, actor_max_tokens + m_pad)
             best_partial = None
+            spent_usages = []
+
+            def _record_usage(used_m_ref, u_dict):
+                if isinstance(u_dict, dict) and (u_dict.get("prompt_tokens") or u_dict.get("completion_tokens")):
+                    spent_usages.append((used_m_ref, dict(u_dict)))
 
             def _eval_attempt(model_try, temp_try, tok_try):
                 a_meta = {}
@@ -3731,9 +4014,11 @@ def _run_group_rp_turn_sse(
                     extra_params=actor_extra,
                     meta_out=a_meta,
                 )
+                eff_m = used_m_j or model_try
+                _record_usage(eff_m, usage_j)
                 clean_d = sanitize_model_leak(strip_thinking_tags(draft_txt or "")).strip()
                 if not is_req_j and group_rp_engine.is_actor_pass_response(clean_d):
-                    return "pass", {"ok": True, "passed": True, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j, "draft": "", "usage": usage_j or {}, "model": used_m_j or model_try, "finish_reason": a_meta.get("finish_reason")}
+                    return "pass", {"ok": True, "passed": True, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j, "draft": "", "usage": usage_j or {}, "spent_usages": spent_usages, "model": eff_m, "finish_reason": a_meta.get("finish_reason")}
                 if not clean_d or group_rp_engine.is_actor_pass_response(clean_d):
                     return "retry", None
                 clean_d = group_rp_engine.strip_impersonated_lines(clean_d, own_names, other_names)
@@ -3743,7 +4028,8 @@ def _run_group_rp_turn_sse(
                     "ok": True, "passed": False, "char_id": cid_j,
                     "name": disp_nm_j, "display_name": disp_nm_j,
                     "draft": clean_d, "usage": usage_j or {},
-                    "model": used_m_j or model_try,
+                    "spent_usages": spent_usages,
+                    "model": eff_m,
                     "finish_reason": a_meta.get("finish_reason"),
                 }
                 if a_meta.get("finish_reason") == "length":
@@ -3759,7 +4045,7 @@ def _run_group_rp_turn_sse(
             except Exception:
                 pass
 
-            # Fault tolerance: retry once with alternate active chat model (or same model with boosted tokens on length)
+            # Fault tolerance: retry once with draft_model boosted tokens on length, otherwise alternate cheap/active model
             retry_tok = min(1500, int(eff_actor_tok * 1.6))
             fb_m = m_j if best_partial is not None else (_pick_group_fallback_model(exclude_model_obj=m_j) or m_j)
             if fb_m:
@@ -3770,8 +4056,20 @@ def _run_group_rp_turn_sse(
                 except Exception:
                     pass
             if best_partial is not None:
+                best_partial["spent_usages"] = spent_usages
                 return best_partial
-            return {"ok": False, "passed": False, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j}
+            return {"ok": False, "passed": False, "char_id": cid_j, "name": disp_nm_j, "display_name": disp_nm_j, "spent_usages": spent_usages}
+
+        def _bill_actor_result(res):
+            su = res.get("spent_usages")
+            if isinstance(su, list) and su:
+                for m_used, u_d in su:
+                    _charge_bucket("actors", m_used, u_d.get("prompt_tokens") or 0, u_d.get("completion_tokens") or 0)
+            elif res.get("ok"):
+                u_j = res.get("usage") or {}
+                in_j = int(u_j.get("prompt_tokens") or 1)
+                out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(res.get("draft") or "pass"))
+                _charge_bucket("actors", res.get("model") or draft_model, in_j, out_j)
 
         # Execute Actors concurrently while preserving original order
         drafts_by_id = {}
@@ -3782,15 +4080,8 @@ def _run_group_rp_turn_sse(
             fut_map = {ex.submit(_run_one_actor, job): job[0] for job in actor_jobs}
             for fut in as_completed(fut_map):
                 res = fut.result()
+                _bill_actor_result(res)
                 if res.get("ok"):
-                    u_j = res.get("usage") or {}
-                    in_j = int(u_j.get("prompt_tokens") or 1)
-                    out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(res.get("draft") or "pass"))
-                    total_in += in_j
-                    total_out += out_j
-                    c_cr, r_usd = pricing_engine.calculate_token_charge(res["model"], in_j, out_j, DB)
-                    total_credits += int(c_cr or 0)
-                    total_raw_usd += float(r_usd or 0.0)
                     if res.get("passed"):
                         passed_actors.append({"id": res["char_id"], "name": res["display_name"]})
                     else:
@@ -3810,8 +4101,8 @@ def _run_group_rp_turn_sse(
             per_mid = str(lead_st.get("model_id") or "").strip()
             lead_model = (
                 next((m for m in DB.get("models", []) if m.get("id") == per_mid and m.get("type") == "chat"), None)
-                if per_mid else None
-            ) or model_obj
+                if per_model_id_safe(per_mid) else None
+            ) or draft_model
             forced_msgs = group_rp_engine.build_group_actor_prompt_messages(
                 user, lead_ch, prompt_chat,
                 current_user_payload=(user_payload if not is_regen else None),
@@ -3824,16 +4115,9 @@ def _run_group_rp_turn_sse(
                 characters_by_id=chars_by_id,
             )
             forced_res = _run_one_actor((lead_cid, lead_raw_nm, lead_disp_nm, lead_model, forced_msgs, True))
+            _bill_actor_result(forced_res)
             if forced_res.get("ok") and not forced_res.get("passed"):
                 ordered_drafts = [forced_res]
-                u_j = forced_res.get("usage") or {}
-                in_j = int(u_j.get("prompt_tokens") or 1)
-                out_j = int(u_j.get("completion_tokens") or pricing_engine.estimate_tokens(forced_res["draft"]))
-                total_in += in_j
-                total_out += out_j
-                c_cr, r_usd = pricing_engine.calculate_token_charge(forced_res["model"], in_j, out_j, DB)
-                total_credits += int(c_cr or 0)
-                total_raw_usd += float(r_usd or 0.0)
 
         if not ordered_drafts:
             if pop_user_on_fail and chat.get("messages"):
@@ -3847,13 +4131,20 @@ def _run_group_rp_turn_sse(
         comp_failed = False
         need_cont = False
 
-        if len(ordered_drafts) == 1 or whisper_to:
+        # Always run the user-selected Compiler/Polisher when 2+ drafts exist OR when draft_model differs from selected model_obj
+        run_compiler = (len(ordered_drafts) >= 2) or draft_is_distinct
+        if not run_compiler:
             single = ordered_drafts[0]
             final_reply = group_rp_engine.ensure_speaker_prefix(single["display_name"], single["draft"], alias_map=alias_map)
             yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
             need_cont = (single.get("finish_reason") == "length") or group_rp_engine.looks_truncated(final_reply)
         else:
-            yield f"data: {json.dumps({'status': 'Directing & compiling scene...'}, ensure_ascii=False)}\n\n"
+            status_lbl = (
+                "Polishing & directing scene..."
+                if len(ordered_drafts) == 1
+                else "Directing, polishing & compiling scene..."
+            )
+            yield f"data: {json.dumps({'status': status_lbl}, ensure_ascii=False)}\n\n"
             comp_msgs = group_rp_engine.build_compiler_prompt_messages(
                 user, prompt_chat, ordered_drafts, user_text,
                 brand=brand, pacing_hint=pacing_note,
@@ -3863,6 +4154,7 @@ def _run_group_rp_turn_sse(
             comp_usage = {}
             comp_meta = {"used_model": model_obj}
             comp_gen = None
+            comp_billed = False
             try:
                 comp_max_tokens = min(4096, max(1000, int(compiler_max_tokens)))
                 comp_temp = min(0.65, max(0.35, float(temperature))) if temperature is not None else 0.58
@@ -3906,18 +4198,19 @@ def _run_group_rp_turn_sse(
                             or group_rp_engine.looks_truncated(final_reply)
                         )
 
-                if (not comp_failed) and (final_reply or comp_usage):
+                # Always bill upstream Compiler tokens actually consumed (even on mid-stream collapse/stop)
+                if comp_usage or final_reply:
                     c_used = comp_meta.get("used_model") or model_obj
                     c_in = int(comp_usage.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_msgs))
-                    c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens(final_reply or ""))
-                    total_in += c_in
-                    total_out += c_out
-                    c_cr, r_usd = pricing_engine.calculate_token_charge(c_used, c_in, c_out, DB)
-                    total_credits += int(c_cr or 0)
-                    total_raw_usd += float(r_usd or 0.0)
+                    c_out = int(comp_usage.get("completion_tokens") or pricing_engine.estimate_tokens("".join(comp_chunks) or final_reply or ""))
+                    _charge_bucket("compiler", c_used, c_in, c_out)
+                    comp_billed = True
             except Exception:
                 if not comp_stopped:
                     comp_failed = True
+                if (not comp_billed) and comp_usage:
+                    c_used = comp_meta.get("used_model") or model_obj
+                    _charge_bucket("compiler", c_used, comp_usage.get("prompt_tokens") or 0, comp_usage.get("completion_tokens") or 0)
             finally:
                 if comp_gen is not None:
                     try:
@@ -3932,7 +4225,7 @@ def _run_group_rp_turn_sse(
                 yield f"data: {json.dumps({'delta': final_reply}, ensure_ascii=False)}\n\n"
                 need_cont = group_rp_engine.looks_truncated(final_reply)
 
-        # Seamless auto-continuation (1 pass) when stopped=False and output hit length/EOF/truncation heuristic
+        # Seamless auto-continuation (1 pass) using the selected Compiler model (`model_obj`)
         if (not comp_stopped) and final_reply and need_cont and not (stop_event and stop_event.is_set()):
             yield f"data: {json.dumps({'status': 'Finishing scene smoothly...'}, ensure_ascii=False)}\n\n"
             try:
@@ -3947,6 +4240,10 @@ def _run_group_rp_turn_sse(
                     extra_params=cont_extra,
                 )
                 clean_cont = sanitize_model_leak(strip_thinking_tags(cont_txt or ""))
+                cu_in = int((cont_usage or {}).get("prompt_tokens") or (pricing_engine.estimate_tokens(cont_msgs) if clean_cont.strip() else 0))
+                cu_out = int((cont_usage or {}).get("completion_tokens") or (pricing_engine.estimate_tokens(clean_cont) if clean_cont.strip() else 0))
+                if cu_in or cu_out:
+                    _charge_bucket("continue", cont_model or model_obj, cu_in, cu_out)
                 if clean_cont.strip() and not group_rp_engine.detect_token_collapse(clean_cont, trusted_ref_txt):
                     merged = group_rp_engine.merge_continuation(final_reply, clean_cont)
                     merged = group_rp_engine.normalize_compiled_speaker_lines(merged, speakers_list, alias_map=alias_map)
@@ -3959,13 +4256,6 @@ def _run_group_rp_turn_sse(
                             yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
                             yield f"data: {json.dumps({'delta': merged}, ensure_ascii=False)}\n\n"
                         final_reply = merged
-                    cu_in = int((cont_usage or {}).get("prompt_tokens") or pricing_engine.estimate_tokens(cont_msgs))
-                    cu_out = int((cont_usage or {}).get("completion_tokens") or pricing_engine.estimate_tokens(clean_cont))
-                    total_in += cu_in
-                    total_out += cu_out
-                    ccr, cusd = pricing_engine.calculate_token_charge(cont_model or model_obj, cu_in, cu_out, DB)
-                    total_credits += int(ccr or 0)
-                    total_raw_usd += float(cusd or 0.0)
             except Exception:
                 pass
 
@@ -4055,6 +4345,7 @@ def _run_group_rp_turn_sse(
             "input_tokens": total_in,
             "output_tokens": total_out,
             "raw_usd_cost": round(total_raw_usd, 6),
+            "breakdown": breakdown,
         })
         u_now = DB["users"].get(uname_snap)
         quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
@@ -4275,19 +4566,20 @@ def api_update_group_rp_state(chat_id):
             locations.append(new_loc)
         old_loc = group_rp_engine._normalize_location(chat.get("user_location"), "Main Room")
         if new_loc != old_loc:
-            # Trigger lazy off-screen simulation for target room BEFORE user enters!
+            # Trigger lazy off-screen simulation for target room BEFORE user enters (automatically via GLM 4.7 Flash)!
             req_model_id = str(data.get("model_id") or "").strip()
-            model_obj = (
+            selected_obj = (
                 next((m for m in DB.get("models", []) if m.get("id") == req_model_id and m.get("type") == "chat"), None)
                 if req_model_id else None
             ) or next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
-            if model_obj:
+            off_model = _resolve_group_rp_draft_model(fallback_model_obj=selected_obj)
+            if off_model:
                 off_usage = {}
                 offscreen_rooms = group_rp_engine.run_offscreen_simulation_tick(
                     chat,
                     _get_group_chat_characters_by_id(chat),
                     call_llm_api_with_usage,
-                    model_obj,
+                    off_model,
                     target_location=new_loc,
                     force=False,
                     usage_out=off_usage,
@@ -4296,10 +4588,10 @@ def api_update_group_rp_state(chat_id):
                 o_in = int(off_usage.get("prompt_tokens") or 0)
                 o_out = int(off_usage.get("completion_tokens") or 0)
                 if o_in or o_out:
-                    o_cr, o_usd = pricing_engine.calculate_token_charge(model_obj, o_in, o_out, DB)
+                    o_cr, o_usd = pricing_engine.calculate_token_charge(off_model, o_in, o_out, DB)
                     atomic_charge_credits(user["username"], max(1, int(o_cr or 0)), log_entry={
-                        "model": model_obj["name"],
-                        "api_model_id": model_obj["api_model_id"],
+                        "model": off_model["name"],
+                        "api_model_id": off_model["api_model_id"],
                         "action": "rp_group_offscreen",
                         "input_tokens": o_in,
                         "output_tokens": o_out,
@@ -4321,18 +4613,19 @@ def api_trigger_group_offscreen_tick(chat_id):
         return jsonify({"error": "Group chat not found."}), 404
     data = request.json or {}
     model_id = data.get("model_id")
-    model_obj = (
+    selected_obj = (
         next((m for m in DB.get("models", []) if m.get("id") == model_id and m.get("type") == "chat"), None)
         or next((m for m in DB.get("models", []) if m.get("type") == "chat" and m.get("active", True)), None)
     )
-    if not model_obj:
+    off_model = _resolve_group_rp_draft_model(fallback_model_obj=selected_obj)
+    if not off_model:
         return jsonify({"error": "No active chat model found."}), 400
     off_usage = {}
     simulated_rooms = group_rp_engine.run_offscreen_simulation_tick(
         chat,
         _get_group_chat_characters_by_id(chat),
         call_llm_api_with_usage,
-        model_obj,
+        off_model,
         force=True,
         usage_out=off_usage,
         sanitize_fn=sanitize_model_leak,
@@ -4340,10 +4633,10 @@ def api_trigger_group_offscreen_tick(chat_id):
     o_in = int(off_usage.get("prompt_tokens") or 0)
     o_out = int(off_usage.get("completion_tokens") or 0)
     if o_in or o_out:
-        o_cr, o_usd = pricing_engine.calculate_token_charge(model_obj, o_in, o_out, DB)
+        o_cr, o_usd = pricing_engine.calculate_token_charge(off_model, o_in, o_out, DB)
         atomic_charge_credits(user["username"], max(1, int(o_cr or 0)), log_entry={
-            "model": model_obj["name"],
-            "api_model_id": model_obj["api_model_id"],
+            "model": off_model["name"],
+            "api_model_id": off_model["api_model_id"],
             "action": "rp_group_offscreen",
             "input_tokens": o_in,
             "output_tokens": o_out,
