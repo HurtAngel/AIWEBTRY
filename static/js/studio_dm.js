@@ -20,7 +20,7 @@ function renderDmGroups(list) {
                     <span class="font-medium text-[13px] text-[#eceef1] truncate">${escapeHtml(g.name)}</span>
                     <span class="text-[11px] text-[#9aa0a6] shrink-0">${(g.members || []).length} members</span>
                 </div>
-                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(g.last_message || 'Grup sohbeti')}</p>
+                <p class="text-[11px] text-[#9aa0a6] truncate mt-0.5">${escapeHtml(g.last_message || 'Group chat')}</p>
             </div>
         </div>`).join("");
 }
@@ -63,7 +63,7 @@ function selectDmGroup(groupId) {
     STATE.activeDmUser = null;
     STATE.activeDmGroup = groupId;
     const grp = STATE.dm_groups.find(g => g.id === groupId);
-    document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Grup";
+    document.getElementById("activeDmUserTitle").innerText = grp ? grp.name : "Group";
     const sub = document.getElementById("activeDmSubtitle");
     if (sub) sub.innerText = grp ? `Members: ${(grp.members || []).join(", ")}` : "Group Chat";
     const delBtn = document.getElementById("deleteDmGroupBtn");
@@ -159,7 +159,7 @@ async function sendDmMessage() {
     if (!STATE.activeDmUser && !STATE.activeDmGroup) return alert("Please select a contact or group from the sidebar first!");
     const input = document.getElementById("dmInput"); const content = input.value.trim();
     if (!content && !STATE.dmAttachmentBase64) return;
-    input.value = ""; input.placeholder = "Mesaj veya @komut...";
+    input.value = ""; input.placeholder = "Message or @command...";
     const media_data = STATE.dmAttachmentBase64; STATE.dmAttachmentBase64 = "";
     const url = STATE.activeDmGroup ? `/api/dm/groups/${STATE.activeDmGroup}/send` : `/api/dm/${STATE.activeDmUser}/send`;
     const res = await fetch(url, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content, media_data}) });
@@ -600,7 +600,7 @@ async function generateCharReferenceImage() {
         document.getElementById("charRefStatus").innerText = "AI Generated";
         STATE.user.credits = data.credits; renderHeader();
     } catch (err) {
-        alert("Hata: " + err.message);
+        alert("Error: " + err.message);
     } finally {
         btn.disabled = false; btn.innerText = "Generate Portrait";
     }
@@ -609,15 +609,15 @@ function renderStudio() {
     if (!STATE.user) return;
     const myChars = STATE.characters.filter(c => c.creator === STATE.user.username).length;
     const myTrn = STATE.trained_models.filter(t => t.creator === STATE.user.username).length;
-    document.getElementById("charQuotaBadge").innerText = `Kota: ${myChars}/${STATE.user.char_limit}`;
-    document.getElementById("trainQuotaBadge").innerText = `Kota: ${myTrn}/${STATE.user.train_limit}`;
+    document.getElementById("charQuotaBadge").innerText = `Quota: ${myChars}/${STATE.user.char_limit}`;
+    document.getElementById("trainQuotaBadge").innerText = `Quota: ${myTrn}/${STATE.user.train_limit}`;
     document.getElementById("trainedModelsList").innerHTML = STATE.trained_models.map(t => `
         <div class="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-[#202226] border border-white/[0.07] text-xs">
             <div class="min-w-0 flex-1">
                 <span class="font-semibold text-[#eceef1] block truncate">${escapeHtml(t.name)}</span>
                 <span class="text-[11px] text-[#9aa0a6] uppercase tracking-wide">${escapeHtml(t.type)}</span>
             </div>
-            <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Modeli Delete" aria-label="Delete">${ICON.trash}</button>
+            <button onclick="deleteTrainedModel('${t.id}')" class="icon-btn icon-btn-danger w-8 h-8 ml-3 shrink-0" title="Delete Model" aria-label="Delete">${ICON.trash}</button>
         </div>
     `).join("") || `<p class="text-xs text-[#6c727a]">No trained models yet.</p>`;
 }
@@ -643,7 +643,7 @@ async function saveCharacter() {
         body: JSON.stringify(payload)
     });
     const data = await res.json();
-    if (!res.ok || data.error) return alert(data.error || "Karakter kaydedilemedi.");
+    if (!res.ok || data.error) return alert(data.error || "Could not save character.");
     resetCharacterForm();
     await loadInit();
     switchTab("rp");
@@ -659,6 +659,6 @@ async function trainCustomModel() {
         })
     });
     const data = await res.json(); if (data.error) return alert(data.error);
-    await loadInit(); alert("Model havuza eklendi!");
+    await loadInit(); alert("Model added to pool!");
 }
 async function deleteTrainedModel(id) { await fetch(`/api/trained-models/${id}`, {method: "DELETE"}); await loadInit(); }

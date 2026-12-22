@@ -1,4 +1,4 @@
-const CACHE_NAME = "aethel-pwa-v17";
+const CACHE_NAME = "aethel-pwa-v18";
 const SHELL_ASSETS = [
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",

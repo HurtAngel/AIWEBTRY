@@ -187,11 +187,11 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
-            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-white text-xs font-semibold flex items-center gap-1.5 tabular-nums" title="Venice API Bakiyesi">
+            <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-white text-xs font-semibold flex items-center gap-1.5 tabular-nums" title="Venice API Balance">
                 <span class="text-[#9aa0a6] font-normal hidden sm:inline">Venice</span>
                 <span id="adminVeniceBalance" class="text-white">$--</span>
             </div>
-            <div id="adminPgBadge" class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-xs font-medium flex items-center gap-1.5" title="PostgreSQL Durumu">
+            <div id="adminPgBadge" class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#9aa0a6] text-xs font-medium flex items-center gap-1.5" title="PostgreSQL Status">
                 <span>DB: --</span>
             </div>
             <div class="px-3 h-8 rounded-full bg-[#202226] border border-white/[0.08] text-[#eceef1] text-xs font-medium flex items-center gap-1.5 tabular-nums" title="Memory Usage">
@@ -208,12 +208,12 @@
     <div class="border-b border-white/[0.07] bg-[#131417] px-4 lg:px-6 py-2 sticky top-16 z-20 overflow-x-auto">
         <div class="max-w-7xl mx-auto flex items-center gap-1.5">
             <button onclick="switchAdminSection('pricing')" id="admTab_pricing" class="admin-tab active">Pricing &amp; Sync</button>
-            <button onclick="switchAdminSection('billing')" id="admTab_billing" class="admin-tab">Abonelikler &amp; Banka</button>
+            <button onclick="switchAdminSection('billing')" id="admTab_billing" class="admin-tab">Subscriptions &amp; Bank</button>
             <button onclick="switchAdminSection('agent')" id="admTab_agent" class="admin-tab">Routing &amp; Uncensored</button>
             <button onclick="switchAdminSection('ai')" id="admTab_ai" class="admin-tab">Admin AI (Haiku 5.5)</button>
             <button onclick="switchAdminSection('logs')" id="admTab_logs" class="admin-tab">Usage Logs</button>
             <button onclick="switchAdminSection('users')" id="admTab_users" class="admin-tab">Users &amp; Access Keys</button>
-            <button onclick="switchAdminSection('system')" id="admTab_system" class="admin-tab">Sistem, RAM ve Yedekler</button>
+            <button onclick="switchAdminSection('system')" id="admTab_system" class="admin-tab">System, RAM &amp; Backups</button>
         </div>
     </div>
 
@@ -314,7 +314,7 @@
                     <input id="mOutUsd" type="number" step="0.0001" placeholder="Output USD / 1M tok" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mUnitUsd" type="number" step="0.0001" placeholder="Unit USD (Image/Video/Audio)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="mEditUsd" type="number" step="0.0001" placeholder="Img2Img Editme USD" class="rounded-xl px-3 py-2 text-xs font-mono">
-                    <input id="mCost" type="number" placeholder="Yedek Kredi Maliyeti" class="rounded-xl px-3 py-2 text-xs font-mono">
+                    <input id="mCost" type="number" placeholder="Fallback Credit Cost" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#202226] border border-white/[0.08] text-xs text-[#eceef1] cursor-pointer">
                         <input id="mManualOverride" type="checkbox" class="accent-[#a8c7fa]">
                         <span>Manual Lock</span>
@@ -333,10 +333,10 @@
                                 <th class="py-2.5 px-3 font-medium">Model ID</th>
                                 <th class="py-2.5 px-3 font-medium">Display Name</th>
                                 <th class="py-2.5 px-3 font-medium">Type</th>
-                                <th class="py-2.5 px-3 font-medium">Ham USD Maliyeti</th>
-                                <th class="py-2.5 px-3 font-medium">User Kredi Bedeli</th>
+                                <th class="py-2.5 px-3 font-medium">Raw USD Cost</th>
+                                <th class="py-2.5 px-3 font-medium">User Credit Cost</th>
                                 <th class="py-2.5 px-3 font-medium">Sabit</th>
-                                <th class="py-2.5 px-3 font-medium">Durum</th>
+                                <th class="py-2.5 px-3 font-medium">Status</th>
                                 <th class="py-2.5 px-3 font-medium text-right">Actions</th>
                             </tr>
                         </thead>
@@ -385,7 +385,7 @@
                         <label class="text-[11px] text-[#9aa0a6] block">Add Uncensored Fallback Model (Ordered)</label>
                         <div class="flex gap-2">
                             <select id="cfgAddUncensoredSel" class="flex-1 rounded-xl px-3 py-2 text-xs min-w-0"></select>
-                            <button type="button" onclick="addUncensoredFallback()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-semibold shrink-0">+ Ekle</button>
+                            <button type="button" onclick="addUncensoredFallback()" class="px-3.5 py-2 rounded-xl btn-surface text-xs font-semibold shrink-0">+ Add</button>
                         </div>
                     </div>
                 </div>
@@ -561,14 +561,14 @@
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 bg-[#141518] border border-white/[0.06] p-3.5 rounded-2xl">
                     <input id="uName" type="text" placeholder="Username" class="rounded-xl px-3 py-2 text-xs">
-                    <input id="uPass" type="password" placeholder="Yeni Parola (ops.)" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uPass" type="password" placeholder="New Password (opt.)" class="rounded-xl px-3 py-2 text-xs">
                     <select id="uRole" class="rounded-xl px-3 py-2 text-xs">
-                        <option value="user">Standart</option>
+                        <option value="user">Standard</option>
                         <option value="vip">VIP</option>
                         <option value="admin">Admin</option>
                     </select>
-                    <input id="uCredits" type="number" placeholder="Kredi" class="rounded-xl px-3 py-2 text-xs">
-                    <input id="uCharLimit" type="number" placeholder="Karakter Limiti" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uCredits" type="number" placeholder="Credits" class="rounded-xl px-3 py-2 text-xs">
+                    <input id="uCharLimit" type="number" placeholder="Character Limit" class="rounded-xl px-3 py-2 text-xs">
                     <input id="uTrainLimit" type="number" placeholder="Train Limit" class="rounded-xl px-3 py-2 text-xs">
                     <input id="uModels" type="text" placeholder="Allowed Models (*)" class="rounded-xl px-3 py-2 text-xs">
                 </div>
@@ -584,8 +584,8 @@
                         <p class="text-xs text-[#9aa0a6] mt-0.5">Generate random or manual one-time access keys and manage authorized devices.</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
-                        <input id="manualAccessKeyInput" type="text" placeholder="Manuel anahtar (opsiyonel)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
-                        <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Manuel Ekle</button>
+                        <input id="manualAccessKeyInput" type="text" placeholder="Manual key (optional)..." class="rounded-2xl px-3.5 py-2 text-xs font-mono w-48 sm:w-56">
+                        <button onclick="generateAccessKey(true)" class="px-3.5 py-2 rounded-2xl btn-surface font-medium text-xs shrink-0">Add Manual</button>
                         <button onclick="generateAccessKey(false)" class="px-4 py-2 rounded-2xl btn-primary font-semibold text-xs shrink-0 flex items-center gap-1.5">
                             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
                             <span>Generate Random</span>
@@ -599,7 +599,7 @@
                         <div id="accessKeysList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
                     </div>
                     <div class="space-y-2">
-                        <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Yetkili Cihazlar</h3>
+                        <h3 class="text-xs font-medium text-[#9aa0a6] px-1">Authorized Devices</h3>
                         <div id="authorizedDevicesList" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
                     </div>
                 </div>
@@ -649,7 +649,7 @@
                             <h3 class="font-semibold text-sm text-[#eceef1]">Migrate Media from Old Neon DB</h3>
                             <p class="text-xs text-[#9aa0a6] mt-0.5">Copy missing media blobs from a previous PostgreSQL database directly into the active database.</p>
                         </div>
-                        <input id="oldPgUrlInput" type="password" autocomplete="off" placeholder="postgresql://... (eski Neon URL)" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                        <input id="oldPgUrlInput" type="password" autocomplete="off" placeholder="postgresql://... (old Neon URL)" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
                         <button id="btnMigrateOldPg" type="button" onclick="migrateMediaFromOldPg()" class="w-full py-2.5 px-3 rounded-2xl btn-surface font-semibold text-xs">Migrate Media</button>
                     </div>
                 </div>
@@ -696,7 +696,7 @@
                 <div class="flex flex-col sm:flex-row gap-2 bg-[#141518] border border-white/[0.06] p-3 rounded-2xl">
                     <input id="newSettingKey" type="text" placeholder="New setting key..." class="sm:w-1/3 rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="newSettingVal" type="text" placeholder="Value" class="flex-1 rounded-xl px-3 py-2 text-xs">
-                    <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Ekle</button>
+                    <button onclick="addNewSetting()" class="px-4 py-2 rounded-xl btn-surface text-xs font-semibold">Add</button>
                 </div>
 
                 <div id="settingsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
@@ -725,12 +725,12 @@
                     <input id="planWeeklyCredits" type="number" step="1" min="1" oninput="syncPlanLimitFields('weekly', 'credits')" placeholder="Weekly Limit (Credits)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <input id="planBudgetUsd" type="number" step="0.05" min="0.05" placeholder="Monthly Cap (USD)" class="rounded-xl px-3 py-2 text-xs font-mono">
                     <select id="planMaxReasoning" class="rounded-xl px-3 py-2 text-xs" data-title="Max Reasoning Level">
-                        <option value="1">Seviye 1 · Efficient (Eco)</option>
-                        <option value="2">Seviye 2 · Dengeli (Esinti)</option>
+                        <option value="1">Level 1 · Efficient (Eco)</option>
+                        <option value="2">Level 2 · Balanced (Breeze)</option>
                         <option value="3">Level 3 · Focused (Spark)</option>
                         <option value="4">Level 4 · Deep (Orbit)</option>
                         <option value="5">Level 5 · Maximum (Solar)</option>
-                        <option value="6" selected>Seviye 6 · Inferno (Alev)</option>
+                        <option value="6" selected>Level 6 · Inferno (Flame)</option>
                     </select>
                     <input id="planBadge" type="text" placeholder="Badge (e.g. Popular)" class="rounded-xl px-3 py-2 text-xs">
                     <input id="planSortOrder" type="number" value="1" placeholder="Sort Order (1..10)" class="rounded-xl px-3 py-2 text-xs font-mono">
@@ -761,8 +761,8 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#141518] border border-white/[0.06] p-4 rounded-2xl">
                     <div class="space-y-1">
-                        <label class="text-[11px] text-[#9aa0a6] block">Harici Banka Site URL</label>
-                        <input id="bankSiteUrl" type="url" placeholder="https://banka-siteniz.example.com" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
+                        <label class="text-[11px] text-[#9aa0a6] block">External Bank Site URL</label>
+                        <input id="bankSiteUrl" type="url" placeholder="https://your-bank-site.example.com" class="w-full rounded-xl px-3 py-2 text-xs font-mono">
                     </div>
                     <div class="space-y-1">
                         <label class="text-[11px] text-[#9aa0a6] block">Checkout Path</label>
@@ -1214,7 +1214,7 @@
             const data = await res.json();
             if (!res.ok || data.error) return alert(data.error || "Could not save pricing settings.");
             await loadAdmin();
-            alert("Ayarlar kaydedildi.");
+            alert("Settings saved.");
         }
 
         async function auditVenicePricing(applyFixes = false) {
@@ -1234,9 +1234,9 @@
                     const rows = (data.report || []).map(r => {
                         const badge = r.status === "match" ? '<span class="text-emerald-400">Match</span>'
                             : (r.status === "fixed" ? '<span class="text-[#a8c7fa]">Fixed</span>'
-                            : (r.status === "locked" ? '<span class="text-amber-300">Kilitli</span>'
+                            : (r.status === "locked" ? '<span class="text-amber-300">Locked</span>'
                             : (r.status === "mismatch" ? '<span class="text-rose-400 font-semibold">Uyumsuz</span>'
-                            : '<span class="text-[#6c727a]">Eksik</span>')));
+                            : '<span class="text-[#6c727a]">Missing</span>')));
                         return `<div class="flex items-center justify-between gap-2 py-1 border-b border-white/[0.05] last:border-0">
                             <span class="truncate font-medium text-[#eceef1] flex-1">${escapeHtml(r.name)} <span class="text-[#6c727a] font-mono">(${escapeHtml(r.api_model_id)})</span></span>
                             <span class="font-mono text-[#9aa0a6]">${escapeHtml(r.current)} -> ${escapeHtml(r.live)}</span>
@@ -1305,7 +1305,7 @@
                 body: JSON.stringify({})
             });
             const data = await res.json();
-            if (!res.ok || !data.success) return alert(data.error || "Modeller silinemedi.");
+            if (!res.ok || !data.success) return alert(data.error || "Could not delete models.");
             await loadAdmin();
         }
 
@@ -1353,7 +1353,7 @@
 
                 const tagsHtml = (m.tags || []).map(t => `<span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#a8c7fa]">${escapeHtml(t)}</span>`).join(" ");
                 const brandPill = m.is_proprietary_external
-                    ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px]">Harici Ticari</span>`
+                    ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px]">External Commercial</span>`
                     : (m.license_notice ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px]">${escapeHtml(m.license_notice)}</span>` : "");
                 const lockOn = !!m.manual_override;
                 const activeOn = m.active !== false;
@@ -1371,7 +1371,7 @@
                     <td class="py-2.5 px-3">
                         <button onclick="toggleModelField('${escapeHtml(m.id)}', 'manual_override', ${!lockOn})" class="toggle-pill ${lockOn ? 'on' : 'off'}" title="Lock manual USD price against Venice sync">
                             ${lockOn ? ICON.lock : ICON.unlock}
-                            <span>${lockOn ? 'Kilitli' : 'Otomatik'}</span>
+                            <span>${lockOn ? 'Locked' : 'Auto'}</span>
                         </button>
                     </td>
                     <td class="py-2.5 px-3">
@@ -1606,7 +1606,7 @@
                 })
             });
             const data = await res.json();
-            if (!res.ok || !data.success) return alert(data.error || "Plan kaydedilemedi.");
+            if (!res.ok || !data.success) return alert(data.error || "Could not save plan.");
             resetPlanForm();
             await loadAdmin();
         }
@@ -1647,7 +1647,7 @@
             }
             tbody.innerHTML = logs.map(l => {
                 const usageTxt = l.media_count > 0
-                    ? `${l.media_count} medya (${escapeHtml(l.action || 'medya')})`
+                    ? `${l.media_count} media (${escapeHtml(l.action || 'media')})`
                     : `${Number(l.input_tokens || 0).toLocaleString()} in / ${Number(l.output_tokens || 0).toLocaleString()} out`;
                 return `
                 <tr class="hover:bg-white/[0.02]">

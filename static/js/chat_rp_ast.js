@@ -1841,7 +1841,7 @@ async function saveWorkspaceToServer(showNotice = false) {
             }
             if (showNotice) alert("Project saved to device folder: " + proj);
         } catch (e) {
-            if (showNotice) alert("Cihaza kaydedilemedi: " + e.message);
+            if (showNotice) alert("Could not save to device: " + e.message);
         }
         return;
     }
@@ -1856,7 +1856,7 @@ async function saveWorkspaceToServer(showNotice = false) {
                 });
                 if (showNotice) alert("Workspace saved to database.");
             } catch (e) {
-                if (showNotice) alert("Kaydedilemedi: " + e.message);
+                if (showNotice) alert("Could not save: " + e.message);
             }
         } else if (showNotice) {
             alert("Files will auto-save once you send your first message.");
@@ -2421,7 +2421,7 @@ window.importRemoteImageToAstChat = async function (btnEl) {
     const title = btnEl.getAttribute("data-alt") || (card && card.getAttribute("data-alt")) || "Web Image";
     if (!rawUrl) return;
 
-    const origText = btnEl.textContent || "Etiketle";
+    const origText = btnEl.textContent || "Tag";
     btnEl.disabled = true;
     btnEl.textContent = "...";
 
@@ -2480,7 +2480,7 @@ window.importRemoteImageToAstChat = async function (btnEl) {
         }
 
         btnEl.setAttribute("data-tag-fid", fid);
-        btnEl.setAttribute("title", `Modele Etiketle (${fid})`);
+        btnEl.setAttribute("title", `Tag for Model (${fid})`);
         if (card) {
             card.setAttribute("data-fid", fid);
             if (localUrl) card.setAttribute("data-local-url", localUrl);
@@ -2622,7 +2622,7 @@ function formatInlineMarkdown(text) {
                 `<div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">` +
                     `<span class="truncate">${cleanAlt}</span>` +
                     `<div class="flex items-center gap-1 shrink-0">` +
-                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Modele Aktar & Etiketle">Etiketle</button>` +
+                        `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag for Model">Tag</button>` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="AethelRamMedia.saveRemoteUrlCardToDeviceFolder(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Save to Device Folder">Save</button>` +
                         `<button type="button" data-url="${url}" data-alt="${cleanAlt}" onclick="editInlineMarkdownImg(this)" class="icon-btn w-7 h-7 text-[#a8c7fa]" title="Edit (Img2Img)" aria-label="Edit Image">${ICON.wand}</button>` +
                         `<a href="${url}" target="_blank" rel="noopener noreferrer" class="icon-btn w-7 h-7 text-[#eceef1]" title="Open Original">${ICON.eye}</a>` +
@@ -2718,9 +2718,9 @@ function formatAssistantContent(rawText, isStreaming = false) {
         ).join("");
 
         const actionBtns = isVmConfig
-            ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">VM Uygula</button>`
+            ? `<button onclick="applyVmConfigBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Apply VM</button>`
             : (isPatch
-                ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Uygula</button>
+                ? `<button onclick="applyLinePatchBlock(${blockIdx}, this)" class="px-2.5 py-1 rounded-lg btn-surface text-xs font-medium">Apply</button>
                    <button onclick="copyCodeBlock(${blockIdx}, this)" class="icon-btn w-7 h-7" title="Copy">${ICON.copy}</button>`
                 : (isHtml
                     ? `<button onclick="openHtmlPreviewModal(${blockIdx})" class="px-2.5 py-1 rounded-lg bg-[#27462d] hover:bg-[#325b3a] text-[#d3f9d8] text-xs font-medium flex items-center gap-1" title="Open In-App">${ICON.eye}<span>Open</span></button>
@@ -3101,7 +3101,7 @@ function renderAstSessionFilesUI() {
                     </button>
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button type="button" onclick="renameAstSessionFilePrompt('${safeFid}', event)" class="px-1.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[10.5px] text-[#9aa0a6] hover:text-white transition" title="Edit title">Title</button>
-                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Etiketli' : 'Etiketle'}</button>
+                        <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Tagged' : 'Tag'}</button>
                     </div>
                 </div>`;
             }).join("");
@@ -3135,7 +3135,7 @@ function renderAstSessionFilesUI() {
         document.querySelectorAll("[data-tag-fid]").forEach(tagBtn => {
             const fid = tagBtn.getAttribute("data-tag-fid") || "";
             const tagged = !!(fid && STATE.astReferencedFileIds.includes(fid));
-            tagBtn.textContent = tagged ? "Etiketli" : "Etiketle";
+            tagBtn.textContent = tagged ? "Tagged" : "Tag";
             tagBtn.className = "px-2 h-7 rounded-lg text-[11px] font-medium transition border " + (
                 tagged
                     ? "bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]"
@@ -3322,7 +3322,7 @@ function renderAssistantMessages() {
                     ${STATE.activeAstChat.id ? `<button type="button" onclick="event.stopPropagation(); openImg2ImgModal({scope:'ast', fileId:'${safeFid}', sourceUrl:'${safeSrc}'})" class="absolute bottom-2 right-2 px-2 py-1 rounded-full bg-black/75 hover:bg-black text-[#eceef1] border border-white/15 text-[11px] font-medium flex items-center gap-1 opacity-90 hover:opacity-100 transition" title="Edit Image (Img2Img)">${ICON.wand}<span>Edit</span></button>` : ""}
                 </div>`;
             }
-            return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "dosya")}</span></span>`;
+            return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b1c20] border border-white/[0.08] text-xs font-mono text-[#c4c7c5]">${ICON.file}<span>${escapeHtml(a.name || "file")}</span></span>`;
         }).join("")}</div>` : "";
 
         const genFiles = Array.isArray(m.generated_files) ? m.generated_files : [];
@@ -3348,7 +3348,7 @@ function renderAssistantMessages() {
                     const dispTitle = (matchedSf && matchedSf.title) || g.title || "Generated Image";
                     const isTagged = !!(effFid && STATE.astReferencedFileIds.includes(effFid));
                     const tagBtnHtml = effFid
-                        ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Modele Etiketle (${escapeHtml(effFid)})">${isTagged ? 'Etiketli' : 'Etiketle'}</button>`
+                        ? `<button type="button" data-tag-fid="${escapeHtml(effFid)}" onclick="toggleRefSessionFile('${safeFid}')" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border ${isTagged ? 'bg-[#a8c7fa]/20 border-[#a8c7fa]/50 text-[#a8c7fa]' : 'border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white'}" title="Tag for Model (${escapeHtml(effFid)})">${isTagged ? 'Tagged' : 'Tag'}</button>`
                         : `<button type="button" data-url="${escapeHtml(cleanUrl)}" data-alt="${escapeHtml(dispTitle)}" onclick="importRemoteImageToAstChat(this)" class="px-2 h-7 rounded-lg text-[11px] font-medium transition border border-white/10 text-[#c4c7c5] hover:bg-white/[0.06] hover:text-white" title="Import & Tag for Model">Tag</button>`;
                     return `
                     <div class="rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] flex flex-col">
@@ -3385,7 +3385,7 @@ function renderAssistantMessages() {
                             <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#9aa0a6]">
                                 <span class="truncate">${escapeHtml(g.title || "Generated Video")}</span>
                                 <div class="flex items-center gap-1 shrink-0">
-                                    <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Tam Ekran">${ICON.eye}</button>
+                                    <button onclick="openLightbox('${safeUrl}', 'video', '${escapeHtml(g.id)}')" class="icon-btn w-7 h-7" title="Fullscreen">${ICON.eye}</button>
                                     <a href="/api/media/download/${escapeHtml(g.id)}" download class="icon-btn w-7 h-7 text-[#eceef1]" title="Download">${ICON.download}</a>
                                 </div>
                             </div>
@@ -3467,7 +3467,7 @@ function renderAssistantMessages() {
                 ${relayHtml}
                 <div class="flex items-center gap-0.5 pt-1 opacity-70 group-hover:opacity-100 transition-opacity">
                     <button onclick="copyTextToClipboard(STATE.activeAstChat.messages[${idx}].content, this)" class="icon-btn w-7 h-7" title="Copy" aria-label="Copy">${ICON.copy}</button>
-                    ${canMutate && typeof speakAssistantMessage === "function" ? `<button type="button" onclick="speakAssistantMessage(${idx}, this)" class="icon-btn w-7 h-7" title="Sesli Oku (TTS)" aria-label="Sesli Oku"><svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>` : ""}
+                    ${canMutate && typeof speakAssistantMessage === "function" ? `<button type="button" onclick="speakAssistantMessage(${idx}, this)" class="icon-btn w-7 h-7" title="Read Aloud (TTS)" aria-label="Read Aloud"><svg class="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>` : ""}
                     ${canMutate ? `<button onclick="editAstMsg(${idx})" class="icon-btn w-7 h-7" title="Edit" aria-label="Edit">${ICON.pencil}</button>` : ""}
                     ${canMutate ? `<button onclick="deleteAstMsg(${idx})" class="icon-btn icon-btn-danger w-7 h-7" title="Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
                 </div>
@@ -3511,7 +3511,7 @@ function renderAgentTraceHtml(trace, traceId, isStreaming = false, showWaitingAn
 
     const goalsHtml = goals.length ? `
     <div class="space-y-1.5 pb-2 border-b border-white/[0.07]">
-        <div class="text-[10.5px] uppercase tracking-wider font-semibold text-[#9aa0a6]">Hedefler (${goals.filter(g => g.status === "done").length}/${goals.length})</div>
+        <div class="text-[10.5px] uppercase tracking-wider font-semibold text-[#9aa0a6]">Goals (${goals.filter(g => g.status === "done").length}/${goals.length})</div>
         <div class="space-y-1">
             ${goals.map(g => {
                 if (g.status === "done") {
@@ -3876,7 +3876,7 @@ async function sendAssistantMessage() {
 
     let targetChat = STATE.activeAstChat;
     if (!targetChat) {
-        const titleSrc = content || (attsToSend[0]?.name || "Dosya Analizi");
+        const titleSrc = content || (attsToSend[0]?.name || "File Analysis");
         const draftKey = "draft_" + Date.now();
         targetChat = {
             id: null,
@@ -4036,7 +4036,7 @@ async function saveAstPinnedInstruction(customText = null) {
             showAppToast(text.trim() ? "Chat instruction pinned." : "Chat instruction unpinned.");
         }
     } catch (e) {
-        alert("Talimat kaydedilirken hata: " + e.message);
+        alert("Error saving instruction: " + e.message);
     }
 }
 

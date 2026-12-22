@@ -761,8 +761,8 @@
             const savedObjUrl = opts.savedObjectUrl || _savedObjectUrls[rid] || "";
             const activeObjUrl = isSaved ? savedObjUrl : (ramEntry && ramEntry.status === "ready" ? ramEntry.objectUrl : "");
 
-            const title = _escHtml((savedRec && savedRec.title) || item.title || item.filename || "Medya / Dosya");
-            const filename = _escHtml((savedRec && savedRec.filename) || item.filename || "dosya");
+            const title = _escHtml((savedRec && savedRec.title) || item.title || item.filename || "Media / File");
+            const filename = _escHtml((savedRec && savedRec.filename) || item.filename || "file");
             const kind = (savedRec && savedRec.kind) || item.kind || "file";
             const sizeStr = formatBytes((savedRec && savedRec.size_bytes) || (ramEntry && ramEntry.size_bytes) || item.size_bytes);
             const downloadHref = activeObjUrl || this.proxyUrl(item.url, item.filename, true);
@@ -810,7 +810,7 @@
             if (ramEntry && ramEntry.status === "loading") {
                 return `
                 <div class="local-relay-card max-w-md rounded-2xl overflow-hidden bg-[#17181b] border border-white/[0.08] px-3.5 py-3 flex items-center gap-2.5 text-xs text-[#a8c7fa]" data-relay-id="${_escHtml(rid)}">
-                    <span>Cihaz RAM'ine indiriliyor (sunucuda tutulmaz): ${filename}</span>
+                    <span>Downloading to device memory (not stored on server): ${filename}</span>
                 </div>`;
             }
 
@@ -820,7 +820,7 @@
                     <div class="text-rose-300 font-medium">Failed to load to RAM: ${_escHtml(ramEntry.error || "Error")}</div>
                     <div class="text-[11px] text-[#9aa0a6] truncate">${filename}</div>
                     <div class="flex gap-1.5">
-                        <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] text-[#eceef1] text-[11px] font-medium">Tekrar Dene</button>
+                        <button type="button" onclick="AethelRamMedia.fetchRelayToRam(AethelRamMedia.findRelayMetaById('${safeRid}'))" class="px-2.5 py-1 rounded-lg bg-[#202226] text-[#eceef1] text-[11px] font-medium">Retry</button>
                     </div>
                 </div>`;
             }
@@ -854,7 +854,7 @@
                         <div class="text-[13px] font-medium text-[#c4c7c5] truncate">${title}</div>
                         <div class="text-[11px] text-[#6c727a] truncate">${filename}${sizeStr ? ` · ${sizeStr}` : ""}</div>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[#9aa0a6] text-[10px] shrink-0">RAM Temizlendi</span>
+                    <span class="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[#9aa0a6] text-[10px] shrink-0">RAM Cleared</span>
                 </div>
                 <div class="text-[11px] text-amber-300/90">Temporary RAM file — cleared on reload</div>
                 <div class="flex flex-wrap items-center justify-end gap-1.5">
@@ -1055,7 +1055,7 @@
         }
         const out = findKeywordHitsInWorkspace(q, _wsSearchActiveOnly, STATE.astActiveFile, STATE.astWorkspace || {});
         if (out.error) {
-            if (cntEl) cntEl.textContent = "Hata";
+            if (cntEl) cntEl.textContent = "Error";
             resEl.classList.remove("hidden");
             resEl.innerHTML = `<div class="text-[11px] text-rose-300 px-2 py-1">${_escHtml(out.error)}</div>`;
             return;

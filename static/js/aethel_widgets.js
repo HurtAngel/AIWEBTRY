@@ -217,7 +217,7 @@ function updateReasoningModalUi(lvl, maxAllowed) {
     const applyBtn = document.getElementById("reasoningApplyBtn");
 
     if (titleEl) {
-        titleEl.innerText = `Seviye ${meta.level} · ${meta.name}`;
+        titleEl.innerText = `Level ${meta.level} · ${meta.name}`;
         titleEl.style.color = meta.color;
     }
     if (badgeEl) {
@@ -233,7 +233,7 @@ function updateReasoningModalUi(lvl, maxAllowed) {
             applyBtn.innerText = "Upgrade Plan";
             applyBtn.onclick = () => { closeReasoningPicker(); openSubscriptionModal(); };
         } else {
-            applyBtn.innerText = `Seviye ${lvl} Uygula`;
+            applyBtn.innerText = `Apply Level ${lvl}`;
             applyBtn.onclick = () => setReasoningLevel(_REASONING_PREVIEW_LVL, true);
         }
     }
@@ -454,7 +454,7 @@ function openReasoningPicker() {
             return `
             <button type="button" data-rlvl-pill="${r.level}" onclick="_REASONING_PREVIEW_LVL=${r.level}; updateReasoningModalUi(${r.level}, ${maxAllowed});" class="px-2.5 py-2 rounded-xl border text-[11px] font-medium transition flex flex-col items-center gap-0.5 cursor-pointer">
                 <span class="font-bold">Sv.${r.level}</span>
-                <span class="truncate max-w-full">${_wEsc(r.short)}${locked ? " · Kilitli" : ""}</span>
+                <span class="truncate max-w-full">${_wEsc(r.short)}${locked ? " · Locked" : ""}</span>
             </button>`;
         }).join("");
     }
@@ -662,12 +662,12 @@ function renderProjectExplorerCard(rawText, msgIdx) {
         <div class="px-3.5 py-2.5 bg-[#191b20] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
                 <svg class="w-4 h-4 text-[#a8c7fa] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-                <span class="text-xs font-semibold text-white truncate">Project Files (${filesArr.length} dosya)</span>
+                <span class="text-xs font-semibold text-white truncate">Project Files (${filesArr.length} files)</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" onclick="downloadSingleExplorerFile('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Download File</button>
                 <button type="button" onclick="downloadProjectZip('${projKey}', this)" class="px-2.5 py-1 rounded-lg btn-primary text-[11px] font-semibold cursor-pointer">ZIP Download</button>
-                <button type="button" onclick="openProjectExplorerModal('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Tam Ekran</button>
+                <button type="button" onclick="openProjectExplorerModal('${projKey}')" class="px-2.5 py-1 rounded-lg btn-surface text-[11px] font-medium cursor-pointer">Fullscreen</button>
             </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-12 min-h-[210px] max-h-[360px]">
@@ -889,7 +889,7 @@ async function startBankCheckout(planId, btnEl) {
         if (intent.checkout_url) {
             window.open(intent.checkout_url, "_blank", "noopener,noreferrer");
             if (banner) {
-                banner.innerHTML = `<div class="text-xs text-[#a8c7fa]">Bank checkout opened (Oturum: <code>${_wEsc(intent.session_id)}</code>). Your plan will activate automatically once payment is confirmed.</div>`;
+                banner.innerHTML = `<div class="text-xs text-[#a8c7fa]">Bank checkout opened (Session: <code>${_wEsc(intent.session_id)}</code>). Your plan will activate automatically once payment is confirmed.</div>`;
                 banner.classList.remove("hidden");
             }
             if (_BILLING_POLL_TIMER) clearInterval(_BILLING_POLL_TIMER);
@@ -908,7 +908,7 @@ async function startBankCheckout(planId, btnEl) {
                         _BILLING_POLL_TIMER = null;
                         if (banner) {
                             const reasonTxt = pd.failure_reason ? ` (${_wEsc(pd.failure_reason)})` : "";
-                            const label = pd.status === "canceled" ? "Ödeme iptal edildi." : (pd.status === "expired" ? "Ödeme oturumu zaman aşımına uğradı." : "Ödeme başarısız oldu.");
+                            const label = pd.status === "canceled" ? "Payment canceled." : (pd.status === "expired" ? "Checkout session expired." : "Payment failed.");
                             banner.innerHTML = `<div class="text-xs text-rose-300">${label}${reasonTxt}</div>`;
                             banner.classList.remove("hidden");
                         }
@@ -1021,7 +1021,7 @@ function renderAudioStudioControls() {
             durs = mCaps.is_sfx ? [minD, 5, 10, 15, maxD].filter((v, i, a) => v >= minD && v <= maxD && a.indexOf(v) === i) : [30, 60, 90, 120].filter(v => v >= minD && v <= maxD);
             if (!durs.length) durs = [minD];
         }
-        durSel.innerHTML = durs.map(d => `<option value="${d}">${d} saniye</option>`).join("");
+        durSel.innerHTML = durs.map(d => `<option value="${d}">${d}s</option>`).join("");
         syncOptionPickerButton(durSel);
     }
     const instWrap = document.getElementById("audMusicInstrumentalWrap");
@@ -1098,7 +1098,7 @@ async function runAudioTts() {
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = prev; }
     }
@@ -1126,7 +1126,7 @@ async function runVoiceClone() {
         renderAudioStudioControls();
         alert("Voice cloned! You can now use it in TTS.");
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = prev; }
     }
@@ -1169,7 +1169,7 @@ async function runAudioMusic() {
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = prev; }
     }
@@ -1194,7 +1194,7 @@ async function runVoiceChanger() {
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         renderAudioGallery();
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = prev; }
     }
@@ -1221,7 +1221,7 @@ async function runAudioTranscribe() {
         }
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = prev; }
     }
@@ -1310,7 +1310,7 @@ async function speakAssistantMessage(msgIdx, btnEl) {
         });
         const data = await res.json();
         if (!res.ok || !data.success || !data.audio) {
-            return alert(data.error || "Seslendirilemedi.");
+            return alert(data.error || "Could not synthesize speech.");
         }
         if (data.quota && typeof STATE !== "undefined") { STATE.quota = data.quota; if (typeof renderHeader === "function") renderHeader(); }
         const aud = new Audio(data.audio.media_url);
@@ -1400,11 +1400,11 @@ document.addEventListener("DOMContentLoaded", () => {
             const banner = document.getElementById("subCheckoutStatusBanner");
             if (!banner) return;
             if (chkStatus === "success") {
-                banner.innerHTML = `<div class="text-xs text-emerald-300">Ödeme tamamlandı${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}. Abonelik paketiniz güncellendi.</div>`;
+                banner.innerHTML = `<div class="text-xs text-emerald-300">Payment completed${chkSession ? ` (Session: <code>${_wEsc(chkSession)}</code>)` : ""}. Your subscription plan has been updated.</div>`;
             } else if (chkStatus === "canceled") {
-                banner.innerHTML = `<div class="text-xs text-amber-300">Ödeme işlemi kullanıcı tarafından iptal edildi${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
+                banner.innerHTML = `<div class="text-xs text-amber-300">Payment was canceled by the user${chkSession ? ` (Session: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
             } else {
-                banner.innerHTML = `<div class="text-xs text-rose-300">Ödeme tamamlanamadı${chkSession ? ` (Oturum: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
+                banner.innerHTML = `<div class="text-xs text-rose-300">Payment could not be completed${chkSession ? ` (Session: <code>${_wEsc(chkSession)}</code>)` : ""}.</div>`;
             }
             banner.classList.remove("hidden");
         }, 400);

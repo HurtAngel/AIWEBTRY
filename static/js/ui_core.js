@@ -966,7 +966,7 @@ async function generateMissingRecoveryKey() {
         }
         openRecoveryKeyModal(data.recovery_key, "Save Your One-Time Recovery Key");
     } catch (e) {
-        alert("Hata: " + e.message);
+        alert("Error: " + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = "Generate Recovery Key"; }
     }
@@ -1101,7 +1101,7 @@ async function submitImg2ImgModal() {
     } catch (e) {
         alert("Connection error: " + e.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = "Editmeyi Uygula"; }
+        if (btn) { btn.disabled = false; btn.innerText = "Apply Edit"; }
     }
 }
 
@@ -1422,7 +1422,7 @@ function updateAstMemoryCounterUI() {
             warn.innerText = "Personal memory is full (1000/1000)! Trim older notes to make room.";
             warn.classList.remove("hidden");
         } else if (len >= 900) {
-            warn.innerText = `Personal memory nearly full (${len}/1000 karakter).`;
+            warn.innerText = `Personal memory nearly full (${len}/1000 chars).`;
             warn.classList.remove("hidden");
         } else {
             warn.classList.add("hidden");

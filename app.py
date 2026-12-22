@@ -789,9 +789,9 @@ def login_required(f):
     def decorated(*args, **kwargs):
         user = get_current_user()
         if not user:
-            return jsonify({"error": "Oturum açmanız gerekiyor."}), 401
+            return jsonify({"error": "Please sign in to continue."}), 401
         if DB["settings"].get("maintenance_mode") == "true" and user.get("role") != "admin":
-            return jsonify({"error": "Sistem şu anda bakım modundadır."}), 503
+            return jsonify({"error": "System is currently in maintenance mode."}), 503
         return f(*args, **kwargs)
     return decorated
 
@@ -801,7 +801,7 @@ def admin_required(f):
     def decorated(*args, **kwargs):
         user = get_current_user()
         if not user or user.get("role") != "admin":
-            return jsonify({"error": "Bu işlem için Admin yetkisi gereklidir."}), 403
+            return jsonify({"error": "Admin privileges are required for this action."}), 403
         return f(*args, **kwargs)
     return decorated
 
@@ -853,7 +853,7 @@ def atomic_charge_credits(username, credits_to_deduct, log_entry=None, enforce_b
             if enforce_balance:
                 q = subscription_engine.get_user_quota_summary(u, DB, include_internal=False)
                 if q.get("remaining_percent", 0.0) <= 0.0:
-                    return False, "Aylık kullanım kotanız (%100) doldu. Devam etmek için Abonelik menüsünden paketinizi yükseltebilirsiniz.", 0, cur_bal
+                    return False, "Your usage quota is full (100%). Upgrade your plan from the Subscription menu to continue.", 0, cur_bal
 
             usd_to_add = raw_usd_val
             if usd_to_add <= 0.0 and amount > 0:
@@ -3604,12 +3604,12 @@ def api_create_character():
     my_chars = [c for c in DB["characters"] if c.get("creator") == uname]
 
     if user.get("role") != "admin" and len(my_chars) >= int(user.get("char_limit", 3)):
-        return jsonify({"error": DB["settings"].get("limit_reached_warning", "Karakter oluşturma limitiniz doldu!")}), 403
+        return jsonify({"error": DB["settings"].get("limit_reached_warning", "Character creation limit reached!")}), 403
 
     data = request.json or {}
     name = (data.get("name") or "").strip()
     if not name:
-        return jsonify({"error": "Karakter adı zorunludur."}), 400
+        return jsonify({"error": "Character name is required."}), 400
 
     avatar_val = data.get("avatar") or "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&auto=format&fit=crop&q=80"
     ref_val = data.get("reference_image") or avatar_val
@@ -3656,7 +3656,7 @@ def api_update_character(char_id):
     for c in DB["characters"]:
         if c["id"] == char_id:
             if user.get("role") != "admin" and c.get("creator") != user["username"]:
-                return jsonify({"error": "Bu karakteri düzenleme yetkiniz yok."}), 403
+                return jsonify({"error": "You do not have permission to edit this character."}), 403
             if "name" in data and (data.get("name") or "").strip():
                 c["name"] = data["name"].strip()
             if "title" in data:
@@ -3693,7 +3693,7 @@ def api_update_character(char_id):
                 c["reference_image"] = clean_media_path(rv)
             save_db()
             return jsonify({"success": True, "character": c})
-    return jsonify({"error": "Karakter bulunamadı."}), 404
+    return jsonify({"error": "Character not found."}), 404
 
 
 @app.route("/api/characters/<char_id>", methods=["DELETE"])
@@ -3707,7 +3707,7 @@ def api_delete_character(char_id):
             DB["characters"].pop(i)
             save_db()
             return jsonify({"success": True})
-    return jsonify({"error": "Karakter bulunamadı."}), 404
+    return jsonify({"error": "Character not found."}), 404
 
 
 @app.route("/api/trained-models", methods=["POST"])
@@ -3718,12 +3718,12 @@ def api_train_model():
     my_trained = [t for t in DB["trained_models"] if t.get("creator") == uname]
 
     if user.get("role") != "admin" and len(my_trained) >= int(user.get("train_limit", 1)):
-        return jsonify({"error": DB["settings"].get("limit_reached_warning", "Model eğitme kotanız doldu!")}), 403
+        return jsonify({"error": DB["settings"].get("limit_reached_warning", "Model training quota reached!")}), 403
 
     data = request.json or {}
     name = (data.get("name") or "").strip()
     if not name:
-        return jsonify({"error": "Model adı zorunludur."}), 400
+        return jsonify({"error": "Model name is required."}), 400
 
     new_trained = {
         "id": "trn_" + uuid.uuid4().hex[:8],
@@ -3746,11 +3746,11 @@ def api_delete_trained_model(trn_id):
     for i, t in enumerate(DB["trained_models"]):
         if t["id"] == trn_id:
             if user.get("role") != "admin" and t.get("creator") != user["username"]:
-                return jsonify({"error": "Yetkiniz yok."}), 403
+                return jsonify({"error": "Permission denied."}), 403
             DB["trained_models"].pop(i)
             save_db()
             return jsonify({"success": True})
-    return jsonify({"error": "Bulunamadı."}), 404
+    return jsonify({"error": "Not found."}), 404
 
 
 @app.route("/api/rp/chats", methods=["POST"])
@@ -3761,7 +3761,7 @@ def api_start_rp_chat():
     char_id = data.get("character_id")
     char = next((c for c in DB["characters"] if c["id"] == char_id), None)
     if not char:
-        return jsonify({"error": "Karakter bulunamadı."}), 404
+        return jsonify({"error": "Character not found."}), 404
 
     chat_id = "rp_" + uuid.uuid4().hex[:8]
     first_msg = {
@@ -4770,7 +4770,7 @@ def api_delete_rp_chat(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     del DB["chats"][chat_id]
     save_db()
     return jsonify({"success": True})
@@ -4934,7 +4934,7 @@ def api_send_rp_message_stream(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or chat["user"] != user["username"]:
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     data = request.json or {}
     content = (data.get("content") or "").strip()
@@ -4947,14 +4947,14 @@ def api_send_rp_message_stream(chat_id):
 
     is_continue = bool(data.get("continue_scene")) or (bool(chat.get("is_group")) and not content and not attachments)
     if not content and not attachments and not (chat.get("is_group") and is_continue):
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+        return jsonify({"error": "Message cannot be empty."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif dil modeli bulunamadı."}), 400
+        return jsonify({"error": "No active language model found."}), 400
 
     ok, err = preflight_check_credit(user, model_obj, min_credits=1)
     if not ok:
@@ -5438,7 +5438,7 @@ def api_compress_rp_memory(chat_id):
     data = request.json or {}
     ok = compress_chat_memory_if_needed(chat, force=True, keep_recent_override=data.get("memory_keep_recent"))
     if not ok:
-        return jsonify({"error": "Özetlenecek yeni mesaj yok (mevcut tüm mesajlar zaten güncel pencerede)."}), 400
+        return jsonify({"error": "No new messages to summarize (all messages are already in the active window)."}), 400
     return jsonify({"success": True, "chat": chat})
 
 
@@ -5690,7 +5690,7 @@ def api_swipe_rp_message(chat_id):
     user = get_current_user()
     chat = DB["chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     data = request.json or {}
     msg_id = data.get("msg_id")
@@ -5932,7 +5932,7 @@ def api_save_assistant_workspace(chat_id):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     data = request.json or {}
     ws = data.get("workspace_files")
     if isinstance(ws, dict):
@@ -5984,7 +5984,7 @@ def api_assistant_run_code():
     workspace_files = data.get("workspace_files") if isinstance(data.get("workspace_files"), dict) else {}
     entry_file = (data.get("entry_file") or "").strip()
     if not entry_file or entry_file not in workspace_files:
-        return jsonify({"error": "Çalıştırılacak geçerli bir dosya seçin."}), 400
+        return jsonify({"error": "Select a valid file to execute."}), 400
 
     try:
         timeout_sec = max(5, min(300, int(data.get("timeout_seconds") or DB["settings"].get("vm_timeout_seconds", 120))))
@@ -6003,7 +6003,7 @@ def api_assistant_run_code():
     elif ext == ".sh":
         cmd = ["bash", entry_file]
     else:
-        return jsonify({"error": "Sanal makine yalnızca .py, .js, .mjs veya .sh dosyalarını çalıştırabilir (HTML için Canlı Önizleme kullanın)."}), 400
+        return jsonify({"error": "The VM can only run .py, .js, .mjs, or .sh files (use Live Preview for HTML)."}), 400
 
     tmpdir = tempfile.mkdtemp(prefix="aethel_vm_")
     start_ts = time.time()
@@ -6068,7 +6068,7 @@ def api_assistant_run_code():
             "ram_mb": ram_mb
         })
     except Exception as e:
-        return jsonify({"error": f"Sanal makine hatası: {str(e)}"}), 500
+        return jsonify({"error": f"VM execution error: {str(e)}"}), 500
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -11488,14 +11488,14 @@ def api_assistant_send_stream():
         max_tokens = 4096
 
     if not content and not attachments and not referenced_file_ids:
-        return jsonify({"error": "Lütfen bir mesaj yazın veya dosya ekleyin."}), 400
+        return jsonify({"error": "Please enter a message or attach a file."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == "chat"), None)
         or next((m for m in DB["models"] if m["type"] == "chat" and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": "Aktif sohbet modeli bulunamadı."}), 400
+        return jsonify({"error": "No active chat model found."}), 400
 
     ok, err = preflight_check_credit(user, model_obj, min_credits=1, reasoning_level=reasoning_level)
     if not ok:
@@ -11503,11 +11503,11 @@ def api_assistant_send_stream():
 
     chat = DB["assistant_chats"].get(chat_id) if chat_id else None
     if chat and chat["user"] != user["username"] and user.get("role") != "admin":
-        return jsonify({"error": "Bu sohbete erişim yetkiniz yok."}), 403
+        return jsonify({"error": "You do not have access to this chat."}), 403
 
     if not chat:
         chat_id = "ast_" + uuid.uuid4().hex[:8]
-        title_src = content or (attachments[0].get("name", "Dosya Analizi") if attachments else "Yeni Sohbet")
+        title_src = content or (attachments[0].get("name", "File Analysis") if attachments else "New Chat")
         chat = {
             "id": chat_id,
             "user": user["username"],
@@ -11831,11 +11831,11 @@ def api_assistant_send_stream():
             reply = _strip_non_agent_status_tags(reply)
             if not reply:
                 if local_fs_state and local_fs_state.get("relay_files"):
-                    reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                    reply = "Media/file(s) routed to device memory."
                 elif local_fs_state and local_fs_state.get("ops"):
-                    reply = "Cihaz klasörü güncellendi."
+                    reply = "Device folder updated."
                 elif interactive_questions:
-                    reply = "Devam etmeden önce birkaç seçiminizi bekliyorum:"
+                    reply = "Please choose your options before continuing:"
 
             # Output safety check (exempt for admins, billed to quota)
             ast_out_chk = _run_safety_check(
@@ -12505,9 +12505,9 @@ def api_assistant_regenerate_stream(chat_id):
                     return
                 if not (reply or "").strip() and local_fs_state:
                     if local_fs_state.get("relay_files"):
-                        reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                        reply = "Media/file(s) routed to device memory."
                     elif local_fs_state.get("ops"):
-                        reply = "Cihaz klasörü güncellendi."
+                        reply = "Device folder updated."
                 if reply:
                     yield f"data: {json.dumps({'delta': reply}, ensure_ascii=False)}\n\n"
 
@@ -12669,9 +12669,9 @@ def api_assistant_regenerate_stream(chat_id):
             reply = _strip_non_agent_status_tags(reply)
             if not reply and local_fs_state:
                 if local_fs_state.get("relay_files"):
-                    reply = "Medya/dosya(lar) cihaz belleğine yönlendirildi."
+                    reply = "Media/file(s) routed to device memory."
                 elif local_fs_state.get("ops"):
-                    reply = "Cihaz klasörü güncellendi."
+                    reply = "Device folder updated."
             reply, iq_regen = _extract_and_strip_ask_user_tags(reply)
             ast_r_chk = _run_safety_check(
                 user,
@@ -12722,7 +12722,7 @@ def api_delete_assistant_chat(chat_id):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     del DB["assistant_chats"][chat_id]
     save_db()
     return jsonify({"success": True})
@@ -13065,7 +13065,7 @@ def api_dm_create_group():
     name = (data.get("name") or "").strip()[:60]
     raw_members = data.get("members") or []
     if not name:
-        return jsonify({"error": "Grup adı zorunludur."}), 400
+        return jsonify({"error": "Group name is required."}), 400
     valid_members = []
     for m in raw_members:
         ms = str(m).strip()
@@ -13074,7 +13074,7 @@ def api_dm_create_group():
     if uname not in valid_members:
         valid_members.insert(0, uname)
     if len(valid_members) < 2:
-        return jsonify({"error": "En az 1 üye daha seçmelisiniz."}), 400
+        return jsonify({"error": "Please select at least 1 other member."}), 400
 
     gid = "grp_" + uuid.uuid4().hex[:8]
     DB.setdefault("dm_groups", {})[gid] = {
@@ -13095,9 +13095,9 @@ def api_dm_get_group_messages(group_id):
     user = get_current_user()
     grp = DB.setdefault("dm_groups", {}).get(group_id)
     if not grp:
-        return jsonify({"error": "Grup bulunamadı."}), 404
+        return jsonify({"error": "Group not found."}), 404
     if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
-        return jsonify({"error": "Bu gruba erişim yetkiniz yok."}), 403
+        return jsonify({"error": "You do not have access to this group."}), 403
     return jsonify({"success": True, "group": grp, "messages": grp.get("messages", [])[-100:]})
 
 
@@ -13107,15 +13107,15 @@ def api_dm_group_send_message(group_id):
     user = get_current_user()
     grp = DB.setdefault("dm_groups", {}).get(group_id)
     if not grp:
-        return jsonify({"error": "Grup bulunamadı."}), 404
+        return jsonify({"error": "Group not found."}), 404
     if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
-        return jsonify({"error": "Bu gruba mesaj gönderme yetkiniz yok."}), 403
+        return jsonify({"error": "You do not have permission to message this group."}), 403
 
     data = request.json or {}
     content = (data.get("content") or "").strip()
     media_data = data.get("media_data")
     if not content and not media_data:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+        return jsonify({"error": "Message cannot be empty."}), 400
 
     media_url = ""
     if media_data:
@@ -13151,13 +13151,13 @@ def api_dm_group_delete_message(group_id, msg_id):
     user = get_current_user()
     grp = DB.setdefault("dm_groups", {}).get(group_id)
     if not grp:
-        return jsonify({"error": "Grup bulunamadı."}), 404
+        return jsonify({"error": "Group not found."}), 404
     if user["username"] not in grp.get("members", []) and user.get("role") != "admin":
-        return jsonify({"error": "Bu gruba erişim yetkiniz yok."}), 403
+        return jsonify({"error": "You do not have access to this group."}), 403
     msgs = grp.get("messages", [])
     target = next((m for m in msgs if m.get("id") == msg_id), None)
     if not target:
-        return jsonify({"error": "Mesaj bulunamadı."}), 404
+        return jsonify({"error": "Message not found."}), 404
     if target.get("sender") != user["username"] and user.get("role") != "admin":
         return jsonify({"error": "Silme yetkiniz yok."}), 403
     grp["messages"] = [m for m in msgs if m.get("id") != msg_id]
@@ -13171,7 +13171,7 @@ def api_dm_delete_group(group_id):
     user = get_current_user()
     grp = DB.setdefault("dm_groups", {}).get(group_id)
     if not grp:
-        return jsonify({"error": "Grup bulunamadı."}), 404
+        return jsonify({"error": "Group not found."}), 404
     if grp.get("creator") != user["username"] and user.get("role") != "admin":
         return jsonify({"error": "Grubu silme yetkiniz yok."}), 403
     del DB["dm_groups"][group_id]
@@ -13184,7 +13184,7 @@ def api_dm_delete_group(group_id):
 def api_dm_get_messages(target_user):
     user = get_current_user()
     if target_user not in DB["users"]:
-        return jsonify({"error": "Kullanıcı bulunamadı."}), 404
+        return jsonify({"error": "User not found."}), 404
     rkey = get_dm_room_key(user["username"], target_user)
     msgs = DB.setdefault("dms", {}).get(rkey, [])
     return jsonify({"success": True, "messages": msgs[-100:]})
@@ -13195,12 +13195,12 @@ def api_dm_get_messages(target_user):
 def api_dm_send_message(target_user):
     user = get_current_user()
     if target_user not in DB["users"]:
-        return jsonify({"error": "Alıcı bulunamadı."}), 404
+        return jsonify({"error": "Recipient not found."}), 404
     data = request.json or {}
     content = (data.get("content") or "").strip()
     media_data = data.get("media_data")
     if not content and not media_data:
-        return jsonify({"error": "Mesaj boş olamaz."}), 400
+        return jsonify({"error": "Message cannot be empty."}), 400
 
     media_url = ""
     if media_data:
@@ -13240,7 +13240,7 @@ def api_dm_delete_message(target_user, msg_id):
     msgs = DB.setdefault("dms", {}).get(rkey, [])
     target = next((m for m in msgs if m.get("id") == msg_id), None)
     if not target:
-        return jsonify({"error": "Mesaj bulunamadı."}), 404
+        return jsonify({"error": "Message not found."}), 404
     if target.get("sender") != user["username"] and user.get("role") != "admin":
         return jsonify({"error": "Silme yetkiniz yok."}), 403
     DB["dms"][rkey] = [m for m in msgs if m.get("id") != msg_id]
@@ -13291,14 +13291,14 @@ def api_generate_media():
             mode = "txt2vid"
 
     if not prompt:
-        return jsonify({"error": "Prompt alanı boş bırakılamaz."}), 400
+        return jsonify({"error": "Prompt cannot be empty."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m["type"] == media_type), None)
         or next((m for m in DB["models"] if m["type"] == media_type and m.get("active", True)), None)
     )
     if not model_obj:
-        return jsonify({"error": f"Aktif bir {media_type} modeli bulunamadı."}), 400
+        return jsonify({"error": f"No active {media_type} model found."}), 400
 
     # 422 Engelleyici seçiliyse engelleyici modeli ve ekstra kredi maliyetini belirle
     extra_bypass_cost = 0
@@ -14495,7 +14495,7 @@ def api_admin_import_db():
     global DB
     loaded = json.load(request.files["file"]) if "file" in request.files else request.json
     if not isinstance(loaded, dict) or "settings" not in loaded:
-        return jsonify({"error": "Geçersiz JSON formatı!"}), 400
+        return jsonify({"error": "Invalid JSON format!"}), 400
 
     existing_media = DB.get("media", {})
     loaded = ensure_db_compatibility(loaded)
@@ -14625,7 +14625,7 @@ def api_admin_import_media():
     loaded = json.load(request.files["file"]) if "file" in request.files else request.json
     m_dict = loaded.get("media") if isinstance(loaded, dict) and "media" in loaded else (loaded if isinstance(loaded, dict) else None)
     if not isinstance(m_dict, dict):
-        return jsonify({"error": "Medya verisi bulunamadı!"}), 400
+        return jsonify({"error": "Media data not found!"}), 400
     extra_blobs = loaded.get("extra_blobs") if isinstance(loaded, dict) and isinstance(loaded.get("extra_blobs"), dict) else {}
 
     conn = get_pg_conn(retries=1)
@@ -14737,11 +14737,11 @@ def api_admin_import_media():
 @admin_required
 def api_admin_migrate_media_from_pg():
     if psycopg2 is None or not DATABASE_URL:
-        return jsonify({"error": "Hedef PostgreSQL veritabanı yapılandırılmamış."}), 400
+        return jsonify({"error": "Target PostgreSQL database is not configured."}), 400
     body = request.get_json(silent=True) or {}
     src_url = str(body.get("source_database_url") or "").strip()
     if not src_url.startswith(("postgres://", "postgresql://")):
-        return jsonify({"error": "Geçerli bir PostgreSQL URL'i girin (postgresql://...)."}), 400
+        return jsonify({"error": "Enter a valid PostgreSQL URL (postgresql://...)."}), 400
 
     src_conn = None
     dst_conn = None
@@ -14758,7 +14758,7 @@ def api_admin_migrate_media_from_pg():
 
         dst_conn = get_pg_conn(retries=1)
         if not dst_conn:
-            return jsonify({"error": "Yeni (hedef) PostgreSQL veritabanına bağlanılamadı."}), 500
+            return jsonify({"error": "Could not connect to target PostgreSQL database."}), 500
 
         with dst_conn.cursor() as cur:
             cur.execute("SELECT filename FROM media_blobs;")
@@ -14814,7 +14814,7 @@ def api_admin_migrate_media_from_pg():
         })
     except Exception as e:
         redacted = re.sub(r"://[^@\s]+@", "://***@", str(e))
-        return jsonify({"error": sanitize_user_error(f"Eski veritabanına bağlanılamadı veya aktarım hatası: {redacted}")}), 400
+        return jsonify({"error": sanitize_user_error(f"Could not connect to source database or migration failed: {redacted}")}), 400
     finally:
         for c_obj in (src_conn, dst_conn):
             if c_obj is not None:
@@ -14844,7 +14844,7 @@ def api_assistant_answer_question(chat_id):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
 
     data = request.json or {}
     qcard_id = str(data.get("question_card_id") or "").strip()
@@ -14889,7 +14889,7 @@ def api_assistant_export_zip():
     project_name = re.sub(r"[^a-zA-Z0-9_\-.]+", "_", str(data.get("project_name") or "aethel_project").strip()).strip("._") or "aethel_project"
     files_map = data.get("files") if isinstance(data.get("files"), dict) else {}
     if not files_map:
-        return jsonify({"error": "İndirilecek dosya bulunamadı."}), 400
+        return jsonify({"error": "File to download not found."}), 400
 
     buf = BytesIO()
     written = 0
@@ -14906,7 +14906,7 @@ def api_assistant_export_zip():
             written += 1
 
     if written == 0:
-        return jsonify({"error": "Geçerli bir dosya yolu bulunamadı."}), 400
+        return jsonify({"error": "Valid file path not found."}), 400
     buf.seek(0)
     return send_file(
         buf,
@@ -14988,7 +14988,7 @@ def api_audio_speech():
     fmt = str(data.get("response_format") or "").strip()
     speed = data.get("speed", 1.0)
     if not text:
-        return jsonify({"error": "Seslendirilecek metin boş olamaz."}), 400
+        return jsonify({"error": "Text to speak cannot be empty."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "tts"), None)
@@ -15027,11 +15027,11 @@ def api_audio_speech():
 def api_audio_clone_voice():
     user = get_current_user()
     if "file" not in request.files:
-        return jsonify({"error": "Referans ses dosyası yükleyin."}), 400
+        return jsonify({"error": "Please upload a reference audio file."}), 400
     f = request.files["file"]
     raw = f.read()
     if len(raw) > 20 * 1024 * 1024:
-        return jsonify({"error": "Ses dosyası 20 MB'dan küçük olmalıdır."}), 400
+        return jsonify({"error": "Audio file must be smaller than 20 MB."}), 400
     label = str(request.form.get("name") or f.filename or "Özel Ses").strip()[:50]
     model_id = str(request.form.get("model_id") or "").strip()
 
@@ -15081,11 +15081,11 @@ def api_audio_delete_cloned_voice(voice_id):
 def api_audio_transcribe():
     user = get_current_user()
     if "file" not in request.files:
-        return jsonify({"error": "Ses dosyası yükleyin."}), 400
+        return jsonify({"error": "Please upload an audio file."}), 400
     f = request.files["file"]
     raw = f.read()
     if len(raw) > 25 * 1024 * 1024:
-        return jsonify({"error": "Ses dosyası 25 MB'dan küçük olmalıdır."}), 400
+        return jsonify({"error": "Audio file must be smaller than 25 MB."}), 400
     model_id = str(request.form.get("model_id") or "").strip()
     timestamps = str(request.form.get("timestamps") or "false").lower() == "true"
 
@@ -15129,7 +15129,7 @@ def api_audio_music():
     instrumental = bool(data.get("force_instrumental", False))
     lyrics = str(data.get("lyrics") or "").strip()
     if not prompt:
-        return jsonify({"error": "Müzik veya efekt açıklaması boş olamaz."}), 400
+        return jsonify({"error": "Music or sound effect description cannot be empty."}), 400
 
     model_obj = (
         next((m for m in DB["models"] if m["id"] == model_id and m.get("type") == "music"), None)
@@ -15168,7 +15168,7 @@ def api_audio_music():
 def api_audio_voice_change():
     user = get_current_user()
     if "file" not in request.files:
-        return jsonify({"error": "Ses dosyası yükleyin."}), 400
+        return jsonify({"error": "Please upload an audio file."}), 400
     f = request.files["file"]
     raw = f.read()
     model_id = str(request.form.get("model_id") or "").strip()
@@ -15242,7 +15242,7 @@ def api_billing_checkout_intent():
     plan_id = str(data.get("plan_id") or "").strip()
     return_url = str(data.get("return_url") or "").strip()
     if not plan_id:
-        return jsonify({"error": "Plan seçimi zorunludur."}), 400
+        return jsonify({"error": "Plan selection is required."}), 400
     with db_lock:
         intent, err = subscription_engine.create_checkout_intent(DB, user["username"], plan_id, return_url=return_url)
         if err:
@@ -15257,7 +15257,7 @@ def api_billing_checkout_status(session_id):
     user = get_current_user()
     sess = DB.get("billing_sessions", {}).get(session_id)
     if not sess or (sess.get("username") != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Ödeme oturumu bulunamadı."}), 404
+        return jsonify({"error": "Checkout session not found."}), 404
     is_admin = (user.get("role") == "admin")
     return jsonify({
         "success": True,
@@ -15326,7 +15326,7 @@ def api_admin_plans():
     data = request.json or {}
     pid = re.sub(r"[^a-z0-9_-]", "", str(data.get("id") or "").strip().lower())
     if not pid:
-        return jsonify({"error": "Plan ID zorunludur (örn: plus)."}), 400
+        return jsonify({"error": "Plan ID is required (e.g. plus)."}), 400
     with db_lock:
         plans = DB.setdefault("subscription_plans", [])
         existing = next((p for p in plans if isinstance(p, dict) and p.get("id") == pid), None)
@@ -15379,7 +15379,7 @@ def api_admin_plans():
 @admin_required
 def api_admin_delete_plan(plan_id):
     if plan_id == "free":
-        return jsonify({"error": "Ücretsiz temel plan silinemez."}), 400
+        return jsonify({"error": "The free base plan cannot be deleted."}), 400
     with db_lock:
         DB["subscription_plans"] = [p for p in DB.get("subscription_plans", []) if p.get("id") != plan_id]
         save_db_unlocked()
@@ -15420,7 +15420,7 @@ def api_admin_bank_config():
 def api_admin_user_subscription(username):
     u = DB.get("users", {}).get(username)
     if not u:
-        return jsonify({"error": "Kullanıcı bulunamadı."}), 404
+        return jsonify({"error": "User not found."}), 404
     data = request.json or {}
     with db_lock:
         sub = subscription_engine.ensure_user_subscription(u, DB)
@@ -15444,7 +15444,7 @@ def api_assistant_pinned_instruction(chat_id):
     user = get_current_user()
     chat = DB.get("assistant_chats", {}).get(chat_id)
     if not chat or (chat.get("user") != user["username"] and user.get("role") != "admin"):
-        return jsonify({"error": "Sohbet bulunamadı."}), 404
+        return jsonify({"error": "Chat not found."}), 404
     data = request.json or {}
     instruction = str(data.get("instruction") or "").strip()[:2000]
     chat["pinned_instruction"] = instruction
