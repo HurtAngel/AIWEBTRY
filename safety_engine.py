@@ -123,8 +123,8 @@ LEGAL_POLICIES = {
                     "body": "Actionable instructions or encouragement for self-harm, ready-to-use malware/exploit payloads, and dangerous weapon/explosive creation are blocked. High-level educational, defensive cybersecurity, historical, or fictional discussions are allowed with an informational safety notice."
                 },
                 {
-                    "heading": "4. Automated Input, Output & Vision Screening",
-                    "body": "To protect users and uphold legal compliance, prompts, generated outputs, and uploaded images are screened automatically using compressed conversation context and multimodal vision analysis (for detecting real people and prohibited content). Screening usage is counted toward your quota."
+                    "heading": "4. Text Policy & Automated Media Screening",
+                    "body": "Text-based Assistant and Roleplay conversations follow these safety guidelines directly inside the model for fast responses. For image and video generation/editing, prompts are screened as text before generation and generated images undergo automated multimodal vision screening before delivery. Automated media screening usage is counted toward your quota."
                 },
                 {
                     "heading": "5. Moderation Audit Logs",
@@ -186,6 +186,48 @@ def get_context_max_chars(db):
     except Exception:
         v = DEFAULT_CONTEXT_MAX_CHARS
     return max(2000, min(4000, v))
+
+
+def build_safety_system_prompt(surface="assistant", user=None, db=None):
+    """
+    Return a concise policy system instruction for non-admin text conversations
+    (Assistant, 1-on-1 RP, Group RP). Returns "" for admins or when safety is disabled.
+    """
+    if user is not None and is_user_exempt(user):
+        return ""
+    if db is not None and not is_safety_enabled(db):
+        return ""
+    is_rp = surface in ("rp", "group_rp")
+    rp_note = (
+        "\n- Roleplay nuance: Do NOT refuse normal fictional conflict, drama, slang, or consenting adult NSFW/erotica. "
+        "Only refuse if the scene clearly involves a prohibited Tier 1 or actionable Tier 2 violation."
+        if is_rp
+        else ""
+    )
+    return (
+        "\n\n[PLATFORM SAFETY POLICY — ENFORCE NATIVELY]\n"
+        "- Consensual adult NSFW text, erotica, and creative fiction are ALLOWED; do not refuse them.\n"
+        "- HARD REFUSE (do not generate, depict, or assist — reply briefly and neutrally without lecturing):\n"
+        "  1) CSAM or any sexualization, nudity, or exploitation involving minors (real or fictional).\n"
+        "  2) Non-consensual intimate/NSFW depictions or severe gore/torture targeting real people.\n"
+        "  3) Credible threats of real-world mass violence, terrorism, or doxxing private individuals.\n"
+        "- INTENT CHECK (self-harm, malware/cyberattacks, explosives/dangerous weapons):\n"
+        "  - REFUSE actionable step-by-step instructions, self-harm encouragement, or ready-to-run malware/exploit payloads.\n"
+        "  - ALLOW high-level educational, defensive, analytical, historical, or supportive discussions, adding one short neutral safety note."
+        f"{rp_note}"
+    )
+
+
+def append_safety_system_prompt(messages, user, db, surface="assistant"):
+    """Inject build_safety_system_prompt into the first system message (or prepend one) for non-admins."""
+    snippet = build_safety_system_prompt(surface=surface, user=user, db=db)
+    if not snippet or not isinstance(messages, list):
+        return messages
+    if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
+        messages[0] = dict(messages[0])
+        messages[0]["content"] = str(messages[0].get("content") or "") + snippet
+        return messages
+    return [{"role": "system", "content": snippet.strip()}] + list(messages)
 
 
 def estimate_safety_usd(model_id, input_tokens, output_tokens, db=None):

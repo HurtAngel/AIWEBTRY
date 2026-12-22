@@ -4055,6 +4055,7 @@ def _run_group_rp_turn_sse(
                 is_required=is_req,
                 characters_by_id=chars_by_id,
             )
+            a_msgs = safety_engine.append_safety_system_prompt(a_msgs, user, DB, surface="group_rp")
             raw_nm = str(ch.get("name") or st.get("name") or "Character").strip()
             disp_nm = display_map.get(cid) or raw_nm
             actor_jobs.append((cid, raw_nm, disp_nm, actor_model, a_msgs, is_req))
@@ -4197,6 +4198,7 @@ def _run_group_rp_turn_sse(
                 is_required=True,
                 characters_by_id=chars_by_id,
             )
+            forced_msgs = safety_engine.append_safety_system_prompt(forced_msgs, user, DB, surface="group_rp")
             forced_res = _run_one_actor((lead_cid, lead_raw_nm, lead_disp_nm, lead_model, forced_msgs, True))
             _bill_actor_result(forced_res)
             if forced_res.get("ok") and not forced_res.get("passed"):
@@ -4233,6 +4235,7 @@ def _run_group_rp_turn_sse(
                 brand=brand, pacing_hint=pacing_note,
                 active_actor_ids=[d["char_id"] for d in ordered_drafts],
             )
+            comp_msgs = safety_engine.append_safety_system_prompt(comp_msgs, user, DB, surface="group_rp")
             comp_chunks = []
             comp_usage = {}
             comp_meta = {"used_model": model_obj}
@@ -4342,36 +4345,6 @@ def _run_group_rp_turn_sse(
             except Exception:
                 pass
 
-        # Output safety check (exempt for admins, billed to quota)
-        group_safety_warning = ""
-        if final_reply and not comp_stopped:
-            grp_out_chk = _run_safety_check(
-                user,
-                surface="group_rp",
-                stage="output",
-                text=final_reply,
-                context_messages=chat.get("messages", [])[:-1],
-                extra_context=f"Scenario: {str(chat.get('group_scenario') or '')[:300]}",
-            )
-            if not grp_out_chk.get("allowed", True):
-                if pop_user_on_fail and chat.get("messages") and chat["messages"][-1].get("role") == "user":
-                    chat["messages"].pop()
-                atomic_charge_credits(uname_snap, max(1, total_credits), log_entry={
-                    "model": model_obj["name"],
-                    "api_model_id": model_obj["api_model_id"],
-                    "action": "rp_group_blocked_out",
-                    "input_tokens": total_in,
-                    "output_tokens": total_out,
-                    "raw_usd_cost": round(total_raw_usd, 6),
-                    "breakdown": breakdown,
-                })
-                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'error': grp_out_chk.get('user_message') or 'This response violated our safety guidelines.'}, ensure_ascii=False)}\n\n"
-                return
-            if grp_out_chk.get("warning_message"):
-                group_safety_warning = grp_out_chk["warning_message"]
-                yield f"data: {json.dumps({'safety_warning': group_safety_warning}, ensure_ascii=False)}\n\n"
-
         is_truncated = bool((not comp_stopped) and final_reply and group_rp_engine.looks_truncated(final_reply))
         swipe_meta_entry = {
             "speakers": list(speakers_list),
@@ -4464,10 +4437,6 @@ def _run_group_rp_turn_sse(
         quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
         done_evt = {"stopped": True} if comp_stopped else {"done": True}
         done_evt.update({"chat": chat, "quota": quota_now, "credits": new_bal if is_admin_snap else None})
-        if group_safety_warning:
-            done_evt["safety_warning"] = group_safety_warning
-            if chat.get("messages") and chat["messages"][-1].get("role") == "assistant":
-                chat["messages"][-1]["safety_warning"] = group_safety_warning
         yield f"data: {json.dumps(done_evt, ensure_ascii=False)}\n\n"
     except Exception as e:
         if pop_user_on_fail and chat.get("messages") and chat["messages"][-1].get("role") == "user":
@@ -4869,7 +4838,8 @@ def build_rp_prompt_messages(user, char, chat, current_user_payload=None, contex
         f"- KİMLİK KURALI: Sen {brand} platformuna ait özel bir Roleplay yapay zekasısın. OOC dahil hiçbir durumda Venice, OpenAI, Anthropic, DeepSeek, Qwen, Llama veya temel API model adlarını söyleme."
     )
 
-    system_content = f"{sys_prefix}{ooc_rule}\n\n{char_info}{trained_extra}\n\n{persona_info}{memory_block}"
+    safety_rule = safety_engine.build_safety_system_prompt(surface="rp", user=user, db=DB)
+    system_content = f"{sys_prefix}{ooc_rule}{safety_rule}\n\n{char_info}{trained_extra}\n\n{persona_info}{memory_block}"
     msgs = list(chat.get("messages", []) or [])
     summarized_count = max(0, min(int(chat.get("memory_summarized_count", 0) or 0), len(msgs)))
 
@@ -4991,19 +4961,6 @@ def api_send_rp_message_stream(chat_id):
         saved_attachments, user_payload = _prepare_rp_turn_attachments(
             user, chat, prompt_text_for_actors, attachments, image_detail=image_detail
         )
-        if not is_continue_req:
-            grp_in_chk = _run_safety_check(
-                user,
-                surface="group_rp",
-                stage="input",
-                text=clean_content,
-                context_messages=chat.get("messages", []),
-                extra_context=f"Scenario: {str(chat.get('group_scenario') or '')[:300]}",
-                api_content=user_payload,
-                attachments=attachments,
-            )
-            if not grp_in_chk.get("allowed", True):
-                return jsonify({"error": grp_in_chk.get("user_message") or "This request violates our safety guidelines."}), 403
         visible_to = [whisper_id] if whisper_id else list(present_here)
         stored_text = clean_content or ("(Continue)" if is_continue_req else "(Attached Image)")
         user_msg = {
@@ -5053,19 +5010,6 @@ def api_send_rp_message_stream(chat_id):
     saved_attachments, user_payload = _prepare_rp_turn_attachments(
         user, chat, content, attachments, image_detail=image_detail
     )
-    rp_in_chk = _run_safety_check(
-        user,
-        surface="rp",
-        stage="input",
-        text=content,
-        context_messages=chat.get("messages", []),
-        extra_context=f"Character: {char.get('name', '')} | Scenario: {str(char.get('scenario') or '')[:260]}",
-        api_content=user_payload,
-        attachments=attachments,
-    )
-    if not rp_in_chk.get("allowed", True):
-        return jsonify({"error": rp_in_chk.get("user_message") or "This request violates our safety guidelines."}), 403
-    rp_in_warning = rp_in_chk.get("warning_message") or ""
     stored_text = content or "(Attached Image)"
     user_msg = {
         "id": "msg_" + uuid.uuid4().hex[:8],
@@ -5158,25 +5102,6 @@ def api_send_rp_message_stream(chat_id):
             in_tok = int(usage_out.get("prompt_tokens") or prompt_est_tokens)
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
-            rp_out_chk = _run_safety_check(
-                user,
-                surface="rp",
-                stage="output",
-                text=ai_reply,
-                context_messages=chat.get("messages", [])[:-1],
-                extra_context=f"Character: {char.get('name', '')} | Scenario: {str(char.get('scenario') or '')[:260]}",
-            )
-            if not rp_out_chk.get("allowed", True):
-                chat["messages"].pop()
-                atomic_charge_credits(uname_snap, charge_credits, log_entry={
-                    "model": used_model["name"], "api_model_id": used_model["api_model_id"],
-                    "action": "rp_chat_blocked_out", "input_tokens": in_tok, "output_tokens": out_tok,
-                    "raw_usd_cost": raw_usd
-                })
-                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'error': rp_out_chk.get('user_message') or 'This response violated our safety guidelines.'}, ensure_ascii=False)}\n\n"
-                return
-            rp_warn = rp_out_chk.get("warning_message") or rp_in_warning
             ai_msg = {
                 "id": "msg_" + uuid.uuid4().hex[:8],
                 "role": "assistant",
@@ -5185,9 +5110,6 @@ def api_send_rp_message_stream(chat_id):
                 "active_swipe": 0,
                 "timestamp": datetime.now().strftime("%H:%M")
             }
-            if rp_warn:
-                ai_msg["safety_warning"] = rp_warn
-                yield f"data: {json.dumps({'safety_warning': rp_warn}, ensure_ascii=False)}\n\n"
             chat["messages"].append(ai_msg)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             compress_chat_memory_if_needed(chat, keep_recent_override=memory_keep_recent)
@@ -5198,10 +5120,7 @@ def api_send_rp_message_stream(chat_id):
             })
             u_now = DB["users"].get(uname_snap)
             quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
-            done_rp = {'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}
-            if rp_warn:
-                done_rp['safety_warning'] = rp_warn
-            yield f"data: {json.dumps(done_rp, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_admin_snap else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             chat["messages"].pop()
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
@@ -5385,6 +5304,16 @@ def api_rp_generate_scene_image(chat_id):
         )
         if api_err or not data_url:
             return jsonify({"error": api_err or "Scene image generation failed."}), 400
+        sc_out_chk = _run_safety_check(
+            user,
+            surface="rp_scene_image",
+            stage="media_output",
+            text=scene_prompt,
+            extra_context=f"Character: {char.get('name', '')}",
+            image_refs=[data_url],
+        )
+        if not sc_out_chk.get("allowed", True):
+            return jsonify({"error": sc_out_chk.get("user_message") or "The generated image violated our safety guidelines."}), 403
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
         return jsonify({"error": sanitize_user_error(e)}), 500
@@ -5543,26 +5472,6 @@ def api_regenerate_rp_message_stream(chat_id):
             in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
             out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(ai_reply))
             charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
-            rpr_chk = _run_safety_check(
-                user,
-                surface="rp",
-                stage="output",
-                text=ai_reply,
-                context_messages=temp_chat_copy.get("messages", []),
-                extra_context=f"Character: {char.get('name', '')} | Scenario: {str(char.get('scenario') or '')[:260]}",
-            )
-            if not rpr_chk.get("allowed", True):
-                atomic_charge_credits(user["username"], charge_credits, log_entry={
-                    "model": used_model["name"], "api_model_id": used_model["api_model_id"],
-                    "action": "rp_regen_blocked_out", "input_tokens": in_tok, "output_tokens": out_tok,
-                    "raw_usd_cost": raw_usd
-                })
-                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'error': rpr_chk.get('user_message') or 'This response violated our safety guidelines.'}, ensure_ascii=False)}\n\n"
-                return
-            rpr_warn = rpr_chk.get("warning_message") or ""
-            if rpr_warn:
-                yield f"data: {json.dumps({'safety_warning': rpr_warn}, ensure_ascii=False)}\n\n"
             if has_trailing_ai:
                 last_msg = chat["messages"][-1]
                 if "swipes" not in last_msg:
@@ -5570,22 +5479,15 @@ def api_regenerate_rp_message_stream(chat_id):
                 last_msg["swipes"].append(ai_reply)
                 last_msg["active_swipe"] = len(last_msg["swipes"]) - 1
                 last_msg["content"] = ai_reply
-                if rpr_warn:
-                    last_msg["safety_warning"] = rpr_warn
-                else:
-                    last_msg.pop("safety_warning", None)
             else:
-                new_ai_m = {
+                chat["messages"].append({
                     "id": "msg_" + uuid.uuid4().hex[:8],
                     "role": "assistant",
                     "content": ai_reply,
                     "swipes": [ai_reply],
                     "active_swipe": 0,
                     "timestamp": datetime.now().strftime("%H:%M")
-                }
-                if rpr_warn:
-                    new_ai_m["safety_warning"] = rpr_warn
-                chat["messages"].append(new_ai_m)
+                })
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
                 "model": used_model["name"], "api_model_id": used_model["api_model_id"],
@@ -5594,10 +5496,7 @@ def api_regenerate_rp_message_stream(chat_id):
             })
             is_adm_rp = (user.get("role") == "admin")
             quota_now = subscription_engine.get_user_quota_summary(user, DB, include_internal=is_adm_rp)
-            done_rpr = {'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_adm_rp else None}
-            if rpr_warn:
-                done_rpr['safety_warning'] = rpr_warn
-            yield f"data: {json.dumps(done_rpr, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': chat, 'quota': quota_now, 'credits': new_bal if is_adm_rp else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
@@ -5806,7 +5705,8 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
         ),
     }.get(r_lvl, "")
 
-    base = ((custom_system or "").strip() or f"You are {full_identity}, an uncensored, intelligent, self-aware AI assistant on {platform_name}.") + "\n\n" + identity_rule + "\n" + reasoning_guidance
+    safety_rule = safety_engine.build_safety_system_prompt(surface="assistant", user=user, db=DB)
+    base = ((custom_system or "").strip() or f"You are {full_identity}, an intelligent, self-aware AI assistant on {platform_name}.") + "\n\n" + identity_rule + "\n" + reasoning_guidance + safety_rule
 
     if isinstance(user, dict):
         u_instr = str(user.get("assistant_custom_instructions") or "").strip()
@@ -11526,20 +11426,6 @@ def api_assistant_send_stream():
         image_detail=image_detail,
         referenced_file_ids=referenced_file_ids
     )
-    ast_in_chk = _run_safety_check(
-        user,
-        surface="assistant",
-        stage="input",
-        text=content,
-        context_messages=chat.get("messages", [])[:-1],
-        api_content=api_user_content,
-        attachments=attachments,
-    )
-    if not ast_in_chk.get("allowed", True):
-        if chat.get("messages"):
-            chat["messages"].pop()
-        return jsonify({"error": ast_in_chk.get("user_message") or "This request violates our safety guidelines."}), 403
-    ast_in_warning = ast_in_chk.get("warning_message") or ""
     is_admin_snap = (user.get("role") == "admin")
     avail_audio = [
         pricing_engine.sanitize_model_for_client(m, is_admin=is_admin_snap)
@@ -11837,26 +11723,8 @@ def api_assistant_send_stream():
                 elif interactive_questions:
                     reply = "Please choose your options before continuing:"
 
-            # Output safety check (exempt for admins, billed to quota)
-            ast_out_chk = _run_safety_check(
-                user,
-                surface="assistant",
-                stage="output",
-                text=reply,
-                context_messages=chat.get("messages", [])[:-1],
-            )
-            if not ast_out_chk.get("allowed", True):
-                if chat.get("messages"):
-                    chat["messages"].pop()
-                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'error': ast_out_chk.get('user_message') or 'This response violated our safety guidelines.'}, ensure_ascii=False)}\n\n"
-                return
-            ast_warn = ast_out_chk.get("warning_message") or ast_in_warning
-
             if interactive_questions:
                 yield f"data: {json.dumps({'interactive_questions': interactive_questions}, ensure_ascii=False)}\n\n"
-            if ast_warn:
-                yield f"data: {json.dumps({'safety_warning': ast_warn}, ensure_ascii=False)}\n\n"
 
             msg_obj = {"role": "assistant", "content": reply}
             if reason_txt:
@@ -11868,8 +11736,6 @@ def api_assistant_send_stream():
                 msg_obj["generated_files"] = generated_files
             if local_fs_state and local_fs_state.get("relay_files"):
                 msg_obj["local_relay_files"] = local_fs_state["relay_files"]
-            if ast_warn:
-                msg_obj["safety_warning"] = ast_warn
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
@@ -11885,8 +11751,6 @@ def api_assistant_send_stream():
                 done_payload["assistant_memory"] = u_now["assistant_memory"]
             if memory_warning:
                 done_payload["memory_warning"] = memory_warning
-            if ast_warn:
-                done_payload["safety_warning"] = ast_warn
             yield f"data: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
         except Exception as e:
             if chat.get("messages"):
@@ -11957,27 +11821,14 @@ def api_assistant_send():
         user, chat, content, attachments,
         image_detail=image_detail, referenced_file_ids=referenced_file_ids
     )
-    ast_ns_in = _run_safety_check(
-        user,
-        surface="assistant",
-        stage="input",
-        text=content,
-        context_messages=chat.get("messages", [])[:-1],
-        api_content=api_user_content,
-        attachments=attachments,
-    )
-    if not ast_ns_in.get("allowed", True):
-        if chat.get("messages"):
-            chat["messages"].pop()
-        return jsonify({"error": ast_ns_in.get("user_message") or "This request violates our safety guidelines."}), 403
-    ast_ns_warn = ast_ns_in.get("warning_message") or ""
     sys_prompt = build_assistant_system_prompt(
         code_mode=code_mode,
         workspace_files=chat.get("workspace_files") or workspace_files,
         active_file=active_file,
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
-        chat=chat
+        chat=chat,
+        user=user
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -12004,36 +11855,14 @@ def api_assistant_send():
     in_tok = int(usage.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
     out_tok = int(usage.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
     charge_credits, raw_usd = pricing_engine.calculate_token_charge(used_model, in_tok, out_tok, DB)
-    ast_ns_out = _run_safety_check(
-        user,
-        surface="assistant",
-        stage="output",
-        text=reply,
-        context_messages=chat.get("messages", [])[:-1],
-    )
-    if not ast_ns_out.get("allowed", True):
-        chat["messages"].pop()
-        atomic_charge_credits(user["username"], charge_credits, log_entry={
-            "model": used_model["name"], "api_model_id": used_model["api_model_id"],
-            "action": "assistant_blocked_out", "input_tokens": in_tok, "output_tokens": out_tok,
-            "raw_usd_cost": raw_usd
-        })
-        return jsonify({"error": ast_ns_out.get("user_message") or "This response violated our safety guidelines."}), 403
-    ns_warn = ast_ns_out.get("warning_message") or ast_ns_warn
-    ns_msg = {"role": "assistant", "content": reply}
-    if ns_warn:
-        ns_msg["safety_warning"] = ns_warn
-    chat["messages"].append(ns_msg)
+    chat["messages"].append({"role": "assistant", "content": reply})
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     _, _, new_bal = atomic_charge_credits(user["username"], charge_credits, log_entry={
         "model": used_model["name"], "api_model_id": used_model["api_model_id"],
         "action": "assistant_chat", "input_tokens": in_tok, "output_tokens": out_tok,
         "raw_usd_cost": raw_usd
     })
-    resp_ns = {"success": True, "chat": _client_chat_snapshot(chat), "credits": new_bal}
-    if ns_warn:
-        resp_ns["safety_warning"] = ns_warn
-    return jsonify(resp_ns)
+    return jsonify({"success": True, "chat": _client_chat_snapshot(chat), "credits": new_bal})
 
 
 @app.route("/api/assistant/img2img", methods=["POST"])
@@ -12101,6 +11930,15 @@ def api_assistant_img2img():
         )
         if api_err or not data_url:
             return jsonify({"error": api_err or "Img2Img edit failed. No credits charged."}), 400
+        img2img_out_chk = _run_safety_check(
+            user,
+            surface="assistant_img2img",
+            stage="media_output",
+            text=prompt,
+            image_refs=[data_url],
+        )
+        if not img2img_out_chk.get("allowed", True):
+            return jsonify({"error": img2img_out_chk.get("user_message") or "The generated image violated our safety guidelines."}), 403
         media_id, public_url, size_kb = save_media_file_helper(data_url, "image")
     except Exception as e:
         return jsonify({"error": sanitize_user_error(e)}), 500
@@ -12673,22 +12511,8 @@ def api_assistant_regenerate_stream(chat_id):
                 elif local_fs_state.get("ops"):
                     reply = "Device folder updated."
             reply, iq_regen = _extract_and_strip_ask_user_tags(reply)
-            ast_r_chk = _run_safety_check(
-                user,
-                surface="assistant",
-                stage="output",
-                text=reply,
-                context_messages=chat.get("messages", []),
-            )
-            if not ast_r_chk.get("allowed", True):
-                yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'error': ast_r_chk.get('user_message') or 'This response violated our safety guidelines.'}, ensure_ascii=False)}\n\n"
-                return
-            ast_r_warn = ast_r_chk.get("warning_message") or ""
             if iq_regen:
                 yield f"data: {json.dumps({'interactive_questions': iq_regen}, ensure_ascii=False)}\n\n"
-            if ast_r_warn:
-                yield f"data: {json.dumps({'safety_warning': ast_r_warn}, ensure_ascii=False)}\n\n"
             msg_obj = {"role": "assistant", "content": reply}
             if reason_txt:
                 msg_obj["reasoning_content"] = reason_txt
@@ -12699,17 +12523,12 @@ def api_assistant_regenerate_stream(chat_id):
                 msg_obj["generated_files"] = generated_files
             if local_fs_state and local_fs_state.get("relay_files"):
                 msg_obj["local_relay_files"] = local_fs_state["relay_files"]
-            if ast_r_warn:
-                msg_obj["safety_warning"] = ast_r_warn
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             save_db()
             is_adm_r = (user.get("role") == "admin")
             quota_now = subscription_engine.get_user_quota_summary(user, DB, include_internal=is_adm_r)
-            done_ar = {'done': True, 'chat': _client_chat_snapshot(chat), 'quota': quota_now, 'credits': new_bal if is_adm_r else None}
-            if ast_r_warn:
-                done_ar['safety_warning'] = ast_r_warn
-            yield f"data: {json.dumps(done_ar, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'quota': quota_now, 'credits': new_bal if is_adm_r else None}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': sanitize_user_error(e)}, ensure_ascii=False)}\n\n"
 
@@ -13379,7 +13198,18 @@ def api_generate_media():
         if api_err or not data_url:
             return jsonify({"error": api_err or "Media generation failed. No credits charged."}), 400
     except Exception as e:
-        return jsonify({"error": f"API Connection Error: {str(e)}"}), 500
+        return jsonify({"error": sanitize_user_error(e)}), 500
+
+    if media_type == "image":
+        media_out_chk = _run_safety_check(
+            user,
+            surface="media_image",
+            stage="media_output",
+            text=final_prompt,
+            image_refs=[data_url],
+        )
+        if not media_out_chk.get("allowed", True):
+            return jsonify({"error": media_out_chk.get("user_message") or "The generated image violated our safety guidelines."}), 403
 
     try:
         media_id, public_url, size_kb = save_media_file_helper(data_url, media_type)
