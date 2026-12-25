@@ -3102,6 +3102,7 @@ function renderAstSessionFilesUI() {
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button type="button" onclick="renameAstSessionFilePrompt('${safeFid}', event)" class="px-1.5 py-1 rounded-lg bg-[#202226] hover:bg-[#2a2d33] text-[10.5px] text-[#9aa0a6] hover:text-white transition" title="Edit title">Title</button>
                         <button type="button" onclick="toggleRefSessionFile('${safeFid}')" class="text-[11px] font-medium px-1.5 py-1 rounded-lg ${selected ? 'text-[#a8c7fa]' : 'text-[#6c727a] hover:text-white'}">${selected ? 'Tagged' : 'Tag'}</button>
+                        <button type="button" onclick="deleteAstSessionFile('${safeFid}', event)" class="icon-btn icon-btn-danger w-6 h-6" title="Delete file" aria-label="Delete file">${ICON.trash}</button>
                     </div>
                 </div>`;
             }).join("");
@@ -3966,6 +3967,29 @@ async function deleteAstMsg(idx) {
     if (!STATE.activeAstChat || !STATE.activeAstChat.id) return;
     const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/message/${idx}`, { method: "DELETE" });
     const data = await res.json();
+    if (data.chat) {
+        const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
+        if (cIdx > -1) STATE.assistant_chats[cIdx] = data.chat;
+        STATE.activeAstChat = data.chat;
+        renderAssistantSidebar();
+        renderAssistantMessages();
+    }
+}
+
+async function deleteAstSessionFile(fileId, evt) {
+    if (evt && typeof evt.stopPropagation === "function") evt.stopPropagation();
+    if (!STATE.activeAstChat || !STATE.activeAstChat.id || !fileId) return;
+    if (!confirm("Delete this file/media from chat permanently?")) return;
+    const res = await fetch(`/api/assistant/chats/${STATE.activeAstChat.id}/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+        if (typeof showAppToast === "function") showAppToast(data.error || "Could not delete file.");
+        else alert(data.error || "Could not delete file.");
+        return;
+    }
+    if (Array.isArray(STATE.astReferencedFileIds)) {
+        STATE.astReferencedFileIds = STATE.astReferencedFileIds.filter(id => id !== fileId);
+    }
     if (data.chat) {
         const cIdx = STATE.assistant_chats.findIndex(c => c.id === data.chat.id);
         if (cIdx > -1) STATE.assistant_chats[cIdx] = data.chat;

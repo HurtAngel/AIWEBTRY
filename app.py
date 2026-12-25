@@ -12259,7 +12259,29 @@ def api_assistant_edit_or_delete_message(chat_id, msg_idx):
         return jsonify({"error": "Message not found."}), 404
 
     if request.method == "DELETE":
-        msgs.pop(msg_idx)
+        popped = msgs.pop(msg_idx)
+        gen_files = popped.get("generated_files") or []
+        rm_fids = {str(g.get("file_id") or "").strip() for g in gen_files if isinstance(g, dict) and g.get("file_id")}
+        rm_mids = {str(g.get("id") or "").strip() for g in gen_files if isinstance(g, dict) and g.get("id")}
+        if rm_fids or rm_mids:
+            sfiles = chat.get("session_files") or []
+            kept_sf = []
+            for sf in sfiles:
+                if not isinstance(sf, dict):
+                    continue
+                if (sf.get("file_id") and str(sf["file_id"]).strip() in rm_fids) or (sf.get("media_id") and str(sf["media_id"]).strip() in rm_mids):
+                    continue
+                kept_sf.append(sf)
+            chat["session_files"] = kept_sf
+            for mid_rm in rm_mids:
+                m_obj = DB.get("media", {}).pop(mid_rm, None)
+                if m_obj and m_obj.get("file_path"):
+                    try:
+                        fp_rm = os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(m_obj["file_path"])))
+                        if os.path.exists(fp_rm):
+                            os.remove(fp_rm)
+                    except Exception:
+                        pass
         chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         save_db()
         return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
@@ -12271,6 +12293,60 @@ def api_assistant_edit_or_delete_message(chat_id, msg_idx):
     msgs[msg_idx]["content"] = new_content
     if bool(data.get("trim_after", False)):
         chat["messages"] = msgs[:msg_idx + 1]
+    chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_db()
+    return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
+
+
+@app.route("/api/assistant/chats/<chat_id>/files/<file_id>", methods=["DELETE"])
+@login_required
+def api_assistant_delete_session_file(chat_id, file_id):
+    user = get_current_user()
+    chat = DB["assistant_chats"].get(chat_id)
+    if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
+        return jsonify({"error": "Chat not found."}), 404
+    fid = str(file_id or "").strip()
+    if not fid:
+        return jsonify({"error": "File ID is required."}), 400
+
+    rm_mids = set()
+    sfiles = chat.get("session_files") or []
+    new_sf = []
+    removed = False
+    for sf in sfiles:
+        if isinstance(sf, dict) and (str(sf.get("file_id") or "").strip() == fid or str(sf.get("media_id") or "").strip() == fid):
+            removed = True
+            if sf.get("media_id"):
+                rm_mids.add(str(sf["media_id"]).strip())
+            continue
+        new_sf.append(sf)
+    chat["session_files"] = new_sf
+
+    for m in (chat.get("messages") or []):
+        gf = m.get("generated_files")
+        if isinstance(gf, list) and gf:
+            new_gf = []
+            for g in gf:
+                if isinstance(g, dict) and (str(g.get("file_id") or "").strip() == fid or str(g.get("id") or "").strip() == fid or str(g.get("id") or "").strip() in rm_mids):
+                    removed = True
+                    if g.get("id"):
+                        rm_mids.add(str(g["id"]).strip())
+                    continue
+                new_gf.append(g)
+            m["generated_files"] = new_gf
+
+    for mid_rm in rm_mids:
+        m_obj = DB.get("media", {}).pop(mid_rm, None)
+        if m_obj and m_obj.get("file_path"):
+            try:
+                fp_rm = os.path.join(MEDIA_DIR, os.path.basename(clean_media_path(m_obj["file_path"])))
+                if os.path.exists(fp_rm):
+                    os.remove(fp_rm)
+            except Exception:
+                pass
+
+    if not removed:
+        return jsonify({"error": "File not found."}), 404
     chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_db()
     return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
