@@ -1384,24 +1384,58 @@ def call_image_upscale_api(source_media, scale=2, enhance=True, enhance_creativi
     except Exception:
         rep_val = 0.35
 
-    payload = {
+    # Normalize source image (convert to RGB PNG/JPEG and cap dimensions so scale*size stays within API limits)
+    try:
+        from PIL import Image as _PILImage
+        import io as _io
+        raw_bytes = base64.b64decode(raw_b64)
+        with _PILImage.open(_io.BytesIO(raw_bytes)) as _im:
+            _im = _im.convert("RGB")
+            w, h = _im.size
+            max_out_side = 4096
+            max_in_side = max(256, max_out_side // sc_val)
+            if w > max_in_side or h > max_in_side:
+                _ratio = min(max_in_side / float(w), max_in_side / float(h))
+                _im = _im.resize((max(64, int(w * _ratio)), max(64, int(h * _ratio))), _PILImage.LANCZOS)
+            _buf = _io.BytesIO()
+            _im.save(_buf, format="PNG")
+            raw_b64 = base64.b64encode(_buf.getvalue()).decode("utf-8")
+    except Exception:
+        pass
+
+    base_payload = {
         "image": raw_b64,
         "scale": sc_val,
         "enhance": bool(enhance),
         "enhanceCreativity": ec_val,
         "replication": rep_val,
     }
-    if str(enhance_prompt or "").strip():
-        payload["enhancePrompt"] = str(enhance_prompt).strip()[:500]
-    if isinstance(model_obj, dict) and model_obj.get("api_model_id") and str(model_obj["api_model_id"]).lower() != "upscaler":
-        payload["model"] = str(model_obj["api_model_id"]).strip()
+    if bool(enhance) and str(enhance_prompt or "").strip():
+        base_payload["enhancePrompt"] = str(enhance_prompt).strip()[:500]
+    if isinstance(model_obj, dict) and model_obj.get("api_model_id"):
+        _mid_str = str(model_obj["api_model_id"]).strip()
+        if _mid_str.lower() not in ("upscaler", "venice_upscaler", "default"):
+            base_payload["model"] = _mid_str
 
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     try:
-        resp = requests.post(endpoint, headers=headers, json=payload, timeout=120)
+        resp = requests.post(endpoint, headers=headers, json=base_payload, timeout=120)
+        # Fallback retry on 400/422: strip model/enhancePrompt and retry minimal payload at 2x if needed
+        if resp.status_code in (400, 422):
+            minimal_payload = {
+                "image": raw_b64,
+                "scale": 2,
+                "enhance": False,
+                "replication": rep_val,
+            }
+            resp_retry = requests.post(endpoint, headers=headers, json=minimal_payload, timeout=120)
+            if resp_retry.status_code == 200:
+                resp = resp_retry
+            else:
+                resp = resp_retry
         if resp.status_code != 200:
             return None, sanitize_user_error(
                 f"Image Upscale API Error ({resp.status_code}): {resp.text[:500]}",
