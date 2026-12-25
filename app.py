@@ -2261,7 +2261,7 @@ def call_llm_api_stream(
             except Exception:
                 last_text = ""
             resp.close()
-            if last_status not in (400, 422):
+            if last_status not in (400, 422) or _is_vision_unsupported_error(last_text):
                 break
             log_api_error(
                 source="chat_stream_retry",
