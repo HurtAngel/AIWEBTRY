@@ -687,6 +687,7 @@ function selectRpChat(chatId) {
     document.getElementById("rpScenePrompt").value = "";
     document.getElementById("rpSceneDrawer").classList.add("hidden");
     renderRpMessages(); renderRpSidebar(); updateRpSendButton();
+    if (typeof scrollChatToBottom === "function") scrollChatToBottom("rpMessagesBox", false);
 }
 
 function renderRpMessages() {
@@ -2953,6 +2954,7 @@ function selectAstChat(chatId) {
     renderAssistantSidebar();
     renderAssistantMessages();
     updateAstSendButton();
+    if (typeof scrollChatToBottom === "function") scrollChatToBottom("astMessagesBox", false);
 }
 function resetAssistantChat() {
     STATE.activeAstChat = null;
@@ -4067,3 +4069,86 @@ async function saveAstPinnedInstruction(customText = null) {
 async function unpinAstInstruction() {
     await saveAstPinnedInstruction("");
 }
+
+function scrollChatToBottom(boxId, animated = false) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    if (!animated) {
+        const snap = () => {
+            const el = document.getElementById(boxId);
+            if (!el) return;
+            const prevBehavior = el.style.scrollBehavior;
+            el.style.scrollBehavior = "auto";
+            el.scrollTop = el.scrollHeight;
+            el.style.scrollBehavior = prevBehavior;
+        };
+        snap();
+        requestAnimationFrame(snap);
+        setTimeout(snap, 120);
+        return;
+    }
+    const startTop = box.scrollTop;
+    const targetTop = Math.max(0, box.scrollHeight - box.clientHeight);
+    const dist = targetTop - startTop;
+    if (dist <= 2) return;
+    const duration = Math.min(340, Math.max(180, Math.round(dist * 0.16)));
+    const startTime = performance.now();
+    const prevBehavior = box.style.scrollBehavior;
+    box.style.scrollBehavior = "auto";
+    function step(now) {
+        const p = Math.min(1, (now - startTime) / duration);
+        const ease = 1 - Math.pow(1 - p, 3);
+        const liveTarget = Math.max(0, box.scrollHeight - box.clientHeight);
+        box.scrollTop = startTop + (liveTarget - startTop) * ease;
+        if (p < 1) {
+            requestAnimationFrame(step);
+        } else {
+            box.scrollTop = liveTarget;
+            box.style.scrollBehavior = prevBehavior;
+        }
+    }
+    requestAnimationFrame(step);
+}
+
+(function initChatBottomTripleTap() {
+    const boxIds = ["rpMessagesBox", "astMessagesBox", "dmMessagesBox"];
+    const state = {};
+    const bindAll = () => {
+        boxIds.forEach((id) => {
+            const el = document.getElementById(id);
+            if (!el || el._tripleTapBound) return;
+            el._tripleTapBound = true;
+            state[id] = { count: 0, lastAt: 0 };
+            el.addEventListener("pointerup", (e) => {
+                if (e.button !== undefined && e.button !== 0) return;
+                if (e.target && e.target.closest && e.target.closest("button, a, input, textarea, select, audio, video, summary, [contenteditable='true']")) {
+                    state[id].count = 0;
+                    return;
+                }
+                const rect = el.getBoundingClientRect();
+                // Trigger only in the lower zone right above the composer/input bar (130px)
+                if (e.clientY < rect.bottom - 130 || e.clientY > rect.bottom + 8) {
+                    state[id].count = 0;
+                    return;
+                }
+                const now = Date.now();
+                if (now - state[id].lastAt > 550) {
+                    state[id].count = 1;
+                } else {
+                    state[id].count += 1;
+                }
+                state[id].lastAt = now;
+                if (state[id].count >= 3) {
+                    state[id].count = 0;
+                    scrollChatToBottom(id, true);
+                }
+            }, { passive: true });
+        });
+    };
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", bindAll);
+    } else {
+        bindAll();
+    }
+})();
+
