@@ -3581,6 +3581,7 @@ function getAstParamsPayload() {
         code_mode: document.getElementById("astCodeMode")?.checked ?? false,
         web_search: document.getElementById("astWebSearch")?.checked ?? false,
         auto_media: document.getElementById("astAutoMedia")?.checked ?? false,
+        subject_memory: document.getElementById("astSubjectMemory")?.checked ?? true,
         reasoning_level: STATE.astReasoningLevel || 2,
         app_mode: appOn,
         image_detail: document.getElementById("astImageDetail")?.value || "auto",

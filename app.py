@@ -3496,7 +3496,7 @@ def api_update_preferences():
     prefs = user.setdefault("preferences", {})
     allowed_keys = (
         "rp_model_id", "ast_model_id", "ast_temp", "ast_max_tokens",
-        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_agent_mode", "ast_app_mode", "ast_context_limit",
+        "ast_image_detail", "ast_code_mode", "ast_web_search", "ast_auto_media", "ast_subject_memory", "ast_agent_mode", "ast_app_mode", "ast_context_limit",
         "default_aspect_ratio", "enter_to_send", "compact_mode", "smooth_animations"
     )
     for k in allowed_keys:
@@ -5728,7 +5728,7 @@ def api_edit_or_delete_rp_message(chat_id, msg_id):
     return jsonify({"error": "Message not found."}), 404
 
 
-def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None, user=None):
+def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_file="", custom_system="", model_name="Aethel", auto_media=False, chat=None, app_mode=False, local_fs_state=None, reasoning_level=2, available_audio_models=None, user=None, subject_memory=True):
     platform_name = (DB["settings"].get("site_title") or "Aethel").split("//")[0].strip() or "Aethel"
     clean_model = (model_name or "Assistant").strip()
     full_identity = clean_model if clean_model.lower().startswith(platform_name.lower()) else f"{platform_name} {clean_model}"
@@ -5796,6 +5796,37 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     if chat is not None:
         base += attachment_store.build_session_files_directory_prompt(chat)
         base += build_chat_memory_context(chat)
+
+    if subject_memory:
+        ev_lines = []
+        if isinstance(chat, dict):
+            s_imgs = [
+                f for f in (chat.get("session_files") or [])
+                if isinstance(f, dict) and str(f.get("kind") or "").lower() == "image"
+            ]
+            for sf in s_imgs[-16:]:
+                fid = str(sf.get("file_id") or "").strip()
+                img_i = sf.get("img_index")
+                src = str(sf.get("source") or "session").strip()
+                title = str(sf.get("title") or sf.get("name") or fid).strip()[:80]
+                summ = str(sf.get("summary") or "").strip()[:160]
+                label = f"Img #{img_i}" if img_i else "Img"
+                line = f"- {label} (`{fid}`, src={src}): {title}"
+                if summ and summ.lower() != title.lower():
+                    line += f" — {summ}"
+                ev_lines.append(line)
+        ev_block = ("\nSession Visual Evidence Index:\n" + "\n".join(ev_lines)) if ev_lines else ""
+        base += (
+            "\n\n[CROSS-IMAGE SUBJECT EVIDENCE & ADAPTIVE MEMORY (ENABLED)]\n"
+            "Treat all images in this conversation (user uploads, scraped web images, and prior generated outputs) as a unified, linked evidence pool for the same subject/scene — even when the user does NOT explicitly @tag older images.\n"
+            "1. CROSS-SOURCE SYNTHESIS: When editing or generating around a previously seen person, object, or design, inspect/recall supporting images from this session to merge verified, non-contradicting details (e.g., unique marks, moles/scars/tattoos at exact anatomical locations, proportions, hair, accessories, textures, logos, colors) that may be visible in only one supporting image.\n"
+            "2. STRICT ANTI-HALLUCINATION: Transfer ONLY details backed by concrete visual/text evidence from the session. NEVER invent extra marks, moles, accessories, or features in areas where no supporting evidence exists or where you are uncertain.\n"
+            "3. ADAPTIVE CREATIVITY OVERRIDE: If the user explicitly asks to change, remove, stylize, reimagine, or ignore prior details (or requests pure creative exploration), their latest instruction ALWAYS overrides stored session evidence.\n"
+            "4. MULTI-SOURCE PROVENANCE: Prefer verified primary references (user upload / exact matched source) for core composition, and use auxiliary scraped/session images only to fill in missing verified details accurately."
+            + ev_block
+        )
+    else:
+        base += "\n\n[CROSS-IMAGE SUBJECT MEMORY: OFF] Focus strictly on the current prompt and explicitly tagged/attached files for maximum creative divergence."
 
     base += (
         "\n\n[INTERACTIVE QUESTIONS, MULTI-FILE CODE & WEB/AUDIO TOOLS ENABLED]\n"
@@ -11459,6 +11490,7 @@ def api_assistant_send_stream():
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
+    subject_memory = bool(data.get("subject_memory", (user.get("preferences") or {}).get("ast_subject_memory", True)))
     reasoning_level = subscription_engine.clamp_reasoning_level(
         user, DB, data.get("reasoning_level") or (5 if data.get("agent_mode") else 2)
     )
@@ -11538,7 +11570,8 @@ def api_assistant_send_stream():
         local_fs_state=local_fs_state,
         reasoning_level=reasoning_level,
         available_audio_models=avail_audio,
-        user=user
+        user=user,
+        subject_memory=subject_memory,
     )
     if web_search:
         ws_ctx = build_web_search_context(content)
@@ -11922,7 +11955,8 @@ def api_assistant_send():
         custom_system=custom_system,
         model_name=model_obj.get("name", "Assistant"),
         chat=chat,
-        user=user
+        user=user,
+        subject_memory=bool(data.get("subject_memory", (user.get("preferences") or {}).get("ast_subject_memory", True))),
     )
     if web_search:
         sys_prompt += build_web_search_context(content)
@@ -12367,6 +12401,7 @@ def api_assistant_regenerate_stream(chat_id):
     code_mode = bool(data.get("code_mode", False))
     web_search = bool(data.get("web_search", False))
     auto_media = bool(data.get("auto_media", False))
+    subject_memory = bool(data.get("subject_memory", (user.get("preferences") or {}).get("ast_subject_memory", True)))
     agent_mode = bool(data.get("agent_mode", False))
     reasoning_level = subscription_engine.clamp_reasoning_level(
         user, DB, data.get("reasoning_level") or (5 if agent_mode else 2)
@@ -12459,6 +12494,7 @@ def api_assistant_regenerate_stream(chat_id):
         reasoning_level=reasoning_level,
         available_audio_models=avail_audio_r,
         user=user,
+        subject_memory=subject_memory,
     )
     if web_search:
         ws_ctx = build_web_search_context(last_user_q)

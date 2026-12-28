@@ -803,6 +803,9 @@ function applyUserPreferences() {
     if (typeof prefs.ast_auto_media === "boolean" && document.getElementById("astAutoMedia")) {
         document.getElementById("astAutoMedia").checked = prefs.ast_auto_media;
     }
+    if (document.getElementById("astSubjectMemory")) {
+        document.getElementById("astSubjectMemory").checked = (typeof prefs.ast_subject_memory === "boolean") ? prefs.ast_subject_memory : true;
+    }
     if (prefs.ast_reasoning_level !== undefined && prefs.ast_reasoning_level !== null) {
         STATE.astReasoningLevel = Math.max(1, Math.min(6, parseInt(prefs.ast_reasoning_level, 10) || 2));
     }
@@ -834,6 +837,7 @@ function saveUserPreferences() {
         ast_code_mode: Boolean(document.getElementById("astCodeMode")?.checked),
         ast_web_search: Boolean(document.getElementById("astWebSearch")?.checked),
         ast_auto_media: Boolean(document.getElementById("astAutoMedia")?.checked),
+        ast_subject_memory: document.getElementById("astSubjectMemory")?.checked ?? true,
         ast_reasoning_level: STATE.astReasoningLevel || 2,
         ast_app_mode: Boolean(document.getElementById("astAppMode")?.checked)
     };
