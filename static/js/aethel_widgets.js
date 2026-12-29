@@ -148,12 +148,12 @@ function closeOptionPicker() {
    2. 6-LEVEL ANIMATED 2D REASONING PICKER ENGINE
    ========================================================================= */
 const REASONING_LEVELS = [
-    { level: 1, name: "Efficient (Eco)", short: "Efficient", effort: "Off / Instant", color: "#34d399", bg: "rgba(52,211,153,0.14)", desc: "Light and fast like drifting leaves. Zero-latency replies for everyday questions." },
-    { level: 2, name: "Balanced (Breeze)", short: "Balanced", effort: "Minimal", color: "#38bdf8", bg: "rgba(56,189,248,0.14)", desc: "Clean flow and crisp clarity. Accurate reasoning without unnecessary verbosity." },
-    { level: 3, name: "Focused (Spark)", short: "Focused", effort: "Low / Sharp", color: "#fbbf24", bg: "rgba(251,191,36,0.14)", desc: "Spark-fast logic checks. Step-by-step verification for code and facts." },
-    { level: 4, name: "Deep (Orbit)", short: "Deep", effort: "Medium", color: "#a78bfa", bg: "rgba(167,139,250,0.16)", desc: "Multi-layered orbital analysis. Evaluates alternatives on complex problems." },
-    { level: 5, name: "Maximum (Solar)", short: "Maximum", effort: "High", color: "#fb923c", bg: "rgba(251,146,60,0.18)", desc: "High-energy cross-verification and multi-step planning when needed." },
-    { level: 6, name: "Inferno (Blaze)", short: "Inferno", effort: "Max Blaze", color: "#ef4444", bg: "rgba(239,68,68,0.22)", desc: "Full-intensity reasoning for the hardest architecture, code, and research tasks." }
+    { level: 1, name: "Efficient (Eco)", short: "Efficient", effort: "Off / Instant", color: "#34d399", bg: "rgba(52,211,153,0.14)", desc: "Direct zero-latency reply. Skips thinking blocks for everyday chat." },
+    { level: 2, name: "Balanced (Breeze)", short: "Balanced", effort: "Light CoT", color: "#38bdf8", bg: "rgba(56,189,248,0.14)", desc: "Compact inline thinking only when needed. Fast and clear." },
+    { level: 3, name: "Focused (Spark)", short: "Focused", effort: "Structured", color: "#fbbf24", bg: "rgba(251,191,36,0.14)", desc: "Single-pass checklist: Goals, Logic & Fact verification." },
+    { level: 4, name: "Deep (Orbit)", short: "Deep", effort: "2-Agent Critique", color: "#a78bfa", bg: "rgba(167,139,250,0.16)", desc: "2 parallel agents (Analyst + Critic) synthesize a 1.8K brief for the main model." },
+    { level: 5, name: "Maximum (Solar)", short: "Maximum", effort: "3-Agent MoA", color: "#fb923c", bg: "rgba(251,146,60,0.18)", desc: "3 parallel specialist agents + Compiler synthesize a 2.4K brief before answering." },
+    { level: 6, name: "Inferno (Blaze)", short: "Inferno", effort: "5-Agent Team", color: "#ef4444", bg: "rgba(239,68,68,0.22)", desc: "5 parallel agents (~1K tok each) + dedicated Compiler build a 3K reasoning dossier." }
 ];
 
 let _REASONING_RAF = null;

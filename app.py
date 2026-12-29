@@ -1516,10 +1516,269 @@ _EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 _LEVEL_TO_EFFORT = {1: "none", 2: "minimal", 3: "low", 4: "medium", 5: "high", 6: "max"}
 
 
+_REASONING_TIERS = {
+    1: {"label": "Eco", "agents": 0, "agent_max_tokens": 0, "brief_max_chars": 0, "use_compiler": False},
+    2: {"label": "Breeze", "agents": 0, "agent_max_tokens": 0, "brief_max_chars": 0, "use_compiler": False},
+    3: {"label": "Spark", "agents": 0, "agent_max_tokens": 0, "brief_max_chars": 0, "use_compiler": False},
+    4: {"label": "Orbit (2-Agent Critique)", "agents": 2, "agent_max_tokens": 600, "brief_max_chars": 1800, "use_compiler": False},
+    5: {"label": "Solar (3-Agent MoA)", "agents": 3, "agent_max_tokens": 800, "brief_max_chars": 2400, "use_compiler": True},
+    6: {"label": "Inferno (5-Agent Team)", "agents": 5, "agent_max_tokens": 1000, "brief_max_chars": 3000, "use_compiler": True},
+}
+
+_REASONING_AGENT_ROLES = [
+    (
+        "First-Principles Analyst",
+        "Break the problem down to core fundamentals, definitions, constraints, and step-by-step logic. State assumptions explicitly.",
+    ),
+    (
+        "Systems Architect",
+        "Design the cleanest, most practical end-to-end solution, structure, or execution plan. Focus on concrete implementation details and trade-offs.",
+    ),
+    (
+        "Adversarial Critic & Edge-Case Auditor",
+        "Act as a sharp devil's advocate. Find hidden bugs, logical flaws, missing edge cases, contradictions, and failure modes in naive answers.",
+    ),
+    (
+        "Creative Lateral Thinker",
+        "Propose non-obvious angles, smarter shortcuts, better patterns, or alternative framing that conventional answers miss.",
+    ),
+    (
+        "Fact & Constraint Verifier",
+        "Double-check technical accuracy, exact requirements, language/format constraints, and ensure nothing asked by the user is overlooked or hallucinated.",
+    ),
+]
+
+
+def _should_run_multi_agent_reasoning(user_text, reasoning_level=1):
+    """Run parallel multi-agent reasoning only for Level 4+ on substantive prompts."""
+    try:
+        lvl = int(reasoning_level or 1)
+    except Exception:
+        return False
+    if lvl < 4:
+        return False
+    txt = re.sub(r"\s+", " ", str(user_text or "")).strip()
+    if not txt:
+        return False
+    low = txt.lower().strip(" .!?,;:")
+    trivial = {
+        "hi", "hey", "hello", "yo", "sup", "ok", "okay", "thanks", "thank you", "thx", "bye",
+        "merhaba", "selam", "slm", "sa", "naber", "tamam", "tmm", "sağol", "sagol", "teşekkürler",
+        "tesekkurler", "eyvallah", "eyw", "olur", "peki", "evet", "hayır", "hayir",
+    }
+    if low in trivial:
+        return False
+    if len(txt) < 10 and len(txt.split()) <= 2:
+        return False
+    return True
+
+
+def _build_reasoning_context_digest(prompt_msgs, max_chars=1600):
+    """Extract compact recent conversation context for parallel thought agents."""
+    parts = []
+    for m in (prompt_msgs or [])[-5:-1]:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role", "")
+        if role not in ("user", "assistant"):
+            continue
+        c = m.get("content", "")
+        if isinstance(c, list):
+            c = " ".join(str(p.get("text") or "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+        txt = re.sub(r"\s+", " ", str(c or "")).strip()
+        if txt:
+            parts.append(f"{role.upper()}: {txt[:380]}")
+    return "\n".join(parts)[-max_chars:]
+
+
+def _clean_agent_thought(raw_text, max_chars=1100):
+    t = str(raw_text or "")
+    t = re.sub(r"<think(?:ing)?>[\s\S]*?</think(?:ing)?>", "", t, flags=re.I)
+    t = re.sub(r"<think(?:ing)?>", "", t, flags=re.I)
+    t = re.sub(r"</think(?:ing)?>", "", t, flags=re.I)
+    t = sanitize_model_leak(t).strip()
+    if len(t) > max_chars:
+        t = t[:max_chars].rsplit(" ", 1)[0].strip() + "..."
+    return t
+
+
+def _run_multi_agent_reasoning_pipeline(user_text, prompt_msgs, primary_model, reasoning_level=4, stop_event=None):
+    """
+    Parallel test-time compute reasoning pipeline:
+      - Level 4 (Orbit): 2 parallel agents (Analyst + Critic) -> compact merged brief (<=1800 chars)
+      - Level 5 (Solar): 3 parallel agents (MoA) + Compiler synthesis (<=2400 chars)
+      - Level 6 (Inferno): 5 parallel agents (Team-of-Thoughts, ~1000 tok each) + Compiler synthesis (<=3000 chars)
+    Yields: ("status", str) | ("reasoning_delta", str) | ("stopped", None) | ("result", dict)
+    """
+    try:
+        lvl = max(1, min(6, int(reasoning_level or 1)))
+    except Exception:
+        lvl = 1
+    cfg = _REASONING_TIERS.get(lvl) or {}
+    agent_count = int(cfg.get("agents") or 0)
+    if agent_count <= 0:
+        yield ("result", {"brief": "", "in_tokens": 0, "out_tokens": 0, "agent_count": 0, "tier_label": cfg.get("label", "")})
+        return
+
+    tier_label = cfg["label"]
+    agent_max_tok = int(cfg["agent_max_tokens"])
+    brief_max_chars = int(cfg["brief_max_chars"])
+    use_compiler = bool(cfg["use_compiler"])
+
+    # Pick roles: Level 4 specifically pairs Analyst (0) + Critic (2) for Dual-Perspective Self-Refine
+    if lvl == 4:
+        selected_roles = [_REASONING_AGENT_ROLES[0], _REASONING_AGENT_ROLES[2]]
+    else:
+        selected_roles = _REASONING_AGENT_ROLES[:agent_count]
+
+    draft_model_id = GROUP_RP_DRAFT_MODEL_ID
+    ctx_digest = _build_reasoning_context_digest(prompt_msgs)
+    q_clean = str(user_text or "").strip()[:2000]
+
+    yield ("status", f"{tier_label} · Running {len(selected_roles)} parallel reasoning agents...")
+    yield ("reasoning_delta", f"▸ {tier_label} — launching {len(selected_roles)} parallel thought agents\n\n")
+
+    def _run_one_agent(idx, role_name, role_instr):
+        if stop_event and stop_event.is_set():
+            return idx, role_name, "", 0, 0
+        sys_p = (
+            f"You are reasoning agent '{role_name}' inside an internal multi-agent thinking council. "
+            f"{role_instr}\n"
+            "Write dense, high-signal internal analysis (bullet points preferred). "
+            "Do NOT write a final user-facing greeting or mention being an AI/model. Respond in the same language as the user's request."
+        )
+        usr_p = (
+            (f"Recent context:\n{ctx_digest}\n\n" if ctx_digest else "")
+            + f"User request:\n{q_clean}"
+        )
+        try:
+            raw_out, usage = call_llm_api_with_usage(
+                [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                draft_model_id,
+                temperature=0.45 if idx == 3 else 0.25,
+                max_tokens=agent_max_tok,
+                venice_params_override={
+                    "include_venice_system_prompt": False,
+                    "strip_thinking_response": True,
+                },
+            )
+            cleaned = _clean_agent_thought(raw_out, max_chars=1200)
+            u_dict = usage if isinstance(usage, dict) else {}
+            in_t = int(u_dict.get("prompt_tokens") or pricing_engine.estimate_tokens(sys_p + usr_p))
+            out_t = int(u_dict.get("completion_tokens") or pricing_engine.estimate_tokens(cleaned))
+            return idx, role_name, cleaned, in_t, out_t
+        except Exception:
+            return idx, role_name, "", 0, 0
+
+    total_in = 0
+    total_out = 0
+    collected = []
+    with ThreadPoolExecutor(max_workers=len(selected_roles)) as pool:
+        futs = [
+            pool.submit(_run_one_agent, idx, r_name, r_instr)
+            for idx, (r_name, r_instr) in enumerate(selected_roles)
+        ]
+        for fut in as_completed(futs):
+            if stop_event and stop_event.is_set():
+                yield ("stopped", None)
+                return
+            try:
+                idx, r_name, thought, in_t, out_t = fut.result()
+            except Exception:
+                continue
+            total_in += in_t
+            total_out += out_t
+            if thought:
+                collected.append((idx, r_name, thought))
+                preview = thought[:420].rstrip() + ("..." if len(thought) > 420 else "")
+                yield ("reasoning_delta", f"[{r_name}]\n{preview}\n\n")
+
+    if not collected:
+        yield ("result", {"brief": "", "in_tokens": total_in, "out_tokens": total_out, "agent_count": 0, "tier_label": tier_label})
+        return
+
+    collected.sort(key=lambda x: x[0])
+    combined_raw = "\n\n".join(f"### {r_name}\n{thought}" for _, r_name, thought in collected)
+
+    compiled_brief = ""
+    if use_compiler and len(collected) >= 2:
+        if stop_event and stop_event.is_set():
+            yield ("stopped", None)
+            return
+        yield ("status", f"{tier_label} · Compiling {brief_max_chars}-char reasoning synthesis...")
+        comp_sys = (
+            "You are a senior Reasoning Compiler synthesizing parallel agent analyses into ONE dense, high-signal internal brief "
+            f"(STRICT MAX {brief_max_chars} characters). "
+            "Output structured sections:\n"
+            "- Core Solution / Plan\n"
+            "- Consensus & Key Trade-offs\n"
+            "- Caught Bugs / Edge Cases / Risks\n"
+            "- Missing Checks & Final Constraints\n"
+            "Keep every fact accurate and concrete. Do NOT add greetings, fluff, or mention internal agent mechanics."
+        )
+        comp_usr = (
+            f"User request:\n{q_clean}\n\n"
+            f"Parallel agent analyses ({len(collected)} agents):\n{combined_raw[:12000]}"
+        )
+        try:
+            comp_out, comp_usage = call_llm_api_with_usage(
+                [{"role": "system", "content": comp_sys}, {"role": "user", "content": comp_usr}],
+                draft_model_id,
+                temperature=0.2,
+                max_tokens=1100 if lvl >= 6 else 900,
+                venice_params_override={
+                    "include_venice_system_prompt": False,
+                    "strip_thinking_response": True,
+                },
+            )
+            u_c = comp_usage if isinstance(comp_usage, dict) else {}
+            total_in += int(u_c.get("prompt_tokens") or pricing_engine.estimate_tokens(comp_sys + comp_usr))
+            total_out += int(u_c.get("completion_tokens") or pricing_engine.estimate_tokens(comp_out))
+            compiled_brief = _clean_agent_thought(comp_out, max_chars=brief_max_chars)
+        except Exception:
+            compiled_brief = ""
+
+    if not compiled_brief:
+        compiled_brief = combined_raw[:brief_max_chars].strip()
+
+    yield ("reasoning_delta", f"═══ Compiled Reasoning Brief ({len(compiled_brief)} chars) ═══\n{compiled_brief}\n\n")
+    yield ("result", {
+        "brief": compiled_brief,
+        "in_tokens": total_in,
+        "out_tokens": total_out,
+        "agent_count": len(collected),
+        "tier_label": tier_label,
+    })
+
+
+def _inject_reasoning_brief_into_messages(prompt_msgs, brief, reasoning_level=4):
+    """Attach the compiled multi-agent brief right into the leading system message for the flagship model."""
+    if not brief or not isinstance(prompt_msgs, list) or not prompt_msgs:
+        return prompt_msgs
+    cfg = _REASONING_TIERS.get(int(reasoning_level or 4)) or {}
+    label = cfg.get("label", f"Level {reasoning_level}")
+    addon = (
+        f"\n\n[INTERNAL MULTI-AGENT REASONING BRIEF — {label}]\n"
+        "The following brief was synthesized from parallel specialist reasoning passes for the current user request. "
+        "Use it to strengthen accuracy, resolve edge cases, and make your final answer decisively sharper. "
+        "Do NOT mention internal agents or repeat this brief verbatim; answer the user cleanly and directly.\n"
+        f"{brief}"
+    )
+    out = list(prompt_msgs)
+    if isinstance(out[0], dict) and out[0].get("role") == "system":
+        sys_msg = dict(out[0])
+        sys_msg["content"] = str(sys_msg.get("content") or "") + addon
+        out[0] = sys_msg
+    else:
+        out.insert(0, {"role": "system", "content": addon.strip()})
+    return out
+
+
 def _build_reasoning_params(model_obj, reasoning_level=1):
     """
-    Aethel uses its own input-output <think> reasoning pipeline (system prompt guidance +
-    live <think>/<thinking> UI streaming) rather than vendor-specific reasoning API toggles.
+    Aethel uses its own multi-tier test-time compute pipeline:
+      - Levels 1-3: Instant / Light CoT / Structured Check
+      - Levels 4-6: Parallel Multi-Agent Reasoning + Compiler Synthesis (see _run_multi_agent_reasoning_pipeline)
     """
     return {}, None
 
@@ -5746,29 +6005,28 @@ def build_assistant_system_prompt(code_mode=False, workspace_files=None, active_
     )
     reasoning_guidance = {
         1: (
-            "REASONING MODE (Level 1 — Efficient): Be fast, concise, and direct. "
+            "REASONING MODE (Level 1 — Eco / Instant): Be fast, concise, and direct. "
             "Do NOT output any `<think>` block; answer immediately."
         ),
         2: (
-            "REASONING MODE (Level 2 — Balanced): For casual greetings or simple 1-line questions, answer directly without `<think>`. "
-            "For multi-part questions or tasks, open briefly with `<think>...</think>` (2-4 short lines, max ~80 words), close `</think>`, then write your full clean answer."
+            "REASONING MODE (Level 2 — Breeze / Light CoT): For casual greetings or simple 1-line questions, answer directly without `<think>`. "
+            "For multi-part questions, open with a brief `<think>...</think>` block (2-4 short lines, max ~80 words), close `</think>`, then deliver a clean answer."
         ),
         3: (
-            "REASONING MODE (Level 3 — Focused): Skip `<think>` on casual greetings. "
-            "For real requests, coding, or factual questions, start with a concise `<think>...</think>` block (3-6 bullet lines, max ~140 words) to plan steps and verify facts, ALWAYS close `</think>`, then write your full final response."
+            "REASONING MODE (Level 3 — Spark / Structured Verification): Skip `<think>` on casual greetings. "
+            "For real tasks, start with a `<think>...</think>` checklist covering Goals, Logic, and Fact/Constraint Check (max ~150 words), ALWAYS close `</think>`, then write the final response."
         ),
         4: (
-            "REASONING MODE (Level 4 — Deep): Skip `<think>` only on trivial greetings. "
-            "For any real task, analysis, or code request, ALWAYS start with a structured `<think>...</think>` block (max ~220 words) breaking down the problem, outlining your plan, and checking edge cases, ALWAYS close `</think>`, and deliver the complete final answer outside."
+            "REASONING MODE (Level 4 — Orbit / 2-Agent Critique): An internal Analyst + Adversarial Critic pass is executed upstream on substantive requests. "
+            "When an `[INTERNAL MULTI-AGENT REASONING BRIEF]` is present, use it directly without repeating it inside `<think>` (or emit only a very brief `<think>` refinement if needed), resolve flagged edge cases, and give a thorough final answer."
         ),
         5: (
-            "REASONING MODE (Level 5 — Maximum): Skip `<think>` only on casual greetings. "
-            "For any substantive request, ALWAYS start with a high-signal `<think>...</think>` planning & reasoning block (max ~300 words): decompose requirements, compare approaches, validate assumptions/edge cases, ALWAYS close `</think>`, and then write the complete polished final response (full code, planning cards, tool tags)."
+            "REASONING MODE (Level 5 — Solar / 3-Agent MoA + Compiler): A 3-agent parallel Mixture-of-Agents pass and Reasoning Compiler brief (up to 2,400 chars) are executed upstream on substantive requests. "
+            "Leverage the synthesized consensus, trade-offs, and caught risks directly to craft a deeply polished, accurate response — avoid echoing internal tags."
         ),
         6: (
-            "REASONING MODE (Level 6 — Inferno): Skip `<think>` ONLY on 1-word greetings. "
-            "For every real request, coding task, research query, or multi-step problem, ALWAYS begin with a dense, disciplined `<think>...</think>` block (keep under ~350 words so ample tokens remain for full deliverables) covering architectural planning, trade-offs, edge-case checks, and self-critique, ALWAYS close `</think>` cleanly, and then deliver your complete final answer outside. "
-            "The platform streams `<think>...</think>` live inside the collapsible Thinking Process box."
+            "REASONING MODE (Level 6 — Inferno / 5-Agent Team + Compiler): A 5-agent parallel Team-of-Thoughts pass (~1,000 tokens each) plus a dedicated Reasoning Compiler brief (up to 3,000 chars) are executed upstream on substantive requests. "
+            "Exploit every verified insight, risk check, and architectural decision in the brief to deliver flagship-grade, complete, rigorously verified output. Never mention internal agents or repeat the brief verbatim."
         ),
     }.get(r_lvl, "")
 
@@ -11615,31 +11873,52 @@ def api_assistant_send_stream():
         was_stopped = False
         try:
             yield f"data: {json.dumps({'stream_id': stream_id, 'chat_id': chat_id, 'reasoning_level': reasoning_level}, ensure_ascii=False)}\n\n"
-            for kind, payload in run_drainable_llm_stream(
-                prompt_msgs,
-                model_obj,
-                stop_event=stop_event,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                venice_params_override=venice_override,
-                usage_out=usage_out,
-                meta_out=meta_out,
-                reasoning_level=reasoning_level,
-                on_stopped_drain=_on_ast_stopped_drain
-            ):
-                if kind == "reset_stream":
-                    full_reply.clear()
-                    full_reasoning.clear()
-                    yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
-                elif kind == "stopped":
-                    was_stopped = True
-                    break
-                elif kind == "reasoning" and payload:
-                    full_reasoning.append(payload)
-                    yield f"data: {json.dumps({'reasoning_delta': payload}, ensure_ascii=False)}\n\n"
-                elif kind == "content" and payload:
-                    full_reply.append(payload)
-                    yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
+            active_prompt_msgs = prompt_msgs
+            if _should_run_multi_agent_reasoning(content, reasoning_level):
+                for r_kind, r_payload in _run_multi_agent_reasoning_pipeline(
+                    content, prompt_msgs, model_obj, reasoning_level=reasoning_level, stop_event=stop_event
+                ):
+                    if stop_event.is_set() or r_kind == "stopped":
+                        was_stopped = True
+                        break
+                    if r_kind == "status":
+                        yield f"data: {json.dumps({'status': r_payload}, ensure_ascii=False)}\n\n"
+                    elif r_kind == "reasoning_delta" and r_payload:
+                        full_reasoning.append(r_payload)
+                        yield f"data: {json.dumps({'reasoning_delta': r_payload}, ensure_ascii=False)}\n\n"
+                    elif r_kind == "result" and isinstance(r_payload, dict):
+                        total_in += int(r_payload.get("in_tokens") or 0)
+                        total_out += int(r_payload.get("out_tokens") or 0)
+                        total_reason_tok += int(r_payload.get("out_tokens") or 0)
+                        if r_payload.get("brief"):
+                            active_prompt_msgs = _inject_reasoning_brief_into_messages(prompt_msgs, r_payload["brief"], reasoning_level=reasoning_level)
+
+            if not was_stopped:
+                for kind, payload in run_drainable_llm_stream(
+                    active_prompt_msgs,
+                    model_obj,
+                    stop_event=stop_event,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    venice_params_override=venice_override,
+                    usage_out=usage_out,
+                    meta_out=meta_out,
+                    reasoning_level=reasoning_level,
+                    on_stopped_drain=_on_ast_stopped_drain
+                ):
+                    if kind == "reset_stream":
+                        full_reply.clear()
+                        full_reasoning.clear()
+                        yield f"data: {json.dumps({'reset_stream': True}, ensure_ascii=False)}\n\n"
+                    elif kind == "stopped":
+                        was_stopped = True
+                        break
+                    elif kind == "reasoning" and payload:
+                        full_reasoning.append(payload)
+                        yield f"data: {json.dumps({'reasoning_delta': payload}, ensure_ascii=False)}\n\n"
+                    elif kind == "content" and payload:
+                        full_reply.append(payload)
+                        yield f"data: {json.dumps({'delta': payload}, ensure_ascii=False)}\n\n"
 
             active_model = meta_out.get("used_model") or model_obj
             raw_joined = "".join(full_reply)
@@ -12580,8 +12859,27 @@ def api_assistant_regenerate_stream(chat_id):
                 yield f"data: {json.dumps({'done': True, 'chat': _client_chat_snapshot(chat), 'credits': new_bal, 'last_charge': {'credits': charge_credits if user.get('role') != 'admin' else 0, 'input_tokens': in_tok, 'output_tokens': out_tok, 'model': (active_model or model_obj)['name']}}, ensure_ascii=False)}\n\n"
                 return
 
+            regen_user_q = next((m.get("content", "") for m in reversed(chat.get("messages", [])) if m.get("role") == "user"), "")
+            active_prompt_msgs = prompt_msgs
+            ma_in_tok = 0
+            ma_out_tok = 0
+            if _should_run_multi_agent_reasoning(regen_user_q, reasoning_level):
+                for r_kind, r_payload in _run_multi_agent_reasoning_pipeline(
+                    regen_user_q, prompt_msgs, model_obj, reasoning_level=reasoning_level, stop_event=None
+                ):
+                    if r_kind == "status":
+                        yield f"data: {json.dumps({'status': r_payload}, ensure_ascii=False)}\n\n"
+                    elif r_kind == "reasoning_delta" and r_payload:
+                        full_reasoning.append(r_payload)
+                        yield f"data: {json.dumps({'reasoning_delta': r_payload}, ensure_ascii=False)}\n\n"
+                    elif r_kind == "result" and isinstance(r_payload, dict):
+                        ma_in_tok += int(r_payload.get("in_tokens") or 0)
+                        ma_out_tok += int(r_payload.get("out_tokens") or 0)
+                        if r_payload.get("brief"):
+                            active_prompt_msgs = _inject_reasoning_brief_into_messages(prompt_msgs, r_payload["brief"], reasoning_level=reasoning_level)
+
             for item in _stream_llm_with_vision_fallback(
-                prompt_msgs,
+                active_prompt_msgs,
                 model_obj,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -12607,8 +12905,8 @@ def api_assistant_regenerate_stream(chat_id):
             reply = sanitize_model_leak(strip_thinking_tags("".join(full_reply))).strip()
             reason_txt = sanitize_model_leak("".join(full_reasoning)).strip()
             last_user_q = next((m.get("content", "") for m in reversed(chat.get("messages", [])) if m.get("role") == "user"), "")
-            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(prompt_msgs))
-            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply))
+            in_tok = int(usage_out.get("prompt_tokens") or pricing_engine.estimate_tokens(active_prompt_msgs)) + ma_in_tok
+            out_tok = int(usage_out.get("completion_tokens") or pricing_engine.estimate_tokens(reply)) + ma_out_tok
 
             discovered_image_urls = []
             pre_generated_files = []
