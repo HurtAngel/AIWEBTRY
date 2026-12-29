@@ -12748,24 +12748,40 @@ def api_assistant_regenerate_stream(chat_id):
 
 def _generate_smart_chat_title(user_msg, assistant_msg=""):
     """Generate a concise smart chat title (max 6-7 words) via Venice GLM 4.7 Flash."""
-    u = str(user_msg or "").strip()[:500]
+    u = re.sub(r'\s+', ' ', str(user_msg or "")).strip()
     a = str(assistant_msg or "").strip()[:400]
     if not u:
         return ""
+    # Tiny messages like "Merhaba", "Hi", "Selam" don't need an LLM call
+    if len(u.split()) <= 2 and len(u) <= 24:
+        return u[:1].upper() + u[1:]
     try:
         sys_p = (
-            "You create ultra-short chat titles. Reply with ONLY the title (3 to 7 words max), "
-            "in the same language as the user message. No quotes, no trailing punctuation, no numbering."
+            "Output ONLY a short chat title (3 to 7 words max) in the same language as the user message. "
+            "Do NOT explain, do NOT think aloud, do NOT number, do NOT add quotes or punctuation."
         )
-        usr_p = f"User message: {u}" + (f"\nAssistant preview: {a}" if a else "")
+        usr_p = f"User message: {u[:500]}" + (f"\nAssistant preview: {a}" if a else "")
         raw_t, _ = call_llm_api_with_usage(
             [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
             GROUP_RP_DRAFT_MODEL_ID,
-            temperature=0.3,
-            max_tokens=32,
+            temperature=0.2,
+            max_tokens=160,
+            venice_params_override={"include_venice_system_prompt": False, "strip_thinking_response": True},
         )
-        t = re.sub(r'[\r\n"*`#]+', ' ', str(raw_t or "")).strip()
+        t = str(raw_t or "")
+        # Strip any <think>...</think> or <thinking>...</thinking> blocks (closed or unclosed)
+        t = re.sub(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', '', t, flags=re.I)
+        t = re.sub(r'<think(?:ing)?>[\s\S]*$', '', t, flags=re.I)
+        # Keep only the last non-empty line in case reasoning slipped through before the title
+        lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        t = lines[-1] if lines else ""
+        t = re.sub(r'^(?:title|başlık|chat title)\s*:\s*', '', t, flags=re.I).strip()
+        t = re.sub(r'^\d+[\.\)]\s*', '', t).strip()
+        t = re.sub(r'["*`#]+', ' ', t).strip()
         t = re.sub(r'\s+', ' ', t).strip(" .,:;-—")
+        low = t.lower()
+        if not t or any(bad in low for bad in ("analyze the request", "task:", "user message:", "create ultra-short", "thinking process")):
+            return ""
         words = t.split()
         if len(words) > 7:
             t = " ".join(words[:7])
