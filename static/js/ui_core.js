@@ -440,8 +440,7 @@ async function loadInit() {
         if (!STATE.activeRpChat && STATE.chats.length > 0) selectRpChat(STATE.chats[0].id);
         else renderRpMessages();
 
-        if (!STATE.activeAstChat && STATE.assistant_chats.length > 0) selectAstChat(STATE.assistant_chats[0].id);
-        else renderAssistantMessages();
+        renderAssistantMessages();
 
         if (typeof AethelLocalFS !== "undefined") {
             AethelLocalFS.init().then(() => {

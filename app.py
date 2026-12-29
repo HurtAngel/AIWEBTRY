@@ -3242,7 +3242,7 @@ def api_init():
         "characters": visible_chars,
         "trained_models": visible_trained,
         "chats": sorted(user_chats, key=lambda x: x.get("updated_at", ""), reverse=True),
-        "assistant_chats": sorted(user_assistant_chats, key=lambda x: x.get("updated_at", ""), reverse=True),
+        "assistant_chats": sorted(user_assistant_chats, key=lambda x: (bool(x.get("pinned")), x.get("updated_at", "")), reverse=True),
         "media": sorted(user_media, key=lambda x: x.get("created_at", ""), reverse=True)
     }
     if is_admin:
@@ -11865,6 +11865,11 @@ def api_assistant_send_stream():
                 msg_obj["local_relay_files"] = local_fs_state["relay_files"]
             chat["messages"].append(msg_obj)
             chat["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if not chat.get("title_manual") and not chat.get("title_ai_done") and len(chat["messages"]) <= 2:
+                smart_title = _generate_smart_chat_title(content, reply)
+                if smart_title:
+                    chat["title"] = smart_title
+                chat["title_ai_done"] = True
             save_db()
             u_now = DB["users"].get(uname_snap)
             quota_now = subscription_engine.get_user_quota_summary(u_now, DB, include_internal=is_admin_snap)
@@ -12741,13 +12746,54 @@ def api_assistant_regenerate_stream(chat_id):
     return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@app.route("/api/assistant/chats/<chat_id>", methods=["DELETE"])
+def _generate_smart_chat_title(user_msg, assistant_msg=""):
+    """Generate a concise smart chat title (max 6-7 words) via Venice GLM 4.7 Flash."""
+    u = str(user_msg or "").strip()[:500]
+    a = str(assistant_msg or "").strip()[:400]
+    if not u:
+        return ""
+    try:
+        sys_p = (
+            "You create ultra-short chat titles. Reply with ONLY the title (3 to 7 words max), "
+            "in the same language as the user message. No quotes, no trailing punctuation, no numbering."
+        )
+        usr_p = f"User message: {u}" + (f"\nAssistant preview: {a}" if a else "")
+        raw_t, _ = call_llm_api_with_usage(
+            [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+            GROUP_RP_DRAFT_MODEL_ID,
+            temperature=0.3,
+            max_tokens=32,
+        )
+        t = re.sub(r'[\r\n"*`#]+', ' ', str(raw_t or "")).strip()
+        t = re.sub(r'\s+', ' ', t).strip(" .,:;-—")
+        words = t.split()
+        if len(words) > 7:
+            t = " ".join(words[:7])
+        return t[:64]
+    except Exception:
+        return ""
+
+
+@app.route("/api/assistant/chats/<chat_id>", methods=["DELETE", "PATCH"])
 @login_required
 def api_delete_assistant_chat(chat_id):
     user = get_current_user()
     chat = DB["assistant_chats"].get(chat_id)
     if not chat or (chat["user"] != user["username"] and user.get("role") != "admin"):
         return jsonify({"error": "Chat not found."}), 404
+    if request.method == "PATCH":
+        data = request.json or {}
+        if "title" in data:
+            new_title = re.sub(r'\s+', ' ', str(data.get("title") or "")).strip()[:80]
+            if not new_title:
+                return jsonify({"error": "Title cannot be empty."}), 400
+            chat["title"] = new_title
+            chat["title_manual"] = True
+            chat["title_ai_done"] = True
+        if "pinned" in data:
+            chat["pinned"] = bool(data.get("pinned"))
+        save_db()
+        return jsonify({"success": True, "chat": _client_chat_snapshot(chat)})
     del DB["assistant_chats"][chat_id]
     save_db()
     return jsonify({"success": True})

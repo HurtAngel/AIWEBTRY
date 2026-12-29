@@ -2932,15 +2932,73 @@ function useAstStarterPrompt(text, opts = {}) {
     }
 }
 
+function _sortAssistantChats() {
+    if (!Array.isArray(STATE.assistant_chats)) return;
+    STATE.assistant_chats.sort((a, b) => {
+        const pa = a && a.pinned ? 1 : 0;
+        const pb = b && b.pinned ? 1 : 0;
+        if (pa !== pb) return pb - pa;
+        return String(b?.updated_at || "").localeCompare(String(a?.updated_at || ""));
+    });
+}
+
+async function togglePinAstChat(chatId, evt) {
+    if (evt && typeof evt.stopPropagation === "function") evt.stopPropagation();
+    const ch = STATE.assistant_chats.find(c => c.id === chatId);
+    if (!ch) return;
+    const nextPinned = !ch.pinned;
+    const res = await fetch(`/api/assistant/chats/${encodeURIComponent(chatId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned: nextPinned })
+    });
+    const data = await res.json();
+    if (res.ok && data.chat) {
+        const idx = STATE.assistant_chats.findIndex(c => c.id === chatId);
+        if (idx > -1) STATE.assistant_chats[idx] = data.chat;
+        if (STATE.activeAstChat && STATE.activeAstChat.id === chatId) STATE.activeAstChat = data.chat;
+        renderAssistantSidebar();
+    }
+}
+
+async function renameAstChat(chatId, evt) {
+    if (evt && typeof evt.stopPropagation === "function") evt.stopPropagation();
+    const ch = STATE.assistant_chats.find(c => c.id === chatId);
+    if (!ch) return;
+    const nextTitle = prompt("Rename chat:", ch.title || "");
+    if (nextTitle === null) return;
+    const clean = nextTitle.trim();
+    if (!clean) return;
+    const res = await fetch(`/api/assistant/chats/${encodeURIComponent(chatId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: clean })
+    });
+    const data = await res.json();
+    if (res.ok && data.chat) {
+        const idx = STATE.assistant_chats.findIndex(c => c.id === chatId);
+        if (idx > -1) STATE.assistant_chats[idx] = data.chat;
+        if (STATE.activeAstChat && STATE.activeAstChat.id === chatId) STATE.activeAstChat = data.chat;
+        renderAssistantSidebar();
+    }
+}
+
 function renderAssistantSidebar() {
+    _sortAssistantChats();
     document.getElementById("astChatList").innerHTML = STATE.assistant_chats.map(ch => {
         const key = getAstStreamKey(ch);
         const isStreaming = Boolean(key && AST_ACTIVE_STREAMS.has(key));
+        const isPinned = Boolean(ch.pinned);
         const pulseDot = isStreaming ? `<span class="w-2 h-2 rounded-full bg-[#a8c7fa] animate-pulse shrink-0 mr-1.5" title="Generating reply"></span>` : "";
+        const pinSvg = `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>`;
         return `
-        <div class="flex items-center justify-between px-3 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && getAstStreamKey(STATE.activeAstChat) === key ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
+        <div class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl text-[12.5px] cursor-pointer font-medium transition ${STATE.activeAstChat && getAstStreamKey(STATE.activeAstChat) === key ? 'bg-[#202226] text-white' : 'hover:bg-white/[0.05] text-[#9aa0a6] hover:text-[#eceef1]'}">
             ${pulseDot}<span onclick="selectAstChat('${escapeHtml(ch.id || ch._streamKey || "")}'); closeMobileDrawer();" class="truncate flex-1">${escapeHtml(ch.title)}</span>
-            ${ch.id ? `<button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-7 h-7 ml-1 shrink-0" title="Chati Delete" aria-label="Delete">${ICON.trash}</button>` : ""}
+            ${ch.id ? `<div class="flex items-center shrink-0">
+                <button onclick="togglePinAstChat('${ch.id}', event)" class="icon-btn w-6 h-6 ${isPinned ? 'text-[#a8c7fa]' : 'opacity-60 hover:opacity-100'}" title="${isPinned ? 'Unpin' : 'Pin'}" aria-label="${isPinned ? 'Unpin' : 'Pin'}">${pinSvg}</button>
+                <button onclick="renameAstChat('${ch.id}', event)" class="icon-btn w-6 h-6 opacity-60 hover:opacity-100" title="Rename" aria-label="Rename">${ICON.pencil}</button>
+                <button onclick="deleteAstChat('${ch.id}')" class="icon-btn icon-btn-danger w-6 h-6 opacity-70 hover:opacity-100" title="Delete chat" aria-label="Delete">${ICON.trash}</button>
+            </div>` : ""}
         </div>`;
     }).join("") || `<p class="text-xs text-[#6c727a] px-1">Chat history is empty.</p>`;
 }
