@@ -23,7 +23,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261225a">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261229b">
     <script>
         if ("serviceWorker" in navigator) {
             window.addEventListener("load", () => {
@@ -48,6 +48,33 @@
     </script>
 </head>
 <body class="flex flex-col lg:flex-row selection:bg-[#a8c7fa]/30 selection:text-white">
+
+    <!-- OPENING SPLASH SCREEN (Zooms straight through the center gap of the A logo) -->
+    <div id="aethelSplash" aria-hidden="true">
+        <div class="splash-core">
+            <div class="splash-gap-glow"></div>
+            <svg class="splash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3L4.5 20h3.3L12 10.2L16.2 20h3.3L12 3z"/>
+                <path d="M7.2 15.6Q12 12.6 16.8 15.6"/>
+                <circle cx="12" cy="17.2" r="1.4" fill="currentColor" stroke="none"/>
+            </svg>
+        </div>
+    </div>
+    <script>
+        (function () {
+            var sp = document.getElementById("aethelSplash");
+            if (!sp) return;
+            var done = function () {
+                sp.classList.add("splash-done");
+                if (sp.parentNode) sp.parentNode.removeChild(sp);
+            };
+            setTimeout(function () { sp.style.pointerEvents = "none"; }, 620);
+            setTimeout(done, 1650);
+            sp.addEventListener("animationend", function (e) {
+                if (e.target === sp) done();
+            });
+        })();
+    </script>
 
     <!-- SIGN IN / CREATE ACCOUNT / RECOVERY SCREEN -->
     <div id="authScreen" class="fixed inset-0 z-[110] flex items-center justify-center bg-[#0b0c0e] p-4 hidden overflow-y-auto" style="background-image: radial-gradient(ellipse 75% 55% at 50% 0%, rgba(168, 199, 250, 0.09), transparent 70%);">
