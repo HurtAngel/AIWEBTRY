@@ -686,6 +686,7 @@ function selectRpChat(chatId) {
     document.getElementById("memorySummaryText").innerText = chat.memory_summary || "No long-term memory summary yet.";
     document.getElementById("rpScenePrompt").value = "";
     document.getElementById("rpSceneDrawer").classList.add("hidden");
+    STATE.rpRenderLimit = 40;
     renderRpMessages(); renderRpSidebar(); updateRpSendButton();
     if (typeof scrollChatToBottom === "function") scrollChatToBottom("rpMessagesBox", false);
 }
@@ -722,9 +723,16 @@ function renderRpMessages() {
         msgsToRender.push(activeRpSt.msgObj);
     }
     const lastIdx = msgsToRender.length - 1;
+    const rpLimit = Math.max(40, parseInt(STATE.rpRenderLimit || 40, 10) || 40);
+    const rpStartIdx = Math.max(0, msgsToRender.length - rpLimit);
+    const rpVisibleMsgs = msgsToRender.slice(rpStartIdx);
+    const rpLoadMoreHtml = rpStartIdx > 0
+        ? `<div class="flex justify-center pb-1"><button type="button" onclick="loadMoreRpMessages()" class="px-3.5 py-1.5 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] text-xs font-medium text-[#a8c7fa] transition cursor-pointer">Load older messages (${rpStartIdx} more)</button></div>`
+        : "";
 
     let prevLocation = null;
-    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + msgsToRender.map((m, mIdx) => {
+    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-5">` + rpLoadMoreHtml + rpVisibleMsgs.map((m, relIdx) => {
+        const mIdx = rpStartIdx + relIdx;
         const isUser = m.role === "user";
         const activeSwipeIdx = m.active_swipe || 0;
         const sMeta = (!isUser && Array.isArray(m.swipe_meta) && m.swipe_meta[activeSwipeIdx] && typeof m.swipe_meta[activeSwipeIdx] === "object")
@@ -3009,6 +3017,7 @@ function selectAstChat(chatId) {
     toggleAstSlashMenu(false);
     syncWorkspaceFromActiveChat();
     renderAstSessionFilesUI();
+    STATE.astRenderLimit = 40;
     renderAssistantSidebar();
     renderAssistantMessages();
     updateAstSendButton();
@@ -3369,7 +3378,15 @@ function renderAssistantMessages() {
         return;
     }
 
-    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-6">` + curMsgs.map((m, idx) => {
+    const astLimit = Math.max(40, parseInt(STATE.astRenderLimit || 40, 10) || 40);
+    const astStartIdx = Math.max(0, curMsgs.length - astLimit);
+    const astVisibleMsgs = curMsgs.slice(astStartIdx);
+    const astLoadMoreHtml = astStartIdx > 0
+        ? `<div class="flex justify-center pb-1"><button type="button" onclick="loadMoreAstMessages()" class="px-3.5 py-1.5 rounded-full bg-[#1b1d22] hover:bg-[#24272e] border border-white/[0.09] text-xs font-medium text-[#a8c7fa] transition cursor-pointer">Load older messages (${astStartIdx} more)</button></div>`
+        : "";
+
+    box.innerHTML = `<div class="max-w-[780px] mx-auto w-full space-y-6">` + astLoadMoreHtml + astVisibleMsgs.map((m, relIdx) => {
+        const idx = astStartIdx + relIdx;
         const isUser = m.role === "user";
         const atts = Array.isArray(m.attachments) ? m.attachments : [];
         const attHtml = atts.length ? `<div class="flex flex-wrap gap-2 mb-2.5">${atts.map(a => {
@@ -4167,6 +4184,34 @@ function scrollChatToBottom(boxId, animated = false) {
         }
     }
     requestAnimationFrame(step);
+}
+
+function loadMoreRpMessages() {
+    const box = document.getElementById("rpMessagesBox");
+    const prevHeight = box ? box.scrollHeight : 0;
+    const prevTop = box ? box.scrollTop : 0;
+    STATE.rpRenderLimit = Math.max(40, parseInt(STATE.rpRenderLimit || 40, 10) || 40) + 40;
+    renderRpMessages();
+    if (box) {
+        const prevBehavior = box.style.scrollBehavior;
+        box.style.scrollBehavior = "auto";
+        box.scrollTop = Math.max(0, prevTop + (box.scrollHeight - prevHeight));
+        box.style.scrollBehavior = prevBehavior;
+    }
+}
+
+function loadMoreAstMessages() {
+    const box = document.getElementById("astMessagesBox");
+    const prevHeight = box ? box.scrollHeight : 0;
+    const prevTop = box ? box.scrollTop : 0;
+    STATE.astRenderLimit = Math.max(40, parseInt(STATE.astRenderLimit || 40, 10) || 40) + 40;
+    renderAssistantMessages();
+    if (box) {
+        const prevBehavior = box.style.scrollBehavior;
+        box.style.scrollBehavior = "auto";
+        box.scrollTop = Math.max(0, prevTop + (box.scrollHeight - prevHeight));
+        box.style.scrollBehavior = prevBehavior;
+    }
 }
 
 (function initChatBottomTripleTap() {
